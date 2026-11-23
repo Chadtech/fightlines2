@@ -42,7 +42,7 @@ pub(crate) struct Game {
     log: Option<GameLog>,
     turns: Turns,
     finished_at: Option<Instant>,
-    // Only human players in live games have clocks, indexed by map side.
+    // Only human players in production live games have clocks, indexed by map side.
     activity: [Option<ActivityClock>; 2],
     observations: [visibility::PlayerObservation; 2],
     ai_memory: ai::EnemyMemory,
@@ -106,16 +106,10 @@ impl Game {
         scenario: Scenario,
     ) -> Self {
         let now = Instant::now();
-        let mut activity = [None; 2];
-        for player in &players {
-            if player.controller.session().is_some() {
-                activity[player.player_number.index()] = Some(ActivityClock::new(now));
-            }
-        }
         Self {
             started_at: now,
             last_activity: now,
-            activity,
+            activity: [None; 2],
             chat: Transcript::default(),
             log: None,
             ai_memory: ai::EnemyMemory::default(),
@@ -130,6 +124,15 @@ impl Game {
             map_type,
             host,
             players,
+        }
+    }
+
+    pub fn enable_inactivity(&mut self) {
+        for player in &self.players {
+            if player.controller.session().is_some() {
+                self.activity[player.player_number.index()] =
+                    Some(ActivityClock::new(self.started_at));
+            }
         }
     }
 
@@ -552,6 +555,9 @@ impl Game {
                     &self.ai_memory,
                     turn_number,
                 ),
+                AiOpponent::Learned => {
+                    ai::learned::plan(&self.scenario, ai_player, &self.ai_memory, turn_number)
+                }
             }
             .map_err(|error| {
                 tracing::error!(
@@ -641,6 +647,19 @@ fn all_tiles(source: &Scenario) -> Vec<Coordinate> {
         .collect()
 }
 
+fn apply_resolved_facings(scenario: &mut Scenario, resolution: &TurnResolution) {
+    if let Some(frame) = resolution.frames.last() {
+        let facings: BTreeMap<_, _> = frame
+            .units
+            .iter()
+            .filter_map(|unit| unit.combat_facing().map(|facing| (unit.unit_id(), facing)))
+            .collect();
+        for unit in &mut scenario.units {
+            unit.combat_facing = facings.get(&unit.unit_id()).copied();
+        }
+    }
+}
+
 /// Shared terminal reveal and fog projection for live and recorded boards.
 fn observed_board(
     source: &Scenario,
@@ -648,7 +667,7 @@ fn observed_board(
     outcome: Option<GameOutcome>,
     player_number: PlayerNumber,
 ) -> ObservedBoard {
-    let (scenario, visible) = if outcome.is_some() {
+    let (mut scenario, visible) = if outcome.is_some() {
         let visible = all_tiles(source);
         (source.clone(), visible)
     } else {
@@ -659,23 +678,24 @@ fn observed_board(
         (scenario, visible.into_iter().collect())
     };
     let mut last_resolution = observation.last_resolution.clone();
-    if outcome.is_some()
-        && let Some(resolution) = &mut last_resolution
-    {
-        // Lift fog only after the original, viewer-specific final turn has played.
-        resolution.frames.push(TurnFrame {
-            losses: Vec::new(),
-            sabotages: Vec::new(),
-            departures: Vec::new(),
-            collisions: Vec::new(),
-            indirect_impacts: Vec::new(),
-            buildings: scenario.buildings.clone(),
-            supply_crates: scenario.supply_crates.clone(),
-            shots: Vec::new(),
-            units: scenario.units.clone(),
-            visible_tiles: visible.clone(),
-            duration_ms: 180,
-        });
+    if let Some(resolution) = &mut last_resolution {
+        apply_resolved_facings(&mut scenario, resolution);
+        if outcome.is_some() {
+            // Lift fog only after the original, viewer-specific final turn has played.
+            resolution.frames.push(TurnFrame {
+                losses: Vec::new(),
+                sabotages: Vec::new(),
+                departures: Vec::new(),
+                collisions: Vec::new(),
+                indirect_impacts: Vec::new(),
+                buildings: scenario.buildings.clone(),
+                supply_crates: scenario.supply_crates.clone(),
+                shots: Vec::new(),
+                units: scenario.units.clone(),
+                visible_tiles: visible.clone(),
+                duration_ms: 180,
+            });
+        }
     }
     ObservedBoard {
         scenario,
@@ -722,7 +742,9 @@ impl GameSnapshot {
             }
             ArchivedView::Revealed(mut last_resolution) => {
                 let visible = all_tiles(source);
+                let mut scenario = source.clone();
                 if let Some(resolution) = &mut last_resolution {
+                    apply_resolved_facings(&mut scenario, resolution);
                     // The report remains viewer-specific even when the battlefield is revealed.
                     resolution
                         .reports
@@ -732,7 +754,7 @@ impl GameSnapshot {
                     }
                 }
                 ObservedBoard {
-                    scenario: source.clone(),
+                    scenario,
                     visible,
                     last_resolution,
                 }
@@ -1232,6 +1254,7 @@ mod tests {
                 fixture.players,
                 fixture.scenario,
             );
+            game.enable_inactivity();
             assert!(game.activity[ai.index()].is_none());
             assert_eq!(
                 game.view(Some(&host)).fixture()?.inactivity,

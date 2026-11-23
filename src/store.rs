@@ -6,6 +6,7 @@ use crate::{
     admin::dashboard::AdminEntry,
     chat,
     deployment::{Admission, Deployment, ShutdownNotice},
+    environment::Environment,
     game::Game,
     game_log::{Directory, GameLog},
     lobby::Lobby,
@@ -15,6 +16,8 @@ use crate::{
     map::MapError,
     map_id::{self, CatalogAccess},
     match_making::Queue,
+    matchmaking_data,
+    matchmaking_sms::PlayerAlerts,
     player::{Player, PlayerController},
     player_name::PlayerName,
     player_number::PlayerNumber,
@@ -47,7 +50,10 @@ impl std::fmt::Display for DevelopmentError {
 
 pub struct Store {
     pub deployment: Option<Deployment>,
+    environment: Environment,
     pub(crate) match_making: Mutex<Queue>,
+    pub(crate) matchmaking_data: matchmaking_data::Data,
+    pub(crate) matchmaking_alerts: Option<PlayerAlerts>,
     seed: Mutex<Seed>,
     registry: Mutex<BTreeMap<LobbyId, Arc<Entry>>>,
     game_logs: Option<Directory>,
@@ -62,6 +68,11 @@ pub(crate) enum GameRegistry {
 }
 
 impl Store {
+    pub fn with_environment(mut self, environment: Environment) -> Self {
+        self.environment = environment;
+        self
+    }
+
     pub fn with_deployment(mut self, deployment: Option<Deployment>) -> Self {
         self.deployment = deployment;
         self
@@ -136,7 +147,10 @@ impl Store {
     pub fn new(seed: Seed) -> Self {
         Self {
             deployment: None,
+            environment: Environment::Development,
             match_making: Mutex::new(Queue::default()),
+            matchmaking_data: matchmaking_data::Data::default(),
+            matchmaking_alerts: None,
             seed: Mutex::new(seed),
             registry: Mutex::new(BTreeMap::new()),
             game_logs: None,
@@ -145,6 +159,16 @@ impl Store {
 
     pub fn with_game_logs(mut self, directory: Directory) -> Self {
         self.game_logs = Some(directory);
+        self
+    }
+
+    pub(crate) fn with_matchmaking(
+        mut self,
+        data: matchmaking_data::Data,
+        alerts: Option<PlayerAlerts>,
+    ) -> Self {
+        self.matchmaking_data = data;
+        self.matchmaking_alerts = alerts;
         self
     }
 
@@ -185,11 +209,8 @@ impl Store {
         .into_development_preview();
         registry.insert(id, Arc::new(Entry::new(GameRegistry::Game(Box::new(game)))));
         Ok(Self {
-            deployment: None,
-            match_making: Mutex::new(Queue::default()),
-            seed: Mutex::new(seed),
             registry: Mutex::new(registry),
-            game_logs: None,
+            ..Self::new(seed)
         })
     }
 
@@ -235,11 +256,19 @@ impl Store {
         Ok(index)
     }
 
-    /// Match making publishes a fully recorded game without an intermediate lobby.
-    pub(crate) fn insert_match(&self, id: LobbyId, mut game: Game) -> FieldResult<()> {
+    fn prepare_live_game(&self, game: &mut Game) -> FieldResult<()> {
+        if self.environment == Environment::Production {
+            game.enable_inactivity();
+        }
         if let Some(directory) = &self.game_logs {
             game.record_start(directory)?;
         }
+        Ok(())
+    }
+
+    /// Match making publishes a fully recorded game without an intermediate lobby.
+    pub(crate) fn insert_match(&self, id: LobbyId, mut game: Game) -> FieldResult<()> {
+        self.prepare_live_game(&mut game)?;
         if let Some(deployment) = &self.deployment {
             deployment
                 .claim_session(&id)
@@ -414,9 +443,7 @@ impl Store {
             GameRegistry::Game(game) => return game.start_snapshot(session),
         };
         let mut game = lobby.prepare_game(session, access)?;
-        if let Some(directory) = &self.game_logs {
-            game.record_start(directory)?;
-        }
+        self.prepare_live_game(&mut game)?;
         let result = game.lobby_snapshot(session);
         *entry = GameRegistry::Game(Box::new(game));
         Ok(result)
@@ -427,7 +454,6 @@ impl Store {
 mod tests {
     use super::*;
     use crate::{
-        environment::Environment,
         game_log, graphql,
         map_definition::MapDefinition,
         map_id::MapId,
@@ -489,6 +515,67 @@ mod tests {
     }
 
     #[actix_web::test]
+    async fn local_games_stay_playable_past_the_inactivity_deadline() -> TestResult<()> {
+        let store = web::Data::new(Store::new(Seed::new([29; 32])));
+        let app = web_test::init_service(
+            App::new()
+                .app_data(store.clone())
+                .app_data(web::Data::new(graphql::endpoint(Environment::Development)))
+                .route("/graphql", web::post().to(graphql::handle)),
+        )
+        .await;
+        let (created, host) = execute!(
+            &app,
+            "mutation { createLobby(name: \"Host\", lobbyName: \"Local game\") { id } }",
+            None
+        );
+        let host = host.fixture()?;
+        let lobby_id = created["data"]["createLobby"]["id"].as_str().fixture()?;
+        execute!(
+            &app,
+            format!("mutation {{ setLobbyController(id: {lobby_id:?}, controller: AI) {{ id }} }}"),
+            Some(host.clone())
+        );
+        execute!(
+            &app,
+            format!("mutation {{ startGame(id: {lobby_id:?}) {{ id }} }}"),
+            Some(host.clone())
+        );
+
+        let (_, first) = execute!(
+            &app,
+            "mutation { joinMatchMaking(name: \"First\") { __typename } }",
+            None
+        );
+        let (paired, _) = execute!(
+            &app,
+            "mutation { joinMatchMaking(name: \"Second\") { ... on MatchMakingMatched { gameId } } }",
+            None
+        );
+        let match_id = paired["data"]["joinMatchMaking"]["gameId"]
+            .as_str()
+            .fixture()?;
+
+        store
+            .remove_expired_entries(Instant::now() + Duration::from_secs(600))
+            .fixture()?;
+        for (id, player) in [(lobby_id, host), (match_id, first.fixture()?)] {
+            let (polled, _) = execute!(
+                &app,
+                format!(
+                    "{{ game(id: {id:?}) {{ inactivity {{ warningSecondsRemaining }} outcome {{ inactive }} }} }}"
+                ),
+                Some(player)
+            );
+            assert_eq!(
+                polled["data"]["game"],
+                json!({ "inactivity": null, "outcome": null })
+            );
+        }
+        Ok(())
+    }
+
+    #[actix_web::test]
     async fn cleanup_removes_only_expired_finished_games_and_preserves_archives() -> TestResult<()>
     {
         use std::{
@@ -504,12 +591,13 @@ mod tests {
         let store = web::Data::new(
             Store::development(Seed::new([29; 32]))
                 .fixture()?
+                .with_environment(Environment::Production)
                 .with_game_logs(Directory::open(directory.clone())?),
         );
         let app = web_test::init_service(
             App::new()
                 .app_data(store.clone())
-                .app_data(web::Data::new(graphql::endpoint(Environment::Development)))
+                .app_data(web::Data::new(graphql::endpoint(Environment::Production)))
                 .route("/graphql", web::post().to(graphql::handle)),
         )
         .await;

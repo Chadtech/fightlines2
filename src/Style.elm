@@ -39,6 +39,7 @@ module Style exposing
     , bgYellow4
     , blackStr
     , block
+    , blue0Str
     , blue1Str
     , border
     , border0

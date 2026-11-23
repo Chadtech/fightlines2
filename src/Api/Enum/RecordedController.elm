@@ -16,11 +16,12 @@ type RecordedController
     | ScreenedBattery
     | FindTheBlindSide
     | ArtillerySpotters
+    | Learned
 
 
 list : List RecordedController
 list =
-    [ Human, Ai, BreakContact, ScreenedBattery, FindTheBlindSide, ArtillerySpotters ]
+    [ Human, Ai, BreakContact, ScreenedBattery, FindTheBlindSide, ArtillerySpotters, Learned ]
 
 
 decoder : Decoder RecordedController
@@ -46,6 +47,9 @@ decoder =
 
                     "ARTILLERY_SPOTTERS" ->
                         Decode.succeed ArtillerySpotters
+
+                    "LEARNED" ->
+                        Decode.succeed Learned
 
                     _ ->
                         Decode.fail ("Invalid RecordedController type, " ++ string ++ " try re-running the @dillonkearns/elm-graphql CLI ")
@@ -74,6 +78,9 @@ toString enum____ =
 
         ArtillerySpotters ->
             "ARTILLERY_SPOTTERS"
+
+        Learned ->
+            "LEARNED"
 
 
 {-| Convert from a String representation to an elm representation enum.
@@ -107,6 +114,9 @@ fromString enumString____ =
 
         "ARTILLERY_SPOTTERS" ->
             Just ArtillerySpotters
+
+        "LEARNED" ->
+            Just Learned
 
         _ ->
             Nothing

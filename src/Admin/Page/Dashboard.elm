@@ -18,6 +18,7 @@ import Admin.Page.Dashboard.Analytics.Location as Location exposing (Location)
 import Admin.Page.Dashboard.Analytics.QueryResults as QueryResults exposing (QueryResults)
 import Admin.Page.Dashboard.Analytics.RequestId exposing (RequestId)
 import Admin.Page.Dashboard.Analytics.View as AnalyticsView
+import Admin.Page.Dashboard.MatchmakingChat as MatchmakingChat
 import Admin.Route as Route
 import Api.Enum.EntryStatus as Status exposing (EntryStatus)
 import Api.Enum.PlayerNumber exposing (PlayerNumber)
@@ -187,6 +188,7 @@ type alias Model =
     , planningErrorsExpanded : Bool
     , analytics : Analytics
     , smsTest : SmsTest
+    , matchmakingChat : MatchmakingChat.Model
     , request : Request
     , listError : Maybe String
     , error : Maybe String
@@ -217,6 +219,7 @@ type Msg
     | LogoutButtonClicked
     | SendTestSmsClicked
     | TestSmsResponseReceived (Response ())
+    | MatchmakingChatMsg MatchmakingChat.Msg
     | RefreshResponseReceived (Response Flags)
     | FeedbackListToggled
     | RecordingListToggled
@@ -265,6 +268,7 @@ init shared flags =
     , planningErrorsExpanded = False
     , analytics = Analytics.NotLoaded
     , smsTest = SmsReady
+    , matchmakingChat = MatchmakingChat.init
     , request = Idle
     , listError = Nothing
     , error = Nothing
@@ -433,6 +437,9 @@ needsLogin msg =
         TestSmsResponseReceived (Err error) ->
             ApiRequest.requiresAdminLogin error
 
+        MatchmakingChatMsg inner ->
+            MatchmakingChat.needsLogin inner
+
         _ ->
             False
 
@@ -515,6 +522,9 @@ requiresCurrentDeployment msg =
         TestSmsResponseReceived (Err error) ->
             ApiRequest.requiresCurrentDeployment error
 
+        MatchmakingChatMsg inner ->
+            MatchmakingChat.requiresCurrentDeployment inner
+
         _ ->
             False
 
@@ -567,6 +577,15 @@ update msg model =
                 Err error ->
                     { model | smsTest = SmsFailed (ApiRequest.errorMessage error) }
                         |> E.withOut
+
+        MatchmakingChatMsg inner ->
+            let
+                ( moderation, effect ) =
+                    MatchmakingChat.update inner model.matchmakingChat
+            in
+            ( { model | matchmakingChat = moderation }
+            , E.map MatchmakingChatMsg effect
+            )
 
         PollTimerElapsed _ ->
             if model.request /= Idle then
@@ -877,6 +896,7 @@ view model =
                         ]
                    , deploymentsView model
                    , smsPanel model.snapshot.matchmakingSmsEnabled model.smsTest
+                   , H.map MatchmakingChatMsg (MatchmakingChat.view model.matchmakingChat)
                    , entriesPanel model "games in progress" live
                    , entriesPanel model "waiting lobbies" lobbies
                    , H.div

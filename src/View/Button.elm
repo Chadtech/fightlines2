@@ -1,6 +1,7 @@
 module View.Button exposing
     ( Button
     , accessibleLabel
+    , actionRow
     , attention
     , choice
     , danger
@@ -21,6 +22,7 @@ module View.Button exposing
     , withFeedback
     , withHtmlId
     , withIcon
+    , withoutFormSubmit
     )
 
 import Css
@@ -56,6 +58,7 @@ type alias Button msg =
     , emphasis : Emphasis
     , popup : Popup
     , disclosure : Maybe Disclosure
+    , preventsFormSubmit : Bool
     }
 
 
@@ -86,7 +89,14 @@ type Size
 
 type Shape
     = Text
+    | ActionRow ActionDetails
     | IconOnly
+
+
+type alias ActionDetails =
+    { description : String
+    , descriptionHtmlId : String
+    }
 
 
 type Emphasis
@@ -131,6 +141,7 @@ fromLabelAndVariant label variant =
     , feedback = Nothing
     , fullWidth = False
     , emphasis = Normal
+    , preventsFormSubmit = False
     }
 
 
@@ -162,6 +173,11 @@ primary label msg =
 submit : String -> Button msg
 submit label =
     fromLabelAndVariant label Variant__Primary
+
+
+withoutFormSubmit : Button msg -> Button msg
+withoutFormSubmit button =
+    { button | preventsFormSubmit = True }
 
 
 danger : String -> msg -> Button msg
@@ -252,9 +268,40 @@ fullWidth button =
     { button | fullWidth = True }
 
 
+{-| A tall, full-width action with a left-aligned label and description.
+-}
+actionRow : ActionDetails -> Button msg -> Button msg
+actionRow details button =
+    { button | shape = ActionRow details }
+        |> large
+        |> fullWidth
+
+
 toHtml : Button msg -> Html msg
 toHtml button =
     let
+        actionDetails : Maybe ActionDetails
+        actionDetails =
+            case button.shape of
+                ActionRow details ->
+                    Just details
+
+                _ ->
+                    Nothing
+
+        labelAttr : Maybe (Attribute msg)
+        labelAttr =
+            case button.accessibleLabel of
+                Just label ->
+                    Just (Aria.label label)
+
+                Nothing ->
+                    if actionDetails /= Nothing then
+                        Just (Aria.label (Maybe.withDefault button.label button.feedback))
+
+                    else
+                        Nothing
+
         disclosureAttributes : List (Attribute msg)
         disclosureAttributes =
             case button.disclosure of
@@ -284,13 +331,23 @@ toHtml button =
                 NoPopup ->
                     Nothing
 
+        formType : Maybe (Attribute msg)
+        formType =
+            if button.preventsFormSubmit then
+                Just (A.type_ "button")
+
+            else
+                Nothing
+
         conditionalAttrs : List (Attribute msg)
         conditionalAttrs =
             [ Maybe.map Ev.onClick button.onClick
             , Maybe.map A.id button.htmlId
-            , Maybe.map Aria.label button.accessibleLabel
+            , labelAttr
             , Maybe.map A.title button.accessibleLabel
+            , Maybe.map (.descriptionHtmlId >> A.attribute "aria-describedby") actionDetails
             , popupAttr
+            , formType
             ]
                 |> List.filterMap identity
 
@@ -313,35 +370,57 @@ toHtml button =
                 _ ->
                     []
 
+        labelView : Html msg
+        labelView =
+            H.span
+                [ A.css
+                    [ Css.property "display" "inline-grid"
+                    , S.when (button.emphasis == Waiting) [ S.relative ]
+                    ]
+                ]
+                [ H.span
+                    [ A.css
+                        [ Css.property "grid-area" "1 / 1"
+                        , S.when (button.feedback /= Nothing) [ Css.visibility Css.hidden ]
+                        ]
+                    ]
+                    [ H.text button.label ]
+                , H.span
+                    [ A.attribute "aria-live" "polite"
+                    , A.css [ Css.property "grid-area" "1 / 1" ]
+                    ]
+                    [ H.text (Maybe.withDefault "" button.feedback) ]
+                ]
+
+        textContent : Html msg
+        textContent =
+            case actionDetails of
+                Just details ->
+                    H.span
+                        [ A.css
+                            [ S.col
+                            , S.g1
+                            , S.when (button.variant == Variant__Secondary) [ S.textGray5 ]
+                            ]
+                        ]
+                        [ labelView
+                        , H.span
+                            [ A.id details.descriptionHtmlId
+                            , A.css
+                                [ S.when (button.variant == Variant__Secondary) [ S.textGray4 ]
+                                ]
+                            ]
+                            [ H.text details.description ]
+                        ]
+
+                Nothing ->
+                    labelView
+
         content : List (Html msg)
         content =
             List.filterMap identity
                 [ button.icon
-                , Just
-                    (H.span
-                        [ A.css
-                            [ Css.property "display" "inline-grid"
-                            , S.when (button.emphasis == Waiting) [ S.relative ]
-                            ]
-                        ]
-                        [ H.span
-                            [ A.css
-                                [ Css.property "grid-area" "1 / 1"
-                                , S.when (button.feedback /= Nothing) [ Css.visibility Css.hidden ]
-                                ]
-                            ]
-                            [ H.text button.label
-                            ]
-                        , H.span
-                            [ A.attribute "aria-live" "polite"
-                            , A.css
-                                [ Css.property "grid-area" "1 / 1"
-                                ]
-                            ]
-                            [ H.text (Maybe.withDefault "" button.feedback)
-                            ]
-                        ]
-                    )
+                , Just textContent
                 ]
 
         iconStyles : List Css.Style
@@ -465,6 +544,9 @@ toHtml button =
                             , S.batch sizeStyles
                             ]
 
+                        ActionRow _ ->
+                            sizeStyles
+
                         IconOnly ->
                             [ S.w6p5
                             , S.minW6p5
@@ -481,6 +563,12 @@ toHtml button =
                                 , S.fontSizeRem 1.125
                                 ]
                             ]
+
+                touchTargetStyles : List Css.Style
+                touchTargetStyles =
+                    [ S.when (actionDetails == Nothing) [ S.minH11 ]
+                    , S.when (button.shape == IconOnly) [ S.minW11 ]
+                    ]
 
                 emphasisStyles : Css.Style
                 emphasisStyles =
@@ -515,15 +603,14 @@ toHtml button =
                 , Css.maxWidth (Css.pct 100)
                 , S.pointerCursor
                 , S.touchActionManipulation
-                , S.coarsePointer
-                    [ S.minH11
-                    , S.when (button.shape == IconOnly) [ S.minW11 ]
-                    ]
-                , S.belowWidth 767
-                    [ S.minH11
-                    , S.when (button.shape == IconOnly) [ S.minW11 ]
-                    ]
+                , S.coarsePointer touchTargetStyles
+                , S.belowWidth 767 touchTargetStyles
                 , S.batch variantStyles
+                , S.when (actionDetails /= Nothing)
+                    [ S.minH20
+                    , S.textLeft
+                    , S.justifyStart
+                    ]
                 , emphasisStyles
                 ]
             ]

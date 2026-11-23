@@ -680,6 +680,9 @@ pub fn replay(directory: &Path) -> io::Result<String> {
                     if let Some(resolution) = &mut result.resolution {
                         for frame in &mut resolution.frames {
                             frame.collisions.clear();
+                            for unit in &mut frame.units {
+                                unit.combat_facing = None;
+                            }
                             for shot in &mut frame.shots {
                                 shot.flank_bonus = false;
                                 shot.ambush_bonus = Default::default();
@@ -773,10 +776,7 @@ mod tests {
                 .kind(),
             io::ErrorKind::StorageFull
         );
-        let scenario = MapDefinition::parse(include_str!("../maps/supply-point.json"))
-            .fixture()?
-            .scenario()
-            .fixture()?;
+        let scenario = Scenario::combined_arms_fixture().fixture()?;
         let mut game_log = reopened.start(GameStarted {
             chat: vec![message],
             game_id: id,
@@ -831,6 +831,7 @@ mod tests {
             (RecordedController::ScreenedBattery, "ScreenedBattery"),
             (RecordedController::FindTheBlindSide, "FindTheBlindSide"),
             (RecordedController::ArtillerySpotters, "ArtillerySpotters"),
+            (RecordedController::Learned, "Learned"),
         ] {
             let current = json!({
                 "player_number": "Player1",

@@ -834,6 +834,7 @@ unit id playerNumber x =
     , spriteFacing = SpriteFacing.Right
     , entrenchment = Entrenchment.Exposed
     , destroyed = False
+    , combatFacing = Nothing
     , combatState = Nothing
     , cargoCapacity = 0
     , location =

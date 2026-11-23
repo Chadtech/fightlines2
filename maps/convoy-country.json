@@ -9,16 +9,128 @@
     {
       "position": {
         "x": 24,
-        "y": 9
+        "y": 16
       },
       "terrain": "RoadEastWest"
     },
     {
       "position": {
-        "x": 0,
+        "x": 23,
+        "y": 16
+      },
+      "terrain": "RoadNorthEast"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 15
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 14
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 13
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 12
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 11
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 10
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 23,
         "y": 9
       },
+      "terrain": "RoadSouthWest"
+    },
+    {
+      "position": {
+        "x": 0,
+        "y": 2
+      },
       "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 2
+      },
+      "terrain": "RoadSouthWest"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 3
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 4
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 5
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 6
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 7
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 8
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 9
+      },
+      "terrain": "RoadNorthEast"
     },
     {
       "position": {
@@ -757,13 +869,6 @@
     },
     {
       "position": {
-        "x": 1,
-        "y": 9
-      },
-      "terrain": "RoadEastWest"
-    },
-    {
-      "position": {
         "x": 2,
         "y": 9
       },
@@ -905,13 +1010,6 @@
     {
       "position": {
         "x": 22,
-        "y": 9
-      },
-      "terrain": "RoadEastWest"
-    },
-    {
-      "position": {
-        "x": 23,
         "y": 9
       },
       "terrain": "RoadEastWest"
@@ -1655,15 +1753,15 @@
   "depots": [
     {
       "position": {
-        "x": 20,
-        "y": 10
+        "x": 22,
+        "y": 15
       },
       "kind": "Supply"
     },
     {
       "position": {
-        "x": 4,
-        "y": 8
+        "x": 2,
+        "y": 3
       },
       "kind": "Supply"
     },

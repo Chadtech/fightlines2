@@ -71,6 +71,32 @@ matchMaking object____ =
     Object.selectionForCompositeField "matchMaking" [] object____ Basics.identity
 
 
+type alias MatchmakingRoomRequiredArguments =
+    { ticket : String }
+
+
+matchmakingRoom :
+    MatchmakingRoomRequiredArguments
+    -> SelectionSet decodesTo Api.Object.MatchmakingRoom
+    -> SelectionSet decodesTo RootQuery
+matchmakingRoom requiredArgs____ object____ =
+    Object.selectionForCompositeField "matchmakingRoom" [ Argument.required "ticket" requiredArgs____.ticket Encode.string ] object____ Basics.identity
+
+
+matchmakingTextAlert :
+    SelectionSet decodesTo Api.Object.MatchmakingTextAlert
+    -> SelectionSet decodesTo RootQuery
+matchmakingTextAlert object____ =
+    Object.selectionForCompositeField "matchmakingTextAlert" [] object____ Basics.identity
+
+
+adminMatchmakingChat :
+    SelectionSet decodesTo Api.Object.MatchmakingModerationHistory
+    -> SelectionSet decodesTo RootQuery
+adminMatchmakingChat object____ =
+    Object.selectionForCompositeField "adminMatchmakingChat" [] object____ Basics.identity
+
+
 type alias AdminPlanningErrorsRequiredArguments =
     { offset : Int }
 

@@ -956,6 +956,10 @@ pageDialog page =
             Home.dialog model
                 |> Maybe.map (Dialog.map HomeMsg)
 
+        MatchMaking model ->
+            MatchMaking.dialog model
+                |> Maybe.map (Dialog.map (MatchMakingMsg (MatchMaking.visitId model)))
+
         Game id model ->
             GamePage.dialog model
                 |> Maybe.map (Dialog.map (GameMsg id))
@@ -1137,6 +1141,7 @@ listeners : Page -> List (FromJs.Listener Msg)
 listeners page =
     [ Shared.listeners
         |> FromJs.map GotSharedMsg
+    , MatchMaking.visibilityListener MatchMakingMsg
     , pageListeners page
     ]
 

@@ -613,6 +613,7 @@ update msg page =
                     MapEditor.update editorMsg model
                         |> Tuple.mapFirst MapEditor
                         |> Tuple.mapSecond (E.map MapEditorMsg)
+                        |> Dialog.openOnChange dialog page
 
                 _ ->
                     ( page, E.none )
@@ -740,6 +741,10 @@ dialog page =
 pageDialog : Page -> Maybe (Dialog Msg)
 pageDialog page =
     case page of
+        MapEditor model ->
+            MapEditor.dialog model
+                |> Maybe.map (Dialog.map MapEditorMsg)
+
         Replay id model ->
             GameReplay.dialog model
                 |> Maybe.map (Dialog.map (ReplayMsg id))

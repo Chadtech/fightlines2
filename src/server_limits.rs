@@ -20,6 +20,8 @@ pub enum Operation {
     AdminLogin,
     CreateLobby,
     JoinMatchMaking,
+    MatchmakingTextAlert,
+    ConfirmMatchmakingTextAlert,
     SubmitTurn,
     SendChat,
     SubmitFeedback,
@@ -91,6 +93,22 @@ impl RateKey {
             (Client::Address(_), Operation::CreateLobby | Operation::JoinMatchMaking) => Budget {
                 burst: 10,
                 refill_every: Duration::from_secs(15),
+            },
+            (Client::Session(_), Operation::MatchmakingTextAlert) => Budget {
+                burst: 4,
+                refill_every: Duration::from_secs(300),
+            },
+            (Client::Address(_), Operation::MatchmakingTextAlert) => Budget {
+                burst: 8,
+                refill_every: Duration::from_secs(60),
+            },
+            (Client::Session(_), Operation::ConfirmMatchmakingTextAlert) => Budget {
+                burst: 6,
+                refill_every: Duration::from_secs(30),
+            },
+            (Client::Address(_), Operation::ConfirmMatchmakingTextAlert) => Budget {
+                burst: 12,
+                refill_every: Duration::from_secs(10),
             },
             (Client::Session(_), Operation::SendChat) => Budget {
                 burst: 8,

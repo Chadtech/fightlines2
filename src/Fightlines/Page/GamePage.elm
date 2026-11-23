@@ -1342,6 +1342,19 @@ cancelPlanningInteraction model =
         |> centerDismountOrder (selectedUnitId model)
 
 
+closeOrderMenu : UnitId -> Model -> ( Model, Eff Msg )
+closeOrderMenu id model =
+    case dismountOrderProgress model of
+        Just _ ->
+            cancelPlanningInteraction model
+                |> E.withOut
+
+        Nothing ->
+            ( setSelection (Just (Inspecting (UnitInspection id))) model
+            , E.focus { htmlId = Battlefield.htmlId } FocusCompleted
+            )
+
+
 submitRequest : LobbyId -> Int -> List PlannedOrder -> Graphql.Http.Request Snapshot
 submitRequest lobbyId turnNumber orders =
     Api.Mutation.submitTurn
@@ -2151,23 +2164,9 @@ advancePlayback delta model =
     in
     case advance delta model.currentTurn.phase of
         Just next ->
-            let
-                ( advanced, effect ) =
-                    applyPlaybackFrame next model
-                        |> automaticallyContinueCombat
-                        |> presentPlaybackTransition delta model.currentTurn.phase
-
-                sounds : List (Eff Msg)
-                sounds =
-                    PlaybackPresentation.audioBetween
-                        { before = playback model
-                        , after = playback advanced
-                        }
-                        |> List.map E.audio
-            in
-            ( advanced
-            , E.batch (effect :: sounds)
-            )
+            applyPlaybackFrame next model
+                |> automaticallyContinueCombat
+                |> presentPlaybackTransition delta model.currentTurn.phase
 
         Nothing ->
             model
@@ -2489,7 +2488,7 @@ superUpdate lobbyId msg model =
             |> E.andThen (recordUserInteraction lobbyId msg)
             |> E.andThen (withLayoutMeasurement (workspaceLayout model))
             |> E.and (E.audio (playAudio msg model))
-            |> E.andThen (withPlaybackAudio (playbackAudio model))
+            |> E.andThen (withPlaybackAudio model)
 
 
 update : LobbyId -> Msg -> Model -> ( Model, Eff Msg )
@@ -3160,8 +3159,13 @@ update lobbyId msg model =
                     |> E.withOut
 
             else
-                cancelPlanningInteraction model
-                    |> E.withOut
+                case ( isMobileView model, orderMenuUnit model ) of
+                    ( False, Just unit ) ->
+                        closeOrderMenu unit.id model
+
+                    _ ->
+                        cancelPlanningInteraction model
+                            |> E.withOut
 
         TurnControlsMsg turnControlsMsg ->
             handleTurnControlsMsg lobbyId turnControlsMsg model
@@ -4077,14 +4081,12 @@ handleOrderMsg orderMsg model =
                     |> E.withOut
 
         OrderMenu.CancelClicked ->
-            case dismountOrderProgress model of
-                Just _ ->
-                    cancelPlanningInteraction model
-                        |> E.withOut
+            case orderMenuUnit model of
+                Just unit ->
+                    closeOrderMenu unit.id model
 
                 Nothing ->
                     model
-                        |> clearSelection
                         |> E.withOut
 
         OrderMenu.OrderFocused order ->
@@ -5002,11 +5004,26 @@ playbackAudio model =
     }
 
 
-withPlaybackAudio : PlaybackAudio -> Model -> ( Model, Eff Msg )
+withPlaybackAudio : Model -> Model -> ( Model, Eff Msg )
 withPlaybackAudio before model =
+    let
+        cues : List (Eff Msg)
+        cues =
+            PlaybackPresentation.audioBetween
+                { before = playback before
+                , after = playback model
+                }
+                |> List.map E.audio
+
+        loops : Eff Msg
+        loops =
+            syncPlaybackAudio
+                { before = playbackAudio before
+                , after = playbackAudio model
+                }
+    in
     ( model
-    , syncPlaybackAudio
-        { before = before, after = playbackAudio model }
+    , E.batch (loops :: cues)
     )
 
 
@@ -5365,6 +5382,7 @@ battlefieldView model =
             , selected = selectedPosition model
             , selectedUnitId = selectedUnit model |> Maybe.map .id
             , facingUnits = List.filter (unitShowsFacing model) model.units |> List.map .id
+            , showCombatFacing = Features.enabled Features.CombatFacing model.shared.features
             , presentation = presentation
             }
 
@@ -7796,7 +7814,7 @@ subscriptions model =
         , combatEnterShortcut model
         , reportTicks
         , Time.every 1000 ChatPollElapsed
-        , Time.every 400 AnimationTimerElapsed
+        , Time.every AnimationFrame.intervalMs AnimationTimerElapsed
         , CurrentTurn.subscriptions
             (model.battlefieldViewport /= Nothing)
             model.currentTurn

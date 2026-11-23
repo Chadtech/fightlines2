@@ -9,6 +9,7 @@ function createAudioManager(reportError = () => {}, assets = createAssetLoader()
     lobbyPlayerJoined: ["audio/lobby-player-joined-pager-v1.ogg"],
     lobbyPlayerLeft: ["audio/lobby-player-left-scanner-v1.ogg"],
     matchMakingReady: ["audio/match-making-ready-v1.ogg"],
+    combatSpotlight: ["audio/combat/indirect-fire-spotlight-v2.ogg"],
     fieldGunFire: [
       "audio/combat/field-gun-fire-01.ogg",
       "audio/combat/field-gun-fire-02.ogg",
@@ -469,7 +470,8 @@ function createAudioManager(reportError = () => {}, assets = createAssetLoader()
     // Locked or hidden pages discard requests, rather than replaying stale
     // clicks when the player eventually interacts with or returns to the page.
     if (!context || document.hidden || muted) return;
-    const combat = event.play === "tankFire" || event.play === "fieldGunFire" || event.play === "combatImpact";
+    const combat = event.play === "tankFire" || event.play === "fieldGunFire" ||
+      event.play === "combatImpact" || event.play === "combatSpotlight";
     const collision = event.play === "movementCollision";
     const group = combat || collision ? "combat" : "ui";
     const channel = collision ? "movement" : combat ? "combat" : "interface";

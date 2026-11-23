@@ -627,6 +627,7 @@ dependencies = [
  "actix-web",
  "argon2",
  "base64",
+ "blake2",
  "dotenvy",
  "juniper",
  "libc",

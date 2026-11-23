@@ -2,6 +2,13 @@ startElmApp(Elm.Fightlines, handleMessage);
 
 async function handleMessage(message, toElm) {
   switch (message.tag) {
+    case "readMatchmakingVisibility": {
+      toElm("matchmaking visibility", {
+        visitId: message.visitId,
+        hidden: document.hidden,
+      });
+      break;
+    }
     case "copyLink": {
       const { url } = message;
       let success;

@@ -98,7 +98,7 @@ description : Order -> String
 description order =
     case order of
         Move ->
-            "plan a route to another square within the unit's movement, supply, and fuel limits. trace the route with the pointer or arrow keys, then save its destination. ordinary movement stops when it encounters an enemy. trucks can move onto things to pick up cargo, such as allied units, supply crates, fuel drums, or load freight at supply or fuel depots. they can unload cargo beside their destination."
+            "plan a route to another square within the unit's movement, supply, and fuel limits. trace the route with the pointer or arrow keys, then save its destination. you can target an enemy's starting square and enter it if the enemy leaves in time. ordinary movement stops on enemy contact. trucks can move onto things to pick up cargo, such as allied units, supply crates, fuel drums, or load freight at supply or fuel depots. they can unload cargo beside their destination."
 
         HoldPosition ->
             "stay on the current square, paying normal supply upkeep without movement costs or combat readiness. a loaded truck ordered to hold position can also choose cargo to unload beside its current square."
@@ -110,7 +110,7 @@ description order =
             "keep infantry, a tank, or a field gun in place with combat readiness when attacked. it gains the same defensive readiness as an ambush, but does not fire or intercept enemies. this order costs normal supply upkeep plus readiness supplies."
 
         AttackMove ->
-            "send a unit along a route prepared to fight any enemy it encounters. choose the route first, then choose the final facing at its destination. on arrival, attack an enemy one square ahead in that direction. the red arrow shows the chosen facing. combat will interrupt the route."
+            "send a unit along a route prepared to fight any enemy it encounters. choose the route first, then choose the final facing at its destination. on arrival, it can fire at a visible enemy one square ahead in that direction. the red arrow shows the chosen facing. combat will interrupt the route."
 
         IndirectFire ->
             "a devastating attack from a remote location. keep a field gun stationary and select any tile within its indirect range, including fog. this attack hits whoever occupies that tile, including allies."

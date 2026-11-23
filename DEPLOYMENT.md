@@ -119,6 +119,40 @@ configuration to use prepaid credits. Attempts share a ten-second cooldown
 per process. Automatic delivery failures appear as `matchmaking_sms_failed`
 in the server diagnostics.
 
+Set `FIGHTLINES_MATCHMAKING_PLAYER_SMS_KEY` to a prepaid Textbelt key to enable
+player opt-in. The player feature works independently of the operator recipient.
+After 30 seconds in the queue, a player can request a six-digit verification
+code by text. The requesting browser has 10 minutes and five guesses to
+confirm the code. Confirmation starts a cancellable 24-hour alert for the next
+arrival by another browser session.
+
+The shared SMS budget allows 30 reserved notifications and recent send attempts
+combined, with at most one send attempt every ten seconds. Verification texts
+are limited to two attempts per number per 24 hours, at least a minute apart.
+The matchmaking notification has a separate limit of one attempt per number
+per 24 hours. Attempts are recorded before submitting to Textbelt. Failed or
+ambiguous submissions are logged and count against the budget.
+
+In managed deployments, only the supervisor's current release submits player
+verification texts and pending alerts. Cutover waits for a submission already
+in progress. The new release then picks up pending alerts from shared storage.
+
+To rotate the player key, set the new key in `/etc/fightlines/fightlines.env`
+and activate a new release before revoking the old key. On the first rollout
+of this handoff, also wait for any release running the previous worker to
+retire before revoking its key.
+
+Set `FIGHTLINES_MATCHMAKING_DATA_DIR` to a private directory outside the frontend
+to override the storage path. Managed releases share
+`FIGHTLINES_DEPLOYMENTS_DIR/.matchmaking`. The standalone systemd unit uses
+`/var/lib/fightlines/matchmaking-data/`, under the first directory in systemd's
+`STATE_DIRECTORY`. Local runs default to `matchmaking-data/` in the working
+directory. The server opens the store at startup even when player SMS is
+disabled. It contains phone numbers awaiting delivery, recent public chat, and
+browser-keyed mutes. Admin's **matchmaking chat moderation** panel can remove or
+restore messages and mute or unmute a browser.
+Mutes last 30 minutes and follow a browser session across names and tabs.
+
 ## HTTP requests and limits
 
 App entry documents and GraphQL responses use `Cache-Control: no-store`.
@@ -152,9 +186,11 @@ Public write mutations also use separate, shared token budgets:
 | Mutation | Session burst / refill | IP burst / refill |
 | --- | --- | --- |
 | `createLobby` | 3 / one every 60 seconds | 10 / one every 15 seconds |
-| `joinMatchMaking` | 3 / one every 60 seconds | 10 / one every 15 seconds |
+| `joinMatchMaking`, `matchAgainstAi` (shared) | 3 / one every 60 seconds | 10 / one every 15 seconds |
+| `requestMatchmakingTextAlertCode` | 4 / one every 5 minutes | 8 / one every minute |
+| `confirmMatchmakingTextAlert` | 6 / one every 30 seconds | 12 / one every 10 seconds |
 | `submitTurn` | 6 / one every 2 seconds | 24 / one every 500 milliseconds |
-| `sendChat` | 8 / one every 2 seconds | 24 / one every 500 milliseconds |
+| `sendChat`, `sendMatchmakingChat` (shared) | 8 / one every 2 seconds | 24 / one every 500 milliseconds |
 | `submitFeedback` | 2 / one every 5 minutes | 5 / one every minute |
 | `reportPlanningErrors` | 6 / one every 60 seconds | 18 / one every 15 seconds |
 | `recordAnalytics` | — | 60 / one every second |
@@ -181,8 +217,9 @@ new buckets are rejected with a retry message when full, preserving existing
 limits. Budgets reset when the server restarts. These limits apply in development
 and production, and are starting values to tune against real server load.
 
-- `FIGHTLINES_ENV`: `development` (default) or `production`; controls cookie
-  security and development-server flag availability, independently of the build.
+- `FIGHTLINES_ENV`: `development` (default) or `production`. Controls cookie
+  security, development-server flag availability, and in-game inactivity timers
+  independently of the build.
 - `FIGHTLINES_ADDR`: listen address; defaults to `127.0.0.1:8080`.
 - `FIGHTLINES_FRONTEND_DIR`: frontend asset directory; defaults to this
   checkout's `public/`. When moving the executable to another machine, set
@@ -665,11 +702,12 @@ Replay archives remain on disk. The same sweep removes unstarted lobbies after
 30 minutes without a successful join, setup change, or chat send. Lobby and chat
 polling do not extend this timer. Hosts can close unstarted lobbies immediately;
 closing or expiring a lobby preserves its on-disk chat journal. The timeout is
-`INACTIVITY_TIMEOUT` in `src/lobby.rs`. Human players in live games against
-humans or AI have two minutes to interact before a 60-second warning, with
-bounded allowances for playback and the first-game briefing. Polling does not
-renew activity. AI players and the development preview have no clock; see
-[playing](docs/PLAYING.md) for the inactivity rules.
+`INACTIVITY_TIMEOUT` in `src/lobby.rs`. In production, human players in live
+games against humans or AI have two minutes to interact before a 60-second
+warning, with bounded allowances for playback and the first-game briefing.
+Polling does not renew activity. In-game inactivity timers are disabled in
+development, and AI players have no clock. See [playing](docs/PLAYING.md) for
+the inactivity rules.
 
 Archives survive server restarts, but active games and lobbies still do not resume
 after restart. There is no automatic archive retention or deletion yet: monitor disk
@@ -680,21 +718,24 @@ need to reproduce historical behavior exactly.
 
 ## Map authoring
 
-`make editor` enables `--map-editor` without seeding a fixture. Open
-`/dev/map-editor`; the flag enables the `maps`, `createMap`, and `saveMap` operations on
+Run `make editor` to enable `--map-editor`, then open `/dev/map-editor`.
+`make dev` also starts the editor and seeds a development fixture. The flag
+enables the `maps`, `createMap`, `saveMap`, and `deleteMap` operations on
 `/graphql`. These fields remain visible in the shared schema when the flag is
 absent, but their resolvers reject requests before filesystem access. Editor
-reads require loopback clients; saves additionally require a matching localhost
+requests require loopback clients. Mutations also require a matching localhost
 Origin. Do not enable this flag on hosted servers. Production serves no editor
 page and rejects authoring operations, including with the same frontend bundle.
 
-The editor writes only existing JSON files in `FIGHTLINES_MAP_DIR`, using
-validation and atomic replacement. All servers discover maps from that directory
-and read the current files when starting a new game. Ship the map directory with
-the executable; adding or changing valid map files requires no rebuild. IDs are
-filename stems containing 1–100 lowercase ASCII letters, digits, or internal
-hyphens. An empty catalog, invalid filename, or malformed map is reported as an
-error. Existing games are unaffected by saves.
+The editor creates, replaces, and deletes map JSON files in `FIGHTLINES_MAP_DIR`.
+It validates map definitions before writing them and replaces saved files
+atomically. Deletion requires another saved map to remain in the catalog. All
+servers discover maps from that directory and read the current files when
+starting a new game. Ship the map directory with the executable. Adding,
+changing, or removing valid map files requires no rebuild. IDs are filename
+stems containing 1–100 lowercase ASCII letters, digits, or internal hyphens.
+An empty catalog, invalid filename, or malformed map is reported as an error.
+Active games and replays use their own boards.
 
 
 ## Backdrop calibration settings

@@ -271,10 +271,11 @@ for (const order of ['move', 'attack move']) {
       y: bounds.y + (y + 0.5) * bounds.height / 17,
     });
     const pinchAnchor = tile(4, 8);
-    // The direct route would skip both waypoints. Trace around the corner instead.
-    const points = '72,136 72,120 88,120 88,136';
+    // Trace a staircase to exercise the attack move's diagonal advance.
+    const points = '72,136 88,136 88,120 104,120';
     const preview = battlefield.locator('polyline[stroke-width="1.5"]');
     const saved = battlefield.locator('polyline[stroke-dasharray="2 1"]');
+    const arrows = preview.locator('..').locator(':scope > g > polygon');
     const session = await page.context().newCDPSession(page);
     const touch = (type, touchPoints = []) =>
       session.send('Input.dispatchTouchEvent', { type, touchPoints });
@@ -293,7 +294,7 @@ for (const order of ['move', 'attack move']) {
       const svgWidth = await battlefield.evaluate(element => parseFloat(getComputedStyle(element).width));
       expect(svgWidth).toBeCloseTo(bounds.width, 0);
       const origin = tile(4, 8);
-      const destination = tile(5, 8);
+      const destination = tile(6, 7);
 
       await touch('touchStart', [origin]);
       await touch('touchMove', [tile(4, 9)]);
@@ -302,10 +303,13 @@ for (const order of ['move', 'attack move']) {
       await expect(saved).toHaveCount(0);
 
       await touch('touchStart', [origin]);
-      await touch('touchMove', [tile(4, 7)]);
+      await touch('touchMove', [tile(5, 8)]);
       await touch('touchMove', [tile(5, 7)]);
       await touch('touchMove', [destination]);
       await expect(preview).toHaveAttribute('points', points);
+      if (order === 'attack move') {
+        await expect(arrows).toHaveCount(1);
+      }
       expect(await battlefield.boundingBox()).toEqual(bounds);
       await touch('touchEnd');
     } finally {
@@ -316,9 +320,15 @@ for (const order of ['move', 'attack move']) {
       const facing = battlefield.getByLabel('choose attack move final direction');
       await expect(facing).toBeVisible();
       await expect(preview).toHaveAttribute('points', points);
-      await facing.getByRole('button', { name: 'face east', exact: true }).tap();
+      await expect(arrows).toHaveCount(1);
+      await facing.getByRole('button', { name: 'face north', exact: true }).tap();
     }
     await expect(saved).toHaveAttribute('points', points);
+    if (order === 'attack move') {
+      const savedArrows = saved.locator('..').locator(':scope > g > polygon');
+      await expect(savedArrows).toHaveCount(1);
+      await expect(savedArrows.locator('..')).toHaveAttribute('transform', 'translate(104 120) rotate(-90)');
+    }
     await expect(dimmedSprite).toHaveCount(1);
     await page.getByRole('button', { name: 'revoke order', exact: true }).tap();
     await expect(saved).toHaveCount(0);
@@ -549,16 +559,51 @@ test('game over opens with the result, report, and actions visible in landscape'
 
 test('game over offers another match after entering through matchmaking', interaction, async ({ page, browser, baseURL }) => {
   const opponent = await browser.newContext({ baseURL });
+  const paired = Promise.withResolvers();
+  const releasePoll = Promise.withResolvers();
+  const roomField = /\bmatchmakingRoom\s*\(/;
+  let checkingClosure = false;
   try {
+    await page.addInitScript(() => {
+      const key = 'fightlines.localStorage';
+      const preferences = JSON.parse(localStorage.getItem(key) ?? '{}');
+      const features = [...new Set([...(preferences.features ?? []), 'matchmaking-room'])];
+      localStorage.setItem(key, JSON.stringify({ ...preferences, features }));
+    });
+    await page.route('**/graphql', async route => {
+      const payload = route.request().postDataJSON();
+      const query = payload?.query ?? '';
+      if (roomField.test(query)) {
+        if (!checkingClosure) {
+          // Exercise a real room rejection before pairing.
+          const invalidTicket = query.replace(/\bticket\s*:\s*"[^"]*"/, 'ticket: "invalid"');
+          return route.continue({ postData: { ...payload, query: invalidTicket } });
+        }
+        await paired.promise;
+      } else if (checkingClosure && /\bpollMatchMaking\s*\(/.test(query)) {
+        // Let the room closure reach the browser while the queue poll is pending.
+        await releasePoll.promise;
+      }
+      return route.continue();
+    });
+
     await page.goto('/match-making');
     await page.getByLabel('user name', { exact: true }).fill('commander');
     await page.getByRole('button', { name: 'find a game', exact: true }).tap();
-    await expect(page.getByRole('button', { name: 'cancel', exact: true })).toBeEnabled();
+    const leaveQueue = page.getByRole('button', { name: 'leave queue', exact: true });
+    const chatError = page.getByRole('alert');
+    await expect(leaveQueue).toBeEnabled();
+    await expect(chatError).toHaveText('this matchmaking visit is no longer waiting.');
 
+    checkingClosure = true;
     const { joinMatchMaking } = await graphql(opponent,
       'mutation { joinMatchMaking(name: "scout") { ... on MatchMakingMatched { gameId } } }');
     const { gameId } = joinMatchMaking;
     expect(gameId).toBeTruthy();
+    paired.resolve();
+    await expect(chatError).toHaveCount(0);
+    await expect(leaveQueue).toBeVisible();
+    releasePoll.resolve();
     await page.waitForURL(url => url.pathname === `/game/${gameId}`, { timeout: 25_000 });
     await expect(page.getByRole('group', { name: 'battlefield', exact: true })).toBeVisible();
 
@@ -591,6 +636,8 @@ test('game over offers another match after entering through matchmaking', intera
     await expect(page.getByLabel('user name', { exact: true })).toHaveValue('commander');
     await expect(page.getByRole('button', { name: 'find a game', exact: true })).toBeEnabled();
   } finally {
+    paired.resolve();
+    releasePoll.resolve();
     await opponent.close();
   }
 });

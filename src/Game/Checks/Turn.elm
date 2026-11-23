@@ -14,6 +14,7 @@ import Api.Enum.UnitKind as Kind
 import Audio
 import Game.Building exposing (Building)
 import Game.Camera as Camera
+import Game.CombatFacing exposing (CombatFacing)
 import Game.CombatHealth as CombatHealth exposing (CombatHealth)
 import Game.Coordinate as Coordinate exposing (Coordinate)
 import Game.Direction as Direction
@@ -196,6 +197,7 @@ impactEncounter impact =
         { destination = impact.destination
         , attackers = impact.attacker |> Maybe.map List.singleton |> Maybe.withDefault []
         , target = impact.target
+        , targetHits = impact.target |> Maybe.map (.health >> List.singleton) |> Maybe.withDefault []
         , building = impact.building
         }
 
@@ -206,6 +208,7 @@ playbackChecks first second =
         units : List Unit
         units =
             [ { destroyed = False
+              , combatFacing = Nothing
               , combatState = Nothing
               , combatRules =
                     { range = 1
@@ -247,6 +250,7 @@ playbackChecks first second =
                         }
               }
             , { destroyed = False
+              , combatFacing = Nothing
               , combatState = Nothing
               , combatRules =
                     { range = 1
@@ -517,7 +521,12 @@ playbackChecks first second =
                 [ name ]
     in
     List.concat
-        [ continuousMovementChecks firstFrame
+        [ combatFacingPlaybackChecks second
+            { opening = firstFrame
+            , middle = middleFrame
+            , arrival = lastFrame
+            }
+        , continuousMovementChecks firstFrame
         , collisionPlaybackChecks firstFrame { firstUnitId = first, secondUnitId = second }
         , movementAudioChecks firstFrame lastFrame
         , expect "camera subjects follow interpolated visible movers"
@@ -583,6 +592,179 @@ playbackChecks first second =
             )
         , expect "holding preserves facing" (Direction.alongPath [ { x = 1, y = 1 } ] (Just Direction.North) == Just Direction.North)
         , expect "playback ends at the resolved board" (finished == Nothing && finalUnits == units)
+        ]
+
+
+combatFacingPlaybackChecks :
+    UnitId
+    ->
+        { opening : TurnPlayback.Frame
+        , middle : TurnPlayback.Frame
+        , arrival : TurnPlayback.Frame
+        }
+    -> List String
+combatFacingPlaybackChecks tankId { opening, middle, arrival } =
+    let
+        front : List Direction.Direction -> CombatFacing
+        front directions =
+            { attackMove = True, directions = directions }
+
+        withFront : CombatFacing -> TurnPlayback.Frame -> TurnPlayback.Frame
+        withFront facing frame =
+            let
+                setFacing : Unit -> Unit
+                setFacing unit =
+                    if unit.id == tankId then
+                        { unit | combatFacing = Just facing, kind = Kind.Tank }
+
+                    else
+                        unit
+            in
+            TurnPlayback.setFrameUnits (List.map setFacing frame.units) frame
+
+        playback : TurnPlayback.Playback
+        playback =
+            battlefieldPlayback
+                (withFront (front [ Direction.North ]) opening)
+                [ withFront (front [ Direction.North ]) middle
+                , withFront (front [ Direction.South ]) arrival
+                , setFrameDurationMs 180 arrival
+                ]
+
+        facingAt : Float -> TurnPlayback.Playback -> Maybe CombatFacing
+        facingAt elapsed playing =
+            let
+                ( animation, frame ) =
+                    TurnPlayback.tick elapsed playing
+
+                tank : Maybe Unit
+                tank =
+                    List.filter (\unit -> unit.id == tankId) frame.units |> List.head
+            in
+            Maybe.map2 TurnPlayback.combatFacing animation tank
+                |> Maybe.withDefault Nothing
+
+        diagonal : CombatFacing
+        diagonal =
+            front [ Direction.North, Direction.West ]
+
+        moveTank : Coordinate -> TurnPlayback.Frame -> TurnPlayback.Frame
+        moveTank position frame =
+            let
+                relocate : Unit -> Unit
+                relocate unit =
+                    if unit.id == tankId then
+                        Unit.setOnMap position unit
+
+                    else
+                        unit
+            in
+            TurnPlayback.setFrameUnits (List.map relocate frame.units) frame
+
+        cornerPlayback : TurnPlayback.Playback
+        cornerPlayback =
+            battlefieldPlayback
+                (opening
+                    |> moveTank { x = 2, y = 2 }
+                    |> withFront (front [ Direction.North ])
+                )
+                [ withFront diagonal opening
+                , withFront diagonal middle
+                , withFront (front [ Direction.West ]) arrival
+                , arrival
+                    |> moveTank { x = 0, y = 1 }
+                    |> withFront (front [ Direction.South ])
+                , opening |> TurnPlayback.setFrameUnits []
+                ]
+
+        east : CombatFacing
+        east =
+            front [ Direction.East ]
+
+        southeast : CombatFacing
+        southeast =
+            front [ Direction.South, Direction.East ]
+
+        south : CombatFacing
+        south =
+            front [ Direction.South ]
+
+        approach : TurnPlayback.Frame
+        approach =
+            opening |> moveTank { x = 1, y = 0 }
+
+        bend : TurnPlayback.Frame
+        bend =
+            opening |> moveTank { x = 2, y = 0 }
+
+        destination : TurnPlayback.Frame
+        destination =
+            opening |> moveTank { x = 2, y = 1 } |> withFront east
+
+        turningPlayback : TurnPlayback.Playback
+        turningPlayback =
+            battlefieldPlayback
+                (withFront east approach)
+                [ approach |> withFront southeast |> setFrameDurationMs 280
+                , bend |> withFront southeast |> setFrameDurationMs 140
+                , bend |> withFront south |> setFrameDurationMs 140
+                , destination |> setFrameDurationMs 280
+                , destination |> setFrameDurationMs 180
+                ]
+
+        turningPositionAt : Float -> Maybe Point
+        turningPositionAt elapsed =
+            TurnPlayback.tick elapsed turningPlayback
+                |> Tuple.first
+                |> TurnPlayback.movingPositions
+                |> List.filter (\movement -> movement.unitId == tankId)
+                |> List.head
+                |> Maybe.map .position
+
+        expect : String -> Bool -> List String
+        expect name passed =
+            if passed then
+                []
+
+            else
+                [ name ]
+    in
+    List.concat
+        [ expect "an enemy tank faces west throughout a westbound edge across shared arrivals"
+            (List.map (\elapsed -> facingAt elapsed playback) [ 0, 90, 180, 270, 359 ]
+                == List.repeat 5 (Just (front [ Direction.West ]))
+            )
+        , expect "the endpoint facing takes effect on arrival"
+            (facingAt 360 playback == Just (front [ Direction.South ]))
+        , expect "the recorded northwest front holds only on the corner square across shared arrivals"
+            (List.map (\elapsed -> facingAt elapsed cornerPlayback) [ 179, 180, 359, 360, 539, 540, 719, 720 ]
+                == List.map Just
+                    [ front [ Direction.North ]
+                    , diagonal
+                    , diagonal
+                    , diagonal
+                    , diagonal
+                    , front [ Direction.West ]
+                    , front [ Direction.West ]
+                    , front [ Direction.South ]
+                    ]
+            )
+        , expect "a two-edge attack move goes east, southeast, then south in equal thirds before applying its ordered final facing"
+            (List.map (\elapsed -> facingAt elapsed turningPlayback) [ 0, 279, 280, 420, 559, 560, 839, 840 ]
+                == List.map Just [ east, east, southeast, southeast, southeast, south, south, east ]
+            )
+        , expect "attack facing changes within an edge keep the unit moving continuously"
+            (List.map turningPositionAt [ 140, 280, 350, 420, 490, 560, 700 ]
+                == List.map Just
+                    [ { x = 1 + 1 / 3, y = 0 }
+                    , { x = 1 + 2 / 3, y = 0 }
+                    , { x = 1 + 5 / 6, y = 0 }
+                    , { x = 2, y = 0 }
+                    , { x = 2, y = 1 / 6 }
+                    , { x = 2, y = 1 / 3 }
+                    , { x = 2, y = 2 / 3 }
+                    ]
+            )
         ]
 
 
@@ -1014,6 +1196,7 @@ truckPlaybackChecks unitId =
         units : List Unit
         units =
             [ { destroyed = False
+              , combatFacing = Nothing
               , combatState = Nothing
               , combatRules =
                     { range = 1
@@ -1108,6 +1291,7 @@ transportPlaybackChecks passengerId truckId =
             , kind = Kind.Truck
             , direction = Nothing
             , destroyed = False
+            , combatFacing = Nothing
             , combatState = Nothing
             , combatRules =
                 { range = 1
@@ -1348,6 +1532,7 @@ spriteFacingChecks id =
             , direction = Just Direction.East
             , kind = Kind.Tank
             , destroyed = False
+            , combatFacing = Nothing
             , combatState = Nothing
             , combatRules =
                 { range = 1
@@ -1520,6 +1705,7 @@ combatPlaybackChecks first second =
             , direction = Just Direction.East
             , kind = Kind.Tank
             , destroyed = False
+            , combatFacing = Nothing
             , combatState = Nothing
             , combatRules =
                 { range = 1
@@ -1716,6 +1902,7 @@ combatPlaybackChecks first second =
                                 { destination = shot.destination
                                 , attackers = []
                                 , target = Nothing
+                                , targetHits = []
                                 , building = Nothing
                                 }
                     }
@@ -1728,6 +1915,7 @@ combatPlaybackChecks first second =
                                 { destination = shot.destination
                                 , attackers = [ { unit = attacker, health = { current = 16, maximum = 16 } } ]
                                 , target = Nothing
+                                , targetHits = []
                                 , building = Just { kind = BuildingKind.Fortress, before = { current = 8, maximum = 8 }, after = { current = 7, maximum = 8 } }
                                 }
                     }
@@ -1816,13 +2004,21 @@ combatPlaybackChecks first second =
                         |> setFrameIndirectImpacts
                             [ { destination = shot.destination, attacker = Nothing, target = Nothing, building = Nothing }, { destination = shot.destination, attacker = Nothing, target = Nothing, building = Nothing } ]
 
+                pending : Maybe TurnPlayback.Playback
+                pending =
+                    TurnPlayback.start [ before, landing ]
+
                 focus : Maybe TurnPlayback.Playback
                 focus =
-                    TurnPlayback.start [ before, landing ] |> Maybe.andThen (TurnPlayback.tick 180 >> Tuple.first)
+                    pending |> Maybe.andThen (TurnPlayback.tick 180 >> Tuple.first)
+
+                holding : Maybe TurnPlayback.Playback
+                holding =
+                    focus |> Maybe.andThen (TurnPlayback.tick 499 >> Tuple.first)
 
                 shown : Maybe TurnPlayback.Playback
                 shown =
-                    focus |> Maybe.andThen (TurnPlayback.tick 300 >> Tuple.first)
+                    focus |> Maybe.andThen (TurnPlayback.tick 500 >> Tuple.first)
 
                 continued : Maybe TurnPlayback.Playback
                 continued =
@@ -1840,7 +2036,7 @@ combatPlaybackChecks first second =
                 hit =
                     TurnPlayback.start [ before, confirmed ]
                         |> Maybe.andThen (TurnPlayback.tick 180 >> Tuple.first)
-                        |> Maybe.andThen (TurnPlayback.tick 300 >> Tuple.first)
+                        |> Maybe.andThen (TurnPlayback.tick 500 >> Tuple.first)
 
                 afterHit : Maybe TurnPlayback.Playback
                 afterHit =
@@ -1864,7 +2060,7 @@ combatPlaybackChecks first second =
                 knownShown =
                     TurnPlayback.start [ before, knownLanding ]
                         |> Maybe.andThen (TurnPlayback.tick 180 >> Tuple.first)
-                        |> Maybe.andThen (TurnPlayback.tick 300 >> Tuple.first)
+                        |> Maybe.andThen (TurnPlayback.tick 500 >> Tuple.first)
 
                 knownPanel : TurnPlayback.Panel
                 knownPanel =
@@ -1922,7 +2118,7 @@ combatPlaybackChecks first second =
                             |> TurnPlayback.setFrameLosses recordedLosses
                         ]
                         |> Maybe.andThen (TurnPlayback.tick 180 >> Tuple.first)
-                        |> Maybe.andThen (TurnPlayback.tick 300 >> Tuple.first)
+                        |> Maybe.andThen (TurnPlayback.tick 500 >> Tuple.first)
 
                 targetShown : Maybe TurnPlayback.Playback
                 targetShown =
@@ -1961,7 +2157,7 @@ combatPlaybackChecks first second =
                 depotPanel =
                     TurnPlayback.start [ before, depotLanding ]
                         |> Maybe.andThen (TurnPlayback.tick 180 >> Tuple.first)
-                        |> Maybe.andThen (TurnPlayback.tick 300 >> Tuple.first)
+                        |> Maybe.andThen (TurnPlayback.tick 500 >> Tuple.first)
                         |> Maybe.andThen TurnPlayback.panels
 
                 depotReady : Float -> TurnPlayback.MapView -> Bool
@@ -2096,12 +2292,12 @@ combatPlaybackChecks first second =
                             not
                                 (CombatTheater.readyToAutomaticallyClose
                                     (panel
-                                        |> setPanelElapsed 2599
+                                        |> setPanelElapsed 2659
                                     )
                                 )
                                 && CombatTheater.readyToAutomaticallyClose
                                     (panel
-                                        |> setPanelElapsed 2600
+                                        |> setPanelElapsed 2660
                                     )
                         )
                         combined
@@ -2118,6 +2314,27 @@ combatPlaybackChecks first second =
                         == Just [ shot.destination ]
                         && Maybe.map TurnPlayback.focusPositions shown
                         == Just [ { x = 3, y = 2 } ]
+                    )
+                ++ expect "indirect impacts keep the landing spotlight through 499ms"
+                    (Maybe.andThen TurnPlayback.spotlight holding
+                        == Just [ shot.destination ]
+                        && Maybe.andThen TurnPlayback.panels holding
+                        == Nothing
+                        && Maybe.map .elapsed (Maybe.andThen TurnPlayback.panels shown)
+                        == Just 0
+                    )
+                ++ expect "only entering the indirect spotlight plays the shine cue"
+                    (PlaybackPresentation.audioBetween { before = pending, after = focus }
+                        == [ Audio.combatSpotlight ]
+                        && List.isEmpty (PlaybackPresentation.audioBetween { before = focus, after = focus })
+                        && List.isEmpty (PlaybackPresentation.audioBetween { before = focus, after = holding })
+                        && List.isEmpty (PlaybackPresentation.audioBetween { before = holding, after = shown })
+                        && List.isEmpty
+                            (PlaybackPresentation.audioBetween
+                                { before = shown
+                                , after = Maybe.map (TurnPlayback.setMapView TurnPlayback.SeeingMap) shown
+                                }
+                            )
                     )
                 ++ expect "duplicate impacts on one tile open only one theater"
                     (Maybe.andThen TurnPlayback.activeEncounter continued == Nothing)
@@ -2663,14 +2880,29 @@ combatPlaybackChecks first second =
 
                         audioChecks : List String
                         audioChecks =
-                            expect "muzzle sounds fire at clock crossings, including exact boundaries"
-                                (List.isEmpty (soundsBetween 0 1199)
-                                    && soundsBetween 1199 1200
-                                    == [ Audio.tankFire ]
-                                    && List.isEmpty (soundsBetween 1200 1244)
-                                    && soundsBetween 1244 1245
-                                    == [ Audio.tankFire ]
+                            expect "two visible combatants get one shine at spotlight entry"
+                                (PlaybackPresentation.audioBetween
+                                    { before = Just animation, after = paused }
+                                    == [ Audio.combatSpotlight ]
+                                    && List.isEmpty
+                                        (PlaybackPresentation.audioBetween
+                                            { before = paused, after = almostSpotlit }
+                                        )
+                                    && List.isEmpty
+                                        (PlaybackPresentation.audioBetween
+                                            { before = showing
+                                            , after = Maybe.map (TurnPlayback.setMapView TurnPlayback.SeeingMap) showing
+                                            }
+                                        )
                                 )
+                                ++ expect "muzzle sounds fire at clock crossings, including exact boundaries"
+                                    (List.isEmpty (soundsBetween 0 1199)
+                                        && soundsBetween 1199 1200
+                                        == [ Audio.tankFire ]
+                                        && List.isEmpty (soundsBetween 1200 1244)
+                                        && soundsBetween 1244 1245
+                                        == [ Audio.tankFire ]
+                                    )
                                 ++ expect "mixed weapon cues follow muzzle order and field-gun preparation"
                                     (fieldGunSounds 1199 1520
                                         == List.repeat 4 Audio.tankFire
@@ -2737,26 +2969,86 @@ combatPlaybackChecks first second =
                         hiddenPlayback =
                             TurnPlayback.start [ before, hidden, cleanup ] |> Maybe.andThen (TurnPlayback.tick 450 >> Tuple.first)
 
-                        newlyRevealed : CombatKind.CombatKind -> ( Maybe TurnPlayback.Playback, TurnPlayback.Frame )
-                        newlyRevealed kind =
+                        concealedOpening : Maybe TurnPlayback.Playback
+                        concealedOpening =
+                            TurnPlayback.start
+                                [ before
+                                    |> TurnPlayback.setFrameUnits [ target ]
+                                , hidden
+                                , cleanup
+                                ]
+
+                        concealedFocus : Maybe TurnPlayback.Playback
+                        concealedFocus =
+                            concealedOpening
+                                |> Maybe.andThen (TurnPlayback.tick 450 >> Tuple.first)
+
+                        newlyRevealed :
+                            Shot
+                            ->
+                                ( Maybe TurnPlayback.Playback
+                                , TurnPlayback.Frame
+                                )
+                        newlyRevealed fired =
                             let
                                 unseen : TurnPlayback.Frame
                                 unseen =
-                                    { before | units = [ target ], visibleTiles = [ shot.destination ] }
+                                    { before
+                                        | units = [ fired.target ]
+                                        , visibleTiles = [ fired.destination ]
+                                    }
+
+                                projectedHit : TurnPlayback.Frame
+                                projectedHit =
+                                    before
+                                        |> setFrameDurationMs 450
+                                        |> TurnPlayback.setFrameShots [ fired ]
+                                        |> TurnPlayback.setFrameUnits
+                                            [ fired.attacker
+                                            , Unit.setDestroyed (fired.targetHealth.after.current == 0) fired.target
+                                            ]
                             in
-                            TurnPlayback.start
-                                [ unseen
-                                , volley |> TurnPlayback.setFrameShots [ { shot | kind = kind } ]
-                                , cleanup
-                                ]
+                            TurnPlayback.start [ unseen, projectedHit, cleanup ]
                                 |> Maybe.map (TurnPlayback.tick 450)
                                 |> Maybe.withDefault ( Nothing, unseen )
 
                         ( revealedFocus, revealedFrame ) =
-                            newlyRevealed CombatKind.Ambush
+                            newlyRevealed shot
+
+                        indirectShot : Shot
+                        indirectShot =
+                            shot
+                                |> setShotKind CombatKind.IndirectFire
+                                |> setShotAttacker (Unit.setKind Kind.FieldGun attacker)
+                                |> setShotTarget (Unit.setKind Kind.Infantry target)
 
                         ( _, indirectFrame ) =
-                            newlyRevealed CombatKind.IndirectFire
+                            newlyRevealed indirectShot
+
+                        lethalIndirectShot : Shot
+                        lethalIndirectShot =
+                            indirectShot
+                                |> setShotDamage 16
+                                |> Shot.setTargetHealth
+                                    { before = { current = 16, maximum = 16 }
+                                    , after = { current = 0, maximum = 16 }
+                                    }
+
+                        ( lethalFocus, lethalFrame ) =
+                            newlyRevealed lethalIndirectShot
+
+                        ( _, friendlyFireFrame ) =
+                            lethalIndirectShot
+                                |> setShotTarget
+                                    (Unit.setPlayerNumber attacker.playerNumber indirectShot.target)
+                                |> newlyRevealed
+
+                        lethalMapPeek : Maybe (List Coordinate)
+                        lethalMapPeek =
+                            lethalFocus
+                                |> Maybe.andThen (TurnPlayback.tick 500 >> Tuple.first)
+                                |> Maybe.map (TurnPlayback.setMapView TurnPlayback.SeeingMap)
+                                |> Maybe.andThen TurnPlayback.spotlight
 
                         ( finalShot, _ ) =
                             TurnPlayback.start [ before, volley ] |> Maybe.map (TurnPlayback.tick 450) |> Maybe.withDefault ( Nothing, before )
@@ -2866,26 +3158,20 @@ combatPlaybackChecks first second =
                             , expect "camera frames combat during both spotlight and theater"
                                 (TurnPlayback.focusPositions focus == [ { x = 2, y = 2 }, { x = 3, y = 2 } ] && Maybe.map TurnPlayback.focusPositions showing == Just (TurnPlayback.focusPositions focus))
                             , expect "spotlight and map peek never highlight a concealed theater portrait"
-                                (TurnPlayback.start
-                                    [ before
-                                        |> TurnPlayback.setFrameUnits
-                                            [ target ]
-                                    , hidden
-                                    , cleanup
-                                    ]
-                                    |> Maybe.andThen (TurnPlayback.tick 450 >> Tuple.first)
+                                (concealedFocus
                                     |> Maybe.map concealedSpotlights
                                     |> (==) (Just { spotlight = Just [ { x = 3, y = 2 } ], mapPeek = Just [ { x = 3, y = 2 } ] })
                                 )
+                            , expect "one visible combatant cannot trigger the direct-combat shine"
+                                (List.isEmpty
+                                    (PlaybackPresentation.audioBetween
+                                        { before = concealedOpening
+                                        , after = concealedFocus
+                                        }
+                                    )
+                                )
                             , expect "camera never frames a concealed theater portrait"
-                                (TurnPlayback.start
-                                    [ before
-                                        |> TurnPlayback.setFrameUnits
-                                            [ target ]
-                                    , hidden
-                                    , cleanup
-                                    ]
-                                    |> Maybe.andThen (TurnPlayback.tick 450 >> Tuple.first)
+                                (concealedFocus
                                     |> Maybe.map TurnPlayback.focusPositions
                                     |> (==) (Just [ { x = 3, y = 2 } ])
                                 )
@@ -2937,8 +3223,27 @@ combatPlaybackChecks first second =
                                     && (Maybe.andThen TurnPlayback.spotlight revealedFocus |> Maybe.map List.length)
                                     == Just 2
                                 )
-                            , expect "indirect-fire portraits do not add an early battlefield reveal"
-                                (indirectFrame.units == [ target ] && indirectFrame.visibleTiles == [ shot.destination ])
+                            , expect "nonlethal indirect-fire portraits do not reveal the gun on the frozen battlefield"
+                                (indirectFrame.units
+                                    == [ indirectShot.target ]
+                                    && indirectFrame.visibleTiles
+                                    == [ shot.destination ]
+                                )
+                            , expect "lethal enemy indirect fire reveals the gun on the opening spotlight and map peek"
+                                (lethalFrame.units
+                                    == [ indirectShot.target, indirectShot.attacker ]
+                                    && List.member shot.origin lethalFrame.visibleTiles
+                                    && Maybe.andThen TurnPlayback.spotlight lethalFocus
+                                    == Just [ shot.destination, shot.origin ]
+                                    && lethalMapPeek
+                                    == Just [ shot.destination, shot.origin ]
+                                )
+                            , expect "lethal friendly indirect fire does not add a battlefield firing reveal"
+                                (List.map .id friendlyFireFrame.units
+                                    == [ second ]
+                                    && friendlyFireFrame.visibleTiles
+                                    == [ shot.destination ]
+                                )
                             , expect "a volley in the final frame still receives combat focus"
                                 (Maybe.andThen TurnPlayback.combat finalShot /= Nothing)
                             , multipleChecks
@@ -3155,7 +3460,7 @@ mergedImpactChecks fixture =
                             |> TurnPlayback.setFrameShots shots
                         ]
                         |> Maybe.andThen (TurnPlayback.tick 180 >> Tuple.first)
-                        |> Maybe.andThen (TurnPlayback.tick 300 >> Tuple.first)
+                        |> Maybe.andThen (TurnPlayback.tick 500 >> Tuple.first)
 
                 hiddenFirst : Maybe TurnPlayback.Playback
                 hiddenFirst =
@@ -3238,6 +3543,93 @@ mergedImpactChecks fixture =
                         _ ->
                             False
 
+                wound : CombatHealth
+                wound =
+                    { before = firstHealth.before
+                    , after = { current = 6, maximum = 16 }
+                    }
+
+                kill : CombatHealth
+                kill =
+                    { before = wound.after
+                    , after = { current = 0, maximum = 16 }
+                    }
+
+                overkill : CombatHealth
+                overkill =
+                    { before = kill.after, after = kill.after }
+
+                withTargetHit : CombatHealth -> IndirectImpact -> IndirectImpact
+                withTargetHit health impact =
+                    { impact
+                        | target = Just { unit = fixture.target, health = health }
+                    }
+
+                killingShot : Shot
+                killingShot =
+                    confirmed
+                        |> setShotDamage 6
+                        |> Shot.setTargetHealth kill
+
+                mixedHits : List IndirectImpact
+                mixedHits =
+                    [ withTargetHit kill visible
+                    , withTargetHit wound hidden
+                    ]
+
+                mixed : Maybe TurnPlayback.Playback
+                mixed =
+                    show mixedHits [ killingShot ]
+
+                withOverkill : Maybe TurnPlayback.Playback
+                withOverkill =
+                    show (withTargetHit overkill hidden :: mixedHits) [ killingShot ]
+
+                presentsMixedHits : List CombatHealth -> TurnPlayback.Panel -> Bool
+                presentsMixedHits expected panel =
+                    case panel.encounter of
+                        TurnPlayback.Impact impact ->
+                            (impact.targetHits == expected)
+                                && (Maybe.map .health impact.target == Just { before = wound.before, after = kill.after })
+                                && (participants panel == [ secondGun.id ])
+
+                        _ ->
+                            False
+
+                presentedMixedHits : List CombatHealth -> Maybe TurnPlayback.Playback -> Bool
+                presentedMixedHits expected playback =
+                    (playback
+                        |> Maybe.andThen TurnPlayback.panels
+                        |> Maybe.map (presentsMixedHits expected)
+                        |> (==) (Just True)
+                    )
+                        && (playback
+                                |> Maybe.andThen TurnPlayback.continueCombat
+                                |> Maybe.map (.animation >> TurnPlayback.activeEncounter)
+                                |> (==) (Just Nothing)
+                           )
+
+                impactTimes : Maybe TurnPlayback.Playback -> Maybe (List Float)
+                impactTimes playback =
+                    playback
+                        |> Maybe.andThen TurnPlayback.panels
+                        |> Maybe.map CombatTheater.impactTimes
+
+                extraImpactFollows : Bool
+                extraImpactFollows =
+                    case ( impactTimes mixed, impactTimes withOverkill ) of
+                        ( Just ((_ :: _) as ordinary), Just extra ) ->
+                            case List.reverse extra of
+                                followThrough :: preceding ->
+                                    (List.reverse preceding == ordinary)
+                                        && List.all ((>) followThrough) ordinary
+
+                                [] ->
+                                    False
+
+                        _ ->
+                            False
+
                 expect : String -> Bool -> List String
                 expect label passed =
                     if passed then
@@ -3285,9 +3677,9 @@ mergedImpactChecks fixture =
                 , expect "a long tick retains target impacts and the later building strike"
                     (soundsBetween { before = 1790, after = 6000 } damaged
                         == List.repeat 4 Audio.combatImpact
-                        && soundsBetween { before = 1790, after = 2700 } damaged
+                        && soundsBetween { before = 1790, after = 2730 } damaged
                         == List.repeat 3 Audio.combatImpact
-                        && soundsBetween { before = 2700, after = 6000 } damaged
+                        && soundsBetween { before = 2730, after = 6000 } damaged
                         == [ Audio.combatImpact ]
                     )
                 , expect "concealed landing participants are never inferred from battlefield units"
@@ -3306,6 +3698,10 @@ mergedImpactChecks fixture =
                         && (damaged |> Maybe.andThen TurnPlayback.continueCombat |> Maybe.map (.animation >> TurnPlayback.activeEncounter))
                         == Just Nothing
                     )
+                , expect "a concealed hit and visible kill preserve both health drops in one landing scene"
+                    (presentedMixedHits [ wound, kill ] mixed)
+                , expect "an extra shell adds a follow-through impact to the same scene after the kill"
+                    (presentedMixedHits [ wound, kill, overkill ] withOverkill && extraImpactFollows)
                 ]
 
 
@@ -3326,6 +3722,7 @@ combatDeathChecks first second =
                     , direction = Just Direction.East
                     , kind = Kind.Tank
                     , destroyed = False
+                    , combatFacing = Nothing
                     , combatState = Nothing
                     , combatRules =
                         { range = 1
@@ -3519,7 +3916,7 @@ combatDeathChecks first second =
                 shellDeath =
                     TurnPlayback.start [ before, concealedShell, cleanup ]
                         |> Maybe.andThen (TurnPlayback.tick 450 >> Tuple.first)
-                        |> Maybe.andThen (TurnPlayback.tick 300 >> Tuple.first)
+                        |> Maybe.andThen (TurnPlayback.tick 500 >> Tuple.first)
                         |> Maybe.andThen TurnPlayback.continueCombat
 
                 firingGun : Unit
@@ -3583,17 +3980,22 @@ combatDeathChecks first second =
                         , cleanup
                         ]
                         |> Maybe.andThen (TurnPlayback.tick 450 >> Tuple.first)
-                        |> Maybe.andThen (TurnPlayback.tick 300 >> Tuple.first)
+                        |> Maybe.andThen (TurnPlayback.tick 500 >> Tuple.first)
 
                 mixedBombardment : Maybe TurnPlayback.Playback
                 mixedBombardment =
                     bombardment [ gunKill ] [ gunMiss ]
 
-                afterGunMiss : Maybe TurnPlayback.Playback
-                afterGunMiss =
+                gunHitSpotlight : Maybe TurnPlayback.Playback
+                gunHitSpotlight =
                     mixedBombardment
                         |> Maybe.andThen TurnPlayback.continueCombat
-                        |> Maybe.andThen (.animation >> TurnPlayback.tick 300 >> Tuple.first)
+                        |> Maybe.map .animation
+
+                afterGunMiss : Maybe TurnPlayback.Playback
+                afterGunMiss =
+                    gunHitSpotlight
+                        |> Maybe.andThen (TurnPlayback.tick 500 >> Tuple.first)
 
                 concealedGunKill : IndirectImpact
                 concealedGunKill =
@@ -3644,7 +4046,7 @@ combatDeathChecks first second =
                     in
                     TurnPlayback.start [ carriedBefore, carriedDeath, cleanup ]
                         |> Maybe.andThen (TurnPlayback.tick 450 >> Tuple.first)
-                        |> Maybe.andThen (TurnPlayback.tick 300 >> Tuple.first)
+                        |> Maybe.andThen (TurnPlayback.tick 500 >> Tuple.first)
                         |> Maybe.andThen TurnPlayback.continueCombat
                         |> Maybe.andThen (.animation >> TurnPlayback.lossEvent)
 
@@ -3813,6 +4215,7 @@ combatDeathChecks first second =
                                         , { unit = firingGun, health = { current = 16, maximum = 16 } }
                                         ]
                                     , target = Nothing
+                                    , targetHits = []
                                     , building = Nothing
                                     }
                                 )
@@ -3823,6 +4226,10 @@ combatDeathChecks first second =
                         == Just second
                         && (Maybe.andThen TurnPlayback.continueCombat afterGunMiss |> Maybe.map (.frame >> dyingIds))
                         == Just [ second ]
+                    )
+                , expect "continuing from an indirect theater to the next indirect spotlight plays a new cue"
+                    (PlaybackPresentation.audioBetween { before = mixedBombardment, after = gunHitSpotlight }
+                        == [ Audio.combatSpotlight ]
                     )
                 , expect "a concealed gun's lethal impact waits for the victim's simultaneous miss"
                     (bombardment [] [ concealedGunKill, gunMiss ]
@@ -3918,6 +4325,7 @@ deathPlaybackChecks id =
             , direction = Just Direction.East
             , kind = Kind.Infantry
             , destroyed = False
+            , combatFacing = Nothing
             , combatState = Nothing
             , combatRules =
                 { range = 1
@@ -4182,6 +4590,7 @@ deathFocusChecks first second =
             , direction = Just Direction.West
             , kind = Kind.Infantry
             , destroyed = True
+            , combatFacing = Nothing
             , combatState = Nothing
             , combatRules =
                 { range = 1
@@ -4521,6 +4930,7 @@ lossDetailsChecks first second =
             , resources = Nothing
             , cargoCapacity = 0
             , destroyed = True
+            , combatFacing = Nothing
             , combatState = Nothing
             , combatRules =
                 { range = 1
@@ -4638,6 +5048,7 @@ carrierLossEventChecks first second =
                     , direction = Nothing
                     , kind = Kind.Truck
                     , destroyed = True
+                    , combatFacing = Nothing
                     , combatState = Nothing
                     , combatRules =
                         { range = 0

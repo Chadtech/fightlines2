@@ -784,14 +784,6 @@ pub fn validate(
             {
                 return Err("unloading requires an empty square.");
             }
-        } else if !attack_move
-            && planning_scenario.units.iter().any(|other| {
-                other.player_number() != player_number
-                    && other.carrier_id().is_none()
-                    && other.board_position() == Some(destination)
-            })
-        {
-            return Err("occupied squares cannot be destinations.");
         }
         if path.len() > 1 && starts_at_exit.is_none() {
             destinations.insert(destination);
@@ -1347,7 +1339,7 @@ impl Turns {
                     buildings: scenario.buildings.clone(),
                     supply_crates: scenario.supply_crates.clone(),
                     shots: Vec::new(),
-                    units: scenario.units.clone(),
+                    units: combat.frame_units(&scenario.units),
                     visible_tiles: Vec::new(),
                     duration_ms: 180,
                 });
@@ -1413,7 +1405,7 @@ impl Turns {
                         buildings: scenario.buildings.clone(),
                         supply_crates: scenario.supply_crates.clone(),
                         shots: Vec::new(),
-                        units: scenario.units.clone(),
+                        units: combat.frame_units(&scenario.units),
                         visible_tiles: Vec::new(),
                         duration_ms: 180,
                     });
@@ -1523,7 +1515,7 @@ impl Turns {
                     buildings: scenario.buildings.clone(),
                     supply_crates: scenario.supply_crates.clone(),
                     shots: Vec::new(),
-                    units: scenario.units.clone(),
+                    units: combat.frame_units(&scenario.units),
                     visible_tiles: Vec::new(),
                     duration_ms: 180,
                 });
@@ -1534,7 +1526,7 @@ impl Turns {
             }
             for unit in &mut scenario.units {
                 let id = unit.unit_id();
-                let renewed = combat.has_fired_directly(id) || contact_reveals.contains(&id);
+                let renewed = combat.has_firing_reveal(id) || contact_reveals.contains(&id);
                 unit.finish_position_reveal(renewed);
             }
             let mut events = playback_order(scenario, self.number, events)?;
@@ -1569,6 +1561,22 @@ impl Turns {
                     TurnReport::before_replenishment(player_number, &initial_units, &scenario.units)
                 })
                 .collect();
+            // Remember the resolved fronts before replenishment and upkeep change readiness.
+            let facings: BTreeMap<_, _> = scenario
+                .units
+                .iter()
+                .filter_map(|unit| {
+                    combat
+                        .presentation_facing(unit)
+                        .map(|facing| (unit.unit_id(), facing))
+                })
+                .collect();
+            let with_facings = |mut units: Vec<Unit>| {
+                for unit in units.iter_mut().filter(|unit| unit.is_alive()) {
+                    unit.combat_facing = facings.get(&unit.unit_id()).copied();
+                }
+                units
+            };
             let settlement = scenario.finish_turn_resources(self.number);
             for report in &mut reports {
                 report.finish(&initial_units, scenario, &settlement);
@@ -1589,7 +1597,7 @@ impl Turns {
                     buildings: scenario.buildings.clone(),
                     supply_crates: scenario.supply_crates.clone(),
                     shots: Vec::new(),
-                    units: resource_snapshot,
+                    units: with_facings(resource_snapshot),
                     losses: settlement.losses,
                     visible_tiles: Vec::new(),
                     duration_ms: 180,
@@ -1604,7 +1612,7 @@ impl Turns {
                 buildings: scenario.buildings.clone(),
                 supply_crates: scenario.supply_crates.clone(),
                 shots: Vec::new(),
-                units: scenario.units.clone(),
+                units: with_facings(scenario.units.clone()),
                 visible_tiles: Vec::new(),
                 duration_ms: if settlement_pause { 1400 } else { 180 },
             });
@@ -1710,7 +1718,7 @@ mod tests {
     fn victory_counts_each_combat_kind_and_embarked_passengers() -> TestResult<()> {
         for player in [PlayerNumber::Player1, PlayerNumber::Player2] {
             for kind in [UnitKind::Infantry, UnitKind::Tank, UnitKind::FieldGun] {
-                let mut scenario = Scenario::supply_point().fixture()?;
+                let mut scenario = Scenario::combined_arms_fixture().fixture()?;
                 scenario.units.retain(|unit| {
                     unit.player_number() != player
                         || unit.kind() == UnitKind::Truck
@@ -1751,7 +1759,7 @@ mod tests {
     #[test]
     fn last_passenger_keeps_stranded_army_alive_until_carrier_is_lost() -> TestResult<()> {
         for passenger_id in ["1", "12"] {
-            let mut scenario = Scenario::supply_point().fixture()?;
+            let mut scenario = Scenario::combined_arms_fixture().fixture()?;
             scenario.buildings.clear();
             scenario.units.retain(|unit| {
                 unit.player_number() == PlayerNumber::Player2
@@ -1790,7 +1798,7 @@ mod tests {
             vec![PlayerNumber::Player2],
             vec![PlayerNumber::Player1, PlayerNumber::Player2],
         ] {
-            let mut scenario = Scenario::supply_point().fixture()?;
+            let mut scenario = Scenario::combined_arms_fixture().fixture()?;
             scenario.buildings.clear();
             for unit in &mut scenario.units {
                 if exhausted.contains(&unit.player_number()) && unit.kind() != UnitKind::Truck {
@@ -1866,7 +1874,7 @@ mod tests {
 
     #[test]
     fn playback_interleaves_three_moves_and_two_moves_and_switches_initiative() -> TestResult<()> {
-        let scenario = Scenario::supply_point().fixture()?;
+        let scenario = Scenario::combined_arms_fixture().fixture()?;
         let events = playback_fixture(&scenario, [3, 2])?;
         let ids: Vec<_> = events.iter().map(|event| event.unit_id).collect();
         let order = |turn, events| -> TestResult<Vec<UnitId>> {
@@ -1892,7 +1900,7 @@ mod tests {
 
     #[test]
     fn playback_spreads_unequal_forces_and_handles_empty_player_numbers() -> TestResult<()> {
-        let scenario = Scenario::supply_point().fixture()?;
+        let scenario = Scenario::combined_arms_fixture().fixture()?;
         for counts in [[8, 3], [3, 8], [8, 8], [0, 3], [3, 0], [0, 0]] {
             for turn in [1, 2] {
                 let events = playback_fixture(&scenario, counts)?;
@@ -1926,7 +1934,7 @@ mod tests {
 
     #[test]
     fn playback_keeps_transport_after_all_movement() -> TestResult<()> {
-        let scenario = Scenario::supply_point().fixture()?;
+        let scenario = Scenario::combined_arms_fixture().fixture()?;
         let mut events = playback_fixture(&scenario, [2, 2])?;
         let mut load = events[0].clone();
         load.kind = TurnEventKind::Load;
@@ -1985,7 +1993,7 @@ mod tests {
             UnitKind::Truck,
             UnitKind::FieldGun,
         ] {
-            let mut scenario = Scenario::supply_point().fixture()?;
+            let mut scenario = Scenario::combined_arms_fixture().fixture()?;
             scenario.map = Map::from_ascii(".~.").fixture()?;
             scenario.units.retain(|unit| {
                 unit.player_number() == PlayerNumber::Player1 && unit.kind() == kind
@@ -2030,7 +2038,7 @@ mod tests {
     #[test]
     fn carried_infantry_and_guns_cannot_unload_onto_water() -> TestResult<()> {
         for kind in [UnitKind::Infantry, UnitKind::FieldGun] {
-            let mut scenario = Scenario::supply_point().fixture()?;
+            let mut scenario = Scenario::combined_arms_fixture().fixture()?;
             let carrier = scenario
                 .units
                 .iter()
@@ -2086,7 +2094,7 @@ mod tests {
             UnitKind::Truck,
             UnitKind::FieldGun,
         ] {
-            let mut scenario = Scenario::supply_point().fixture()?;
+            let mut scenario = Scenario::combined_arms_fixture().fixture()?;
             scenario.map = Map::from_ascii(".^.").fixture()?;
             scenario.units.retain(|unit| {
                 unit.player_number() == PlayerNumber::Player1 && unit.kind() == kind
@@ -2122,7 +2130,7 @@ mod tests {
     #[test]
     fn turn_report_counts_spending_without_refills_or_discarded_cargo_stock() -> TestResult<()> {
         for replenished in [false, true] {
-            let mut scenario = Scenario::supply_point().fixture()?;
+            let mut scenario = Scenario::combined_arms_fixture().fixture()?;
             scenario
                 .units
                 .retain(|unit| ["1", "4", "6"].contains(&unit.id().as_str()));
@@ -2166,7 +2174,7 @@ mod tests {
 
     #[test]
     fn turn_report_caps_known_damage_and_withholds_unobserved_enemy_losses() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         scenario.map = Map::from_ascii(".##").fixture()?;
         scenario.buildings.clear();
         scenario
@@ -2225,7 +2233,7 @@ mod tests {
     #[test]
     fn attack_move_charges_readiness_each_turn_without_an_encounter() -> TestResult<()> {
         for (attacker_id, movement_cost) in [("1", 9), ("11", 0)] {
-            let mut scenario = Scenario::supply_point().fixture()?;
+            let mut scenario = Scenario::combined_arms_fixture().fixture()?;
             scenario.map = Map::from_ascii(".....").fixture()?;
             scenario.buildings.clear();
             scenario
@@ -2298,7 +2306,7 @@ mod tests {
 
     #[test]
     fn attack_move_validation_and_submission_preserve_combat_resources() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         scenario.map = Map::from_ascii("....").fixture()?;
         scenario
             .units
@@ -2429,8 +2437,8 @@ mod tests {
         for kind in [UnitKind::Infantry, UnitKind::Tank] {
             for player in [PlayerNumber::Player1, PlayerNumber::Player2] {
                 let enemy = player.opponent();
-                let mut scenario = Scenario::supply_point().fixture()?;
-                scenario.map = Map::from_ascii("####").fixture()?;
+                let mut scenario = Scenario::combined_arms_fixture().fixture()?;
+                scenario.map = Map::from_ascii("##.#").fixture()?;
                 scenario.buildings.clear();
                 let mut attacker = scenario
                     .units
@@ -2476,7 +2484,7 @@ mod tests {
                     .fixture()?;
                 assert_eq!(revealed.board_position(), Some(Coordinate::new(1, 0)));
                 assert!(revealed.resources().is_none());
-                // Being attacked does not reveal a defender that never fires.
+                // Only the shooter gains a firing reveal.
                 assert!(
                     !scenario
                         .units
@@ -2562,7 +2570,7 @@ mod tests {
         for gun_player_number in [PlayerNumber::Player1, PlayerNumber::Player2] {
             for terrain in ["............", "..#........."] {
                 let enemy_player_number = gun_player_number.opponent();
-                let mut scenario = Scenario::supply_point().fixture()?;
+                let mut scenario = Scenario::combined_arms_fixture().fixture()?;
                 scenario.map = Map::from_ascii(terrain).fixture()?;
                 let mut gun = scenario
                     .units
@@ -2690,10 +2698,109 @@ mod tests {
     }
 
     #[test]
+    fn firing_reveal_ends_when_infantry_leaves_its_forest_tile() -> TestResult<()> {
+        let initial = MapDefinition::parse(
+            r#"{
+                "width": 4, "height": 1, "theme": "GreenForest", "depots": [],
+                "features": [],
+                "units": [
+                    {"id": 1, "position": {"x": 2, "y": 0}, "playerNumber": "Player1", "kind": "Infantry", "direction": "East"},
+                    {"id": 2, "position": {"x": 0, "y": 0}, "playerNumber": "Player2", "kind": "FieldGun", "direction": "East"},
+                    {"id": 3, "position": {"x": 3, "y": 0}, "playerNumber": "Player2", "kind": "Truck"}
+                ]
+            }"#,
+        )
+        .fixture()?
+        .scenario()
+        .fixture()?;
+        let infantry_id = UnitId::parse("1").fixture()?;
+        let firing_tile = Coordinate::new(2, 0);
+        let friendly = PlayerNumber::Player1;
+        let enemy = friendly.opponent();
+        for (terrain, moves, expected_shot) in [
+            (".##.", false, true),
+            (".##.", true, false),
+            ("..#.", true, true),
+        ] {
+            let mut scenario = initial.clone();
+            scenario.map = Map::from_ascii(terrain).fixture()?;
+            // The wounded gun makes the hit cases survivable.
+            vehicle(&mut scenario, "2")?.take_damage(8);
+
+            let mut turns = Turns::default();
+            let mut orders = holds(&scenario, friendly)?;
+            let ambush = orders.first_mut().fixture()?;
+            ambush.ambush = Some(true);
+            ambush.direction = Some(Direction::East);
+            let enemy_orders = holds(&scenario, enemy)?;
+            turns.submit(&mut scenario, friendly, 1, orders)?;
+            turns.submit(&mut scenario, enemy, 1, enemy_orders)?;
+            assert!(vehicle(&mut scenario, "1")?.position_revealed());
+
+            let mut orders = holds(&scenario, friendly)?;
+            if moves {
+                orders
+                    .first_mut()
+                    .fixture()?
+                    .path
+                    .push(CoordinateInput { x: 1, y: 0 });
+            }
+            let mut enemy_orders = holds(&scenario, enemy)?;
+            let ambush = enemy_orders
+                .iter_mut()
+                .find(|order| order.unit_id == "2")
+                .fixture()?;
+            ambush.ambush = Some(true);
+            ambush.direction = Some(Direction::East);
+            turns.submit(&mut scenario, friendly, 2, orders)?;
+            turns.submit(&mut scenario, enemy, 2, enemy_orders)?;
+
+            let destination = if moves {
+                Coordinate::new(1, 0)
+            } else {
+                firing_tile
+            };
+            let infantry = vehicle(&mut scenario, "1")?;
+            assert_eq!(infantry.board_position(), Some(destination));
+            let resolution = turns.last_resolution.as_ref().fixture()?;
+            assert_eq!(
+                resolution.frames.iter().any(|frame| {
+                    frame.shots.iter().any(|shot| {
+                        shot.kind == CombatKind::Ambush && shot.target.unit_id() == infantry_id
+                    })
+                }),
+                expected_shot,
+                "{terrain} with movement {moves}"
+            );
+            if !expected_shot {
+                let visible = visibility::visible_tiles(&scenario, enemy);
+                let observed =
+                    visibility::observed_resolution(&scenario, enemy, &visible, resolution);
+                let first = observed.frames.first().fixture()?;
+                assert!(first.units.iter().any(|unit| unit.unit_id() == infantry_id));
+                assert!(observed.frames.iter().all(|frame| {
+                    !frame.visible_tiles.contains(&destination)
+                        && frame.units.iter().all(|unit| {
+                            unit.unit_id() != infantry_id
+                                || unit.board_position() == Some(firing_tile)
+                        })
+                }));
+                assert!(
+                    !observed
+                        .events
+                        .iter()
+                        .any(|event| event.unit_id == infantry_id)
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn ambush_submission_resolves_damage_costs_and_facing_in_both_submission_orders()
     -> TestResult<()> {
         for first in [PlayerNumber::Player1, PlayerNumber::Player2] {
-            let mut scenario = Scenario::supply_point().fixture()?;
+            let mut scenario = Scenario::combined_arms_fixture().fixture()?;
             scenario.buildings.clear();
             scenario
                 .units
@@ -2765,7 +2872,7 @@ mod tests {
                 (vec![(9, 8), (9, 7)], 11),
                 (vec![(8, 7)], 0),
             ] {
-                let mut scenario = Scenario::supply_point().fixture()?;
+                let mut scenario = Scenario::combined_arms_fixture().fixture()?;
                 scenario
                     .units
                     .retain(|unit| unit.id() == "12" || unit.id() == "6");
@@ -2854,7 +2961,7 @@ mod tests {
 
     #[test]
     fn ambush_engages_a_passenger_unloading_from_a_concealed_truck() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         scenario.buildings.clear();
         scenario
             .units
@@ -2942,7 +3049,7 @@ mod tests {
 
     #[test]
     fn digging_spends_supplies_and_completes_only_at_turn_end() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         scenario.buildings.clear();
         let initial = scenario.units.first().fixture()?.clone();
         let id = initial.unit_id();
@@ -2992,7 +3099,7 @@ mod tests {
     fn indirect_fire_kills_diggers_before_protection_but_barely_hurts_entrenched_infantry()
     -> TestResult<()> {
         for already_entrenched in [false, true] {
-            let mut scenario = Scenario::supply_point().fixture()?;
+            let mut scenario = Scenario::combined_arms_fixture().fixture()?;
             scenario.buildings.clear();
             let infantry = scenario
                 .units
@@ -3141,7 +3248,7 @@ mod tests {
     #[test]
     fn digging_rejects_combined_actions_and_insufficient_supplies() -> TestResult<()> {
         for action in 0..9 {
-            let mut scenario = Scenario::supply_point().fixture()?;
+            let mut scenario = Scenario::combined_arms_fixture().fixture()?;
             let mut inputs = holds(&scenario, PlayerNumber::Player1)?;
             let input = inputs.first_mut().fixture()?;
             input.dig_in = Some(true);
@@ -3162,7 +3269,7 @@ mod tests {
             }
             assert!(validate(&scenario, PlayerNumber::Player1, inputs).is_err());
         }
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         let mut inputs = holds(&scenario, PlayerNumber::Player1)?;
         inputs.first_mut().fixture()?.dig_in = Some(true);
         scenario
@@ -3191,7 +3298,7 @@ mod tests {
 
     #[test]
     fn stand_ground_validates_and_resolves_with_readiness_and_upkeep() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         scenario.buildings.clear();
         let original = scenario.units[0].clone();
         scenario.units[0].rotate(Direction::South);
@@ -3213,18 +3320,20 @@ mod tests {
         );
         let resolution = turns.last_resolution.as_ref().fixture()?;
         assert!(resolution.frames.iter().all(|frame| frame.shots.is_empty()));
+        let settled_unit = resolution
+            .frames
+            .last()
+            .fixture()?
+            .units
+            .iter()
+            .find(|unit| unit.unit_id() == original.unit_id())
+            .fixture()?;
+        assert_eq!(settled_unit.direction(), Some(Direction::North));
         assert_eq!(
-            resolution
-                .frames
-                .last()
-                .fixture()?
-                .units
-                .iter()
-                .find(|unit| unit.unit_id() == original.unit_id())
-                .fixture()?
-                .direction(),
-            Some(Direction::North)
+            settled_unit.combat_facing(),
+            Some(combat::CombatFacing::StandGround(Direction::North))
         );
+        assert!(scenario.units[0].combat_facing().is_none());
         assert_eq!(
             resolution
                 .events
@@ -3239,7 +3348,7 @@ mod tests {
 
     #[test]
     fn stand_ground_rejects_other_actions_trucks_and_low_supplies() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         for other in 0..6 {
             let mut inputs = holds(&scenario, PlayerNumber::Player1)?;
             inputs[0].stand_ground = Some(true);
@@ -3284,7 +3393,7 @@ mod tests {
     #[test]
     fn ambush_validation_rejects_missing_direction_trucks_movement_and_insufficient_readiness()
     -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         let mut orders = holds(&scenario, PlayerNumber::Player1)?;
         orders[0].ambush = Some(true);
         assert!(validate(&scenario, PlayerNumber::Player1, orders).is_err());
@@ -3314,7 +3423,7 @@ mod tests {
 
     #[test]
     fn standalone_rotation_is_rejected_without_changing_state() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         let originals = scenario.units.clone();
         let mut orders = holds(&scenario, PlayerNumber::Player1)?;
         orders.first_mut().fixture()?.direction = Some(Direction::West);
@@ -3338,7 +3447,7 @@ mod tests {
 
     #[test]
     fn ambush_rejects_trucks_passengers_movement_and_load_receivers() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         let mut orders = holds(&scenario, PlayerNumber::Player1)?;
         let truck_order = orders
             .iter_mut()
@@ -3423,7 +3532,7 @@ mod tests {
 
     #[test]
     fn two_units_board_then_ride_and_unload_without_walking_costs() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         scenario.buildings.clear();
         let mut turns = Turns::default();
         let mut player1 = holds(&scenario, PlayerNumber::Player1)?;
@@ -3516,7 +3625,7 @@ mod tests {
     #[test]
     fn dismounted_infantry_gets_a_fresh_order_after_truck_movement() -> TestResult<()> {
         for action in ["move", "attack", "ambush", "stand", "hold"] {
-            let mut scenario = Scenario::supply_point().fixture()?;
+            let mut scenario = Scenario::combined_arms_fixture().fixture()?;
             let truck = UnitId::parse("4").fixture()?;
             let infantry_id = UnitId::parse("1").fixture()?;
             vehicle(&mut scenario, "1")?.board(truck);
@@ -3603,7 +3712,7 @@ mod tests {
     }
 
     fn infantry_dismount_fixture() -> TestResult<Scenario> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         scenario.map = Map::new(17, 17, Terrain::Plain, BTreeMap::new()).fixture()?;
         scenario.buildings.clear();
         let truck = UnitId::parse("4").fixture()?;
@@ -3880,7 +3989,7 @@ mod tests {
 
     #[test]
     fn truck_moves_then_unloads_selected_passengers_at_chosen_squares() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         let mut turns = Turns::default();
         let truck = UnitId::parse("4").fixture()?;
         vehicle(&mut scenario, "1")?.board(truck);
@@ -3923,7 +4032,7 @@ mod tests {
 
     #[test]
     fn truck_unloads_validate_cargo_adjacency_and_reserved_destinations() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         let truck = UnitId::parse("4").fixture()?;
         vehicle(&mut scenario, "1")?.board(truck);
         vehicle(&mut scenario, "2")?.board(truck);
@@ -3960,7 +4069,7 @@ mod tests {
 
     #[test]
     fn visible_enemy_unload_exits_still_reject_the_draft_atomically() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         scenario.map = Map::from_ascii("...\n...\n...").fixture()?;
         scenario
             .units
@@ -4005,7 +4114,7 @@ mod tests {
                             continue;
                         }
                         for enemy_leaves in [false, true] {
-                            let mut scenario = Scenario::supply_point().fixture()?;
+                            let mut scenario = Scenario::combined_arms_fixture().fixture()?;
                             scenario.map = Map::from_ascii("...\n.#.\n...").fixture()?;
                             scenario.units.retain(|unit| {
                                 [passenger_id, truck_id, enemy_id].contains(&unit.id().as_str())
@@ -4095,7 +4204,7 @@ mod tests {
     #[test]
     fn blocked_truck_and_occupied_exit_keep_passengers_aboard() -> TestResult<()> {
         for block_truck in [false, true] {
-            let mut scenario = Scenario::supply_point().fixture()?;
+            let mut scenario = Scenario::combined_arms_fixture().fixture()?;
             let mut turns = Turns::default();
             let truck = UnitId::parse("4").fixture()?;
             vehicle(&mut scenario, "1")?.board(truck);
@@ -4139,7 +4248,7 @@ mod tests {
 
     #[test]
     fn trucks_collect_field_guns_and_can_fill_the_second_berth() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         let mut turns = Turns::default();
         let mut player1 = holds(&scenario, PlayerNumber::Player1)?;
         set_path(&mut player1, "4", &[(2, 7), (3, 7), (4, 7)])?;
@@ -4178,7 +4287,7 @@ mod tests {
     #[test]
     fn transport_rejects_overcapacity_tanks_moving_receivers_and_invalid_unloads() -> TestResult<()>
     {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         vehicle(&mut scenario, "3")?.move_to(Coordinate::new(2, 6));
         let mut player1 = holds(&scenario, PlayerNumber::Player1)?;
         set_path(&mut player1, "1", &[(3, 7), (2, 7)])?;
@@ -4220,7 +4329,7 @@ mod tests {
 
     #[test]
     fn supplies_charge_upkeep_once_and_walking_movement_only() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         scenario.buildings.clear();
         let mut turns = Turns::default();
         for unit in &mut scenario.units {
@@ -4315,7 +4424,7 @@ mod tests {
 
     #[test]
     fn tank_movement_spends_fuel_without_movement_supplies() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         scenario.buildings.clear();
         vehicle(&mut scenario, "11")?.set_supplies_for_test(5);
         let mut turns = Turns::default();
@@ -4339,7 +4448,7 @@ mod tests {
 
     #[test]
     fn supplies_reserve_upkeep_reject_movement_and_die_after_exhaustion() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         scenario.buildings.clear();
         let mut turns = Turns::default();
         for unit in &mut scenario.units {
@@ -4382,7 +4491,7 @@ mod tests {
 
     #[test]
     fn depots_replenish_supplies_before_upkeep() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         vehicle(&mut scenario, "4")?.move_to(Coordinate::new(14, 8));
         vehicle(&mut scenario, "9")?.move_to(Coordinate::new(2, 8));
         vehicle(&mut scenario, "5")?.move_to(Coordinate::new(8, 8));
@@ -4407,7 +4516,7 @@ mod tests {
 
     #[test]
     fn walking_encounters_charge_only_traversed_tiles() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         vehicle(&mut scenario, "6")?.move_to(Coordinate::new(5, 6));
         let mut player1 = holds(&scenario, PlayerNumber::Player1)?;
         let mut player2 = holds(&scenario, PlayerNumber::Player2)?;
@@ -4452,7 +4561,7 @@ mod tests {
 
     #[test]
     fn tank_chase_resolves_identically_in_either_submission_order() -> TestResult<()> {
-        let mut initial = Scenario::supply_point().fixture()?;
+        let mut initial = Scenario::combined_arms_fixture().fixture()?;
         initial.map = map::Map::new(17, 17, map::Terrain::Plain, BTreeMap::new()).fixture()?;
         initial
             .units
@@ -4672,7 +4781,7 @@ mod tests {
         for passengers in 0..=2 {
             for freight in 0..=(2 - passengers) {
                 for kind in [ResourceKind::Supply, ResourceKind::Fuel] {
-                    let mut scenario = Scenario::supply_point().fixture()?;
+                    let mut scenario = Scenario::combined_arms_fixture().fixture()?;
                     scenario.buildings.clear();
                     let carrier = UnitId::parse("4").fixture()?;
                     for id in ["1", "2"].into_iter().take(passengers) {
@@ -4721,7 +4830,7 @@ mod tests {
 
     #[test]
     fn fuel_is_vehicle_only_and_successful_tiles_consume_it_once() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         assert!(vehicle(&mut scenario, "1")?.fuel().is_none());
         assert!(vehicle(&mut scenario, "12")?.fuel().is_none());
         assert_eq!(vehicle(&mut scenario, "11")?.fuel().fixture()?.current, 512);
@@ -4749,7 +4858,7 @@ mod tests {
 
     #[test]
     fn fuel_rejection_is_atomic_and_empty_vehicles_can_hold() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         scenario
             .buildings
             .retain(|depot| depot.kind == BuildingKind::Supply);
@@ -4783,7 +4892,7 @@ mod tests {
 
     #[test]
     fn tank_paths_must_fit_remaining_fuel_even_with_movement_points_left() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         for _ in 0..8 {
             vehicle(&mut scenario, "11")?.follow_path(
                 &[
@@ -4834,7 +4943,7 @@ mod tests {
 
     #[test]
     fn arriving_and_holding_near_fuel_depots_refills_after_movement() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         let mut fuel_depot = scenario.buildings.first().fixture()?.clone();
         fuel_depot.kind = BuildingKind::Fuel;
         fuel_depot.stock = supplies::ResourceStock::depot(ResourceKind::Fuel);
@@ -4881,7 +4990,7 @@ mod tests {
 
     #[test]
     fn supply_depots_do_not_replenish_fuel_after_arrival_or_holding() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         scenario
             .buildings
             .retain(|depot| depot.kind == BuildingKind::Supply);
@@ -4924,7 +5033,7 @@ mod tests {
 
     #[test]
     fn vehicle_encounters_charge_only_successful_tiles() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         vehicle(&mut scenario, "9")?.move_to(Coordinate::new(4, 6));
         let mut player1 = holds(&scenario, PlayerNumber::Player1)?;
         let mut player2 = holds(&scenario, PlayerNumber::Player2)?;
@@ -4949,7 +5058,7 @@ mod tests {
 
     #[test]
     fn locks_orders_resolves_once_and_rejects_stale_turns() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         let mut turns = Turns::default();
         let mut player1 = holds(&scenario, PlayerNumber::Player1)?;
         set_path(&mut player1, "1", &[(3, 7), (3, 6)])?;
@@ -4997,7 +5106,7 @@ mod tests {
     #[test]
     fn rejects_missing_duplicate_foreign_illegal_and_over_budget_orders_atomically()
     -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         for path in [
             vec![],
             vec![(0, 0)],
@@ -5032,7 +5141,7 @@ mod tests {
     }
 
     fn departure_fixture() -> TestResult<Scenario> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         scenario.map = Map::from_ascii(".....\n.....\n.....").fixture()?;
         scenario
             .units
@@ -5164,7 +5273,7 @@ mod tests {
     fn blocked_rendezvous_keeps_passengers_separate_and_does_not_load() -> TestResult<()> {
         for truck_blocked in [false, true] {
             let mut scenario = departure_fixture()?;
-            let mut enemy = Scenario::supply_point()
+            let mut enemy = Scenario::combined_arms_fixture()
                 .fixture()?
                 .units
                 .into_iter()
@@ -5319,7 +5428,7 @@ mod tests {
     #[test]
     fn blocked_allied_departure_keeps_the_follower_on_a_free_square() -> TestResult<()> {
         let mut scenario = departure_fixture()?;
-        let mut enemy = Scenario::supply_point()
+        let mut enemy = Scenario::combined_arms_fixture()
             .fixture()?
             .units
             .into_iter()
@@ -5350,8 +5459,8 @@ mod tests {
     }
 
     #[test]
-    fn allies_allow_passage_but_known_occupied_destinations_do_not() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+    fn allies_allow_passage_but_cannot_share_a_destination() -> TestResult<()> {
+        let scenario = Scenario::combined_arms_fixture().fixture()?;
         let mut orders = holds(&scenario, PlayerNumber::Player1)?;
         set_path(&mut orders, "2", &[(3, 8), (3, 7), (3, 6)])?;
         assert!(validate(&scenario, PlayerNumber::Player1, orders).is_ok());
@@ -5359,20 +5468,52 @@ mod tests {
         set_path(&mut orders, "1", &[(3, 7), (3, 6)])?;
         set_path(&mut orders, "2", &[(3, 8), (3, 7), (3, 6)])?;
         assert!(validate(&scenario, PlayerNumber::Player1, orders).is_err());
-        scenario
-            .units
-            .iter_mut()
-            .find(|unit| unit.id() == "6")
-            .fixture()?
-            .move_to(Coordinate::new(3, 6));
-        let mut orders = holds(&scenario, PlayerNumber::Player1)?;
-        set_path(&mut orders, "1", &[(3, 7), (3, 6)])?;
-        assert_eq!(
-            validate(&scenario, PlayerNumber::Player1, orders)
-                .err()
-                .fixture()?,
-            "occupied squares cannot be destinations."
-        );
+
+        Ok(())
+    }
+
+    #[test]
+    fn normal_moves_into_visible_enemy_starts_resolve_by_arrival() -> TestResult<()> {
+        let origin = Coordinate::new(0, 1);
+        let destination = Coordinate::new(1, 1);
+        let enemy_exit = Coordinate::new(2, 1);
+        for enemy_departs in [false, true] {
+            let mut scenario = Scenario::combined_arms_fixture().fixture()?;
+            scenario.map = Map::from_ascii("...\n...\n...").fixture()?;
+            scenario.buildings.clear();
+            scenario
+                .units
+                .retain(|unit| ["1", "6"].contains(&unit.id().as_str()));
+            vehicle(&mut scenario, "1")?.move_to(origin);
+            vehicle(&mut scenario, "6")?.move_to(destination);
+            let visible = visibility::visible_tiles(&scenario, PlayerNumber::Player1);
+            let observed =
+                visibility::observed_scenario(&scenario, PlayerNumber::Player1, &visible);
+            assert!(observed.units.iter().any(|unit| unit.id() == "6"));
+
+            let mut first = holds(&scenario, PlayerNumber::Player1)?;
+            let mut second = holds(&scenario, PlayerNumber::Player2)?;
+            set_path(&mut first, "1", &[(0, 1), (1, 1)])?;
+            if enemy_departs {
+                set_path(&mut second, "6", &[(1, 1), (2, 1)])?;
+            }
+            let mut turns = Turns::default();
+            turns.submit(&mut scenario, PlayerNumber::Player1, 1, first)?;
+            turns.submit(&mut scenario, PlayerNumber::Player2, 1, second)?;
+            let (first_end, second_end) = if enemy_departs {
+                (destination, enemy_exit)
+            } else {
+                (origin, destination)
+            };
+            assert_eq!(
+                vehicle(&mut scenario, "1")?.board_position(),
+                Some(first_end)
+            );
+            assert_eq!(
+                vehicle(&mut scenario, "6")?.board_position(),
+                Some(second_end)
+            );
+        }
 
         Ok(())
     }
@@ -5382,7 +5523,7 @@ mod tests {
         for both_aboard in [true, false] {
             for unloading_player_number in [PlayerNumber::Player1, PlayerNumber::Player2] {
                 for first_player_number in [PlayerNumber::Player1, PlayerNumber::Player2] {
-                    let mut scenario = Scenario::supply_point().fixture()?;
+                    let mut scenario = Scenario::combined_arms_fixture().fixture()?;
                     scenario.map =
                         map::Map::new(17, 17, map::Terrain::Plain, BTreeMap::new()).fixture()?;
                     scenario
@@ -5489,7 +5630,7 @@ mod tests {
 
     #[test]
     fn earlier_arrival_blocks_later_opposing_arrival() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         scenario
             .units
             .iter_mut()
@@ -5536,7 +5677,7 @@ mod tests {
     }
     #[test]
     fn failed_resolution_preserves_board_and_pending_submission() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         let mut turns = Turns::default();
         let first = holds(&scenario, PlayerNumber::Player1)?;
         turns.submit(&mut scenario, PlayerNumber::Player1, 1, first)?;
@@ -5571,7 +5712,7 @@ mod tests {
     }
     #[test]
     fn truck_explicitly_loads_moves_and_unloads_a_finite_supply_crate() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         scenario.units.retain(|unit| {
             unit.id() == "4" || unit.id() == "2" || unit.player_number() == PlayerNumber::Player2
         });
@@ -5628,7 +5769,7 @@ mod tests {
         for passenger in [false, true] {
             for arriving in [false, true] {
                 for reverse in [false, true] {
-                    let mut scenario = Scenario::supply_point().fixture()?;
+                    let mut scenario = Scenario::combined_arms_fixture().fixture()?;
                     scenario
                         .units
                         .retain(|unit| unit.id() == "1" || unit.id() == "4");
@@ -5683,7 +5824,7 @@ mod tests {
 
     #[test]
     fn two_crates_cannot_unload_onto_the_same_square() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         scenario.units.retain(|unit| unit.id() == "4");
         let truck = vehicle(&mut scenario, "4")?;
         truck.move_to(Coordinate::new(1, 1));
@@ -5707,7 +5848,7 @@ mod tests {
     fn truck_collects_ground_freight_only_when_requested() -> TestResult<()> {
         for kind in [ResourceKind::Supply, ResourceKind::Fuel] {
             for pickup in [None, Some(kind)] {
-                let mut scenario = Scenario::supply_point().fixture()?;
+                let mut scenario = Scenario::combined_arms_fixture().fixture()?;
                 scenario.units.retain(|unit| {
                     unit.id() == "4" || unit.player_number() == PlayerNumber::Player2
                 });
@@ -5754,7 +5895,7 @@ mod tests {
     #[test]
     fn ground_pickup_validates_resource_capacity_and_exclusive_freight_handling() -> TestResult<()>
     {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         scenario.units.retain(|unit| {
             unit.id() == "1" || unit.id() == "4" || unit.player_number() == PlayerNumber::Player2
         });
@@ -5811,7 +5952,7 @@ mod tests {
 
     #[test]
     fn fuel_depots_allow_fuel_drum_loading() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         let mut fuel_depot = scenario.buildings.first().fixture()?.clone();
         fuel_depot.kind = BuildingKind::Fuel;
         fuel_depot.stock = supplies::ResourceStock::depot(ResourceKind::Fuel);
@@ -5839,7 +5980,7 @@ mod tests {
         for (kind, capacity) in [(BuildingKind::Supply, 256), (BuildingKind::Fuel, 1024)] {
             for stock in [0, capacity, capacity + 1] {
                 for count in [1, 2] {
-                    let mut scenario = Scenario::supply_point().fixture()?;
+                    let mut scenario = Scenario::combined_arms_fixture().fixture()?;
                     let position = Coordinate::new(1, 8);
                     let mut depot = Building::new(kind, position);
                     depot.stock.current = stock;
@@ -5864,7 +6005,7 @@ mod tests {
 
     #[test]
     fn adjacent_depot_loading_is_rejected() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         vehicle(&mut scenario, "4")?.move_to(Coordinate::new(2, 7));
         let mut first = holds(&scenario, PlayerNumber::Player1)?;
         first
@@ -5881,7 +6022,7 @@ mod tests {
 
     #[test]
     fn supply_orders_reject_invalid_counts_slots_and_shared_berth_overflow() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         vehicle(&mut scenario, "4")?.move_to(Coordinate::new(2, 8));
         for count in [-1, 3] {
             let mut first = holds(&scenario, PlayerNumber::Player1)?;
@@ -5926,7 +6067,7 @@ mod tests {
 
     #[test]
     fn concealed_enemy_can_block_crate_unload_without_rejecting_submission() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         scenario.buildings.clear();
         scenario.map = Map::from_ascii(".....\n..#..\n.....").fixture()?;
         scenario
@@ -5959,7 +6100,7 @@ mod tests {
     }
 
     fn bombardment_fixture() -> TestResult<Scenario> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         let gun = scenario
             .units
             .iter()
@@ -6251,7 +6392,7 @@ mod tests {
                     .fixture()?
                     .set_supplies_for_test(0),
                 11 => {
-                    let mut tank = Scenario::supply_point()
+                    let mut tank = Scenario::combined_arms_fixture()
                         .fixture()?
                         .units
                         .into_iter()
@@ -6348,13 +6489,13 @@ mod tests {
     }
 
     #[test]
-    fn indirect_fire_keeps_guns_concealed_and_does_not_renew_reveals() -> TestResult<()> {
+    fn nonlethal_indirect_fire_does_not_reveal_guns_or_renew_reveals() -> TestResult<()> {
         for gun_player in [PlayerNumber::Player1, PlayerNumber::Player2] {
             let enemy_player = gun_player.opponent();
             for terrain in [Terrain::Plain, Terrain::Forest] {
                 for hit in [false, true] {
                     for previously_revealed in [false, true] {
-                        let mut scenario = Scenario::supply_point().fixture()?;
+                        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
                         scenario.map = Map::new(
                             20,
                             3,
@@ -6383,7 +6524,10 @@ mod tests {
                             .fixture()?;
                         gun.move_to(Coordinate::new(1, 1));
                         target.move_to(Coordinate::new(9, 1));
-                        gun.finish_position_reveal(previously_revealed);
+                        target.dig_in();
+                        if previously_revealed {
+                            gun.reveal_position();
+                        }
                         let gun_id = gun.unit_id();
                         let target_id = target.unit_id();
                         scenario.units = vec![gun, target];
@@ -6497,11 +6641,7 @@ mod tests {
         for terrain in [Terrain::Plain, Terrain::Forest] {
             let mut scenario = bombardment_fixture()?;
             scenario.map = Map::new(20, 3, terrain, BTreeMap::new()).fixture()?;
-            scenario
-                .units
-                .get_mut(1)
-                .fixture()?
-                .finish_position_reveal(true);
+            scenario.units.get_mut(1).fixture()?.reveal_position();
             let mut first = holds(&scenario, PlayerNumber::Player1)?;
             first.first_mut().fixture()?.indirect_fire = Some(CoordinateInput { x: 9, y: 1 });
             let second = holds(&scenario, PlayerNumber::Player2)?;
@@ -6538,107 +6678,119 @@ mod tests {
         let mut turns = Turns::default();
         turns.submit(&mut scenario, PlayerNumber::Player1, 1, first)?;
         turns.submit(&mut scenario, PlayerNumber::Player2, 1, second)?;
-        let resolution = turns.last_resolution.as_ref().fixture()?;
-        for player in [PlayerNumber::Player1, PlayerNumber::Player2] {
-            let visible = visibility::visible_tiles(&scenario, player);
-            let projected =
-                visibility::observed_resolution(&scenario, player, &visible, resolution);
-            let shots: Vec<_> = projected
-                .frames
-                .iter()
-                .flat_map(|frame| &frame.shots)
-                .collect();
-            if player == PlayerNumber::Player1 {
-                assert!(shots.is_empty());
-                assert!(projected.frames.iter().all(|frame| {
-                    frame
-                        .units
-                        .iter()
-                        .all(|unit| unit.player_number() == player)
-                }));
-                let report = projected.reports.first().fixture()?;
-                assert_eq!(report.damage_inflicted, 0);
-                assert_eq!(report.enemy_units_destroyed, 0);
-            } else {
-                assert!(shots.is_empty());
-            }
+        let player = PlayerNumber::Player1;
+        let projected = visibility::observed_resolution(
+            &scenario,
+            player,
+            &visibility::visible_tiles(&scenario, player),
+            turns.last_resolution.as_ref().fixture()?,
+        );
+        for frame in &projected.frames {
+            assert!(
+                frame
+                    .units
+                    .iter()
+                    .all(|unit| unit.player_number() == player)
+            );
+            assert!(frame.shots.is_empty());
+            assert!(frame.losses.is_empty());
+            assert!(
+                frame
+                    .indirect_impacts
+                    .iter()
+                    .all(|impact| impact.target.is_none())
+            );
         }
+        let report = projected.reports.first().fixture()?;
+        assert_eq!(report.damage_inflicted, 0);
+        assert_eq!(report.enemy_units_destroyed, 0);
         Ok(())
     }
 
     #[test]
-    fn indirect_targets_keep_health_without_revealing_hidden_guns_or_occupants() -> TestResult<()> {
-        for entrenched in [false, true] {
-            let mut scenario = bombardment_fixture()?;
-            let target = scenario.units.get_mut(1).fixture()?;
-            let target_id = target.unit_id();
-            if entrenched {
-                target.dig_in();
-            }
-            let mut first = holds(&scenario, PlayerNumber::Player1)?;
-            first.first_mut().fixture()?.indirect_fire = Some(CoordinateInput { x: 9, y: 1 });
-            let second = holds(&scenario, PlayerNumber::Player2)?;
-            let mut turns = Turns::default();
-            turns.submit(&mut scenario, PlayerNumber::Player1, 1, first)?;
-            turns.submit(&mut scenario, PlayerNumber::Player2, 1, second)?;
-            let resolution = turns.last_resolution.as_ref().fixture()?;
-            let impact = resolution
-                .frames
-                .iter()
-                .flat_map(|frame| &frame.indirect_impacts)
-                .next()
-                .fixture()?;
-            let target = impact.target.as_ref().fixture()?;
-            assert_eq!(target.unit.unit_id(), target_id);
-            assert_eq!(target.health.before.current(), 16);
-            assert_eq!(
-                target.health.after.current(),
-                if entrenched { 14 } else { 0 }
-            );
-            assert!(target.unit.resources().is_none());
-            for player in [PlayerNumber::Player1, PlayerNumber::Player2] {
-                let projected = visibility::observed_resolution(
-                    &scenario,
-                    player,
-                    &visibility::visible_tiles(&scenario, player),
-                    resolution,
-                );
-                let impact = projected
-                    .frames
-                    .iter()
-                    .flat_map(|frame| &frame.indirect_impacts)
-                    .next()
-                    .fixture()?;
-                assert!(projected.frames.iter().all(|frame| frame.shots.is_empty()));
-                let losses: Vec<_> = projected
-                    .frames
-                    .iter()
-                    .flat_map(|frame| &frame.losses)
-                    .collect();
-                if player == PlayerNumber::Player2 && !entrenched {
-                    assert_eq!(losses.len(), 1);
-                    let UnitLoss::ConcealedIndirectFire(loss) = losses.first().fixture()? else {
-                        return Err("concealed artillery loss exposed its attacker".into());
-                    };
-                    assert_eq!(loss.unit.unit_id(), target_id);
-                } else {
-                    assert!(losses.is_empty());
-                }
-                if player == PlayerNumber::Player1 {
-                    assert!(impact.target.is_none());
-                } else {
-                    assert!(impact.attacker.is_none());
-                    let target = impact.target.as_ref().fixture()?;
-                    assert_eq!(target.unit.unit_id(), target_id);
-                    assert_eq!(target.health.before.current(), 16);
-                    assert_eq!(
-                        target.health.after.current(),
-                        if entrenched { 14 } else { 0 }
-                    );
-                    assert!(target.unit.resources().is_none());
-                }
-            }
-        }
+    fn lethal_indirect_fire_reveals_the_gun_from_impact_through_the_following_turn()
+    -> TestResult<()> {
+        let definition = MapDefinition::parse(
+            r#"{
+                "width": 16, "height": 3, "theme": "GreenForest",
+                "features": [{"position":{"x":1,"y":1},"terrain":"Forest"}], "depots": [],
+                "units": [
+                    {"id":1,"position":{"x":1,"y":1},"playerNumber":"Player1","kind":"FieldGun","direction":"East"},
+                    {"id":2,"position":{"x":9,"y":1},"playerNumber":"Player2","kind":"Infantry","direction":"West"},
+                    {"id":3,"position":{"x":15,"y":1},"playerNumber":"Player2","kind":"Infantry","direction":"West"}
+                ]
+            }"#,
+        )
+        .fixture()?;
+        let mut scenario = definition.scenario().fixture()?;
+        let gun = scenario.units.first().fixture()?;
+        let gun_id = gun.unit_id();
+        let origin = gun.board_position().fixture()?;
+        let target_id = scenario.units.get(1).fixture()?.unit_id();
+        let mut first = holds(&scenario, PlayerNumber::Player1)?;
+        first.first_mut().fixture()?.indirect_fire = Some(CoordinateInput { x: 9, y: 1 });
+        let defender = PlayerNumber::Player2;
+        let second = holds(&scenario, defender)?;
+        let mut turns = Turns::default();
+        turns.submit(&mut scenario, PlayerNumber::Player1, 1, first)?;
+        turns.submit(&mut scenario, defender, 1, second)?;
+        let visible = visibility::visible_tiles(&scenario, defender);
+        assert!(visible.contains(&origin));
+        assert!(!visible.contains(&Coordinate::new(2, 1)));
+        let observed = visibility::observed_scenario(&scenario, defender, &visible);
+        assert!(observed.units.iter().any(|unit| unit.unit_id() == gun_id));
+
+        let projected = visibility::observed_resolution(
+            &scenario,
+            defender,
+            &visible,
+            turns.last_resolution.as_ref().fixture()?,
+        );
+        let (firing_index, volley) = projected
+            .frames
+            .iter()
+            .enumerate()
+            .find(|(_, frame)| !frame.indirect_impacts.is_empty())
+            .fixture()?;
+        let gun_visible = |frame: &TurnFrame| {
+            frame.visible_tiles.contains(&origin)
+                && frame.units.iter().any(|unit| unit.unit_id() == gun_id)
+        };
+        assert!(projected.frames.iter().take(firing_index).all(|frame| {
+            !frame.visible_tiles.contains(&origin)
+                && frame.units.iter().all(|unit| unit.unit_id() != gun_id)
+        }));
+        assert!(projected.frames.iter().skip(firing_index).all(gun_visible));
+        let shot = volley.shots.first().fixture()?;
+        assert_eq!(shot.origin, origin);
+        assert!(shot.target_health.is_lethal());
+        let impact = volley.indirect_impacts.first().fixture()?;
+        let attacker = impact.attacker.as_ref().fixture()?;
+        assert_eq!(attacker.unit.unit_id(), gun_id);
+        assert!(attacker.unit.resources().is_none());
+        let target = impact.target.as_ref().fixture()?;
+        assert_eq!(target.unit.unit_id(), target_id);
+        assert_eq!(target.health.before.current(), 16);
+        assert_eq!(target.health.after.current(), 0);
+        assert!(target.unit.resources().is_none());
+        let UnitLoss::Combat(loss) = volley.losses.first().fixture()? else {
+            return Err("artillery loss did not identify the revealed gun".into());
+        };
+        assert_eq!(loss.kind, CombatKind::IndirectFire);
+        assert_eq!(loss.unit.unit_id(), target_id);
+        assert_eq!(loss.attacker.unit_id(), gun_id);
+
+        resolve_holds(&mut scenario, &mut turns)?;
+        let visible = visibility::visible_tiles(&scenario, defender);
+        assert!(!visible.contains(&origin));
+        let following = visibility::observed_resolution(
+            &scenario,
+            defender,
+            &visible,
+            turns.last_resolution.as_ref().fixture()?,
+        );
+        assert!(gun_visible(following.frames.first().fixture()?));
+        assert!(!gun_visible(following.frames.last().fixture()?));
         Ok(())
     }
 
@@ -6753,7 +6905,7 @@ mod tests {
             assert_eq!(attacker.unit.player_number(), PlayerNumber::Player1);
             assert!(attacker.unit.resources().is_none());
             assert_eq!(attacker.health.current(), 16);
-            // The defender can see this landing but cannot see the distant gun.
+            // The defender can identify the gun only when the shell kills their unit.
             let defender = visibility::observed_resolution(
                 &scenario,
                 PlayerNumber::Player2,
@@ -6766,7 +6918,7 @@ mod tests {
                 .flat_map(|frame| &frame.indirect_impacts)
                 .next()
                 .fixture()?;
-            assert!(impact.attacker.is_none());
+            assert_eq!(impact.attacker.is_some(), x == 9);
             timelines.push(
                 projected
                     .frames
@@ -6846,7 +6998,7 @@ mod tests {
 
     #[test]
     fn indirect_fire_surviving_guns_fire_simultaneously() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         let mut selected = Vec::new();
         for player in [PlayerNumber::Player1, PlayerNumber::Player2] {
             selected.push(

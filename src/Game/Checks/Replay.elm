@@ -679,6 +679,7 @@ fixtureUnit id =
     , resources = Nothing
     , cargoCapacity = 0
     , destroyed = False
+    , combatFacing = Nothing
     , combatState = Nothing
     , combatRules =
         { range = 1

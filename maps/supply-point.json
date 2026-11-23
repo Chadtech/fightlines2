@@ -1,7 +1,7 @@
 {
+  "description": "a compact battlefield of wooded flanks, hills, and a contested central supply depot. mixed forces can push through the middle or take covered approaches, but vehicles have no fuel depots to fall back on.",
   "releaseStatus": "Released",
   "matchMaking": true,
-  "description": "a compact battlefield of wooded flanks, hills, and a contested central supply depot. mixed forces can push through the middle or take covered approaches, but vehicles have no fuel depots to fall back on.",
   "width": 17,
   "height": 17,
   "theme": "GreenForest",
@@ -746,6 +746,66 @@
   ],
   "units": [
     {
+      "id": 16,
+      "position": {
+        "x": 13,
+        "y": 11
+      },
+      "playerNumber": "Player2",
+      "kind": "FieldGun",
+      "direction": "West"
+    },
+    {
+      "id": 15,
+      "position": {
+        "x": 13,
+        "y": 5
+      },
+      "playerNumber": "Player2",
+      "kind": "FieldGun",
+      "direction": "West"
+    },
+    {
+      "id": 14,
+      "position": {
+        "x": 15,
+        "y": 8
+      },
+      "playerNumber": "Player2",
+      "kind": "Tank",
+      "direction": "West"
+    },
+    {
+      "id": 13,
+      "position": {
+        "x": 1,
+        "y": 8
+      },
+      "playerNumber": "Player1",
+      "kind": "Tank",
+      "direction": "East"
+    },
+    {
+      "id": 12,
+      "position": {
+        "x": 3,
+        "y": 11
+      },
+      "playerNumber": "Player1",
+      "kind": "FieldGun",
+      "direction": "East"
+    },
+    {
+      "id": 11,
+      "position": {
+        "x": 3,
+        "y": 5
+      },
+      "playerNumber": "Player1",
+      "kind": "FieldGun",
+      "direction": "East"
+    },
+    {
       "id": 1,
       "position": {
         "x": 3,
@@ -844,66 +904,6 @@
       "playerNumber": "Player2",
       "kind": "Truck",
       "direction": null
-    },
-    {
-      "id": 11,
-      "position": {
-        "x": 4,
-        "y": 8
-      },
-      "playerNumber": "Player1",
-      "kind": "Tank",
-      "direction": "East"
-    },
-    {
-      "id": 12,
-      "position": {
-        "x": 4,
-        "y": 7
-      },
-      "playerNumber": "Player1",
-      "kind": "FieldGun",
-      "direction": "East"
-    },
-    {
-      "id": 13,
-      "position": {
-        "x": 4,
-        "y": 9
-      },
-      "playerNumber": "Player1",
-      "kind": "FieldGun",
-      "direction": "East"
-    },
-    {
-      "id": 14,
-      "position": {
-        "x": 12,
-        "y": 8
-      },
-      "playerNumber": "Player2",
-      "kind": "Tank",
-      "direction": "West"
-    },
-    {
-      "id": 15,
-      "position": {
-        "x": 12,
-        "y": 7
-      },
-      "playerNumber": "Player2",
-      "kind": "FieldGun",
-      "direction": "West"
-    },
-    {
-      "id": 16,
-      "position": {
-        "x": 12,
-        "y": 9
-      },
-      "playerNumber": "Player2",
-      "kind": "FieldGun",
-      "direction": "West"
     }
   ]
 }

@@ -4,6 +4,7 @@ const path = require("node:path");
 const assert = require("node:assert/strict");
 const sharp = require("sharp");
 const { framesFor } = require("./build-illustrated-sprites.cjs");
+const { boardTruckWheels, truckIdleDrops, truckIdlePose } = require("./truck-idle-rig.cjs");
 const root = path.resolve(__dirname, "..");
 const source = path.join(root, "artwork/units/illustrated/rigged");
 const previous = path.join(root, "artwork/units/illustrated/idle/previous");
@@ -16,10 +17,6 @@ const rigs = {
     { name: "barrel", shape: '<polygon points="181,64 250,64 250,115 181,115"/>', pivot: [182, 89], angles: [0, -4, 0, 4] },
   ],
 };
-// Clip only the tires. The old front-wheel circle also captured the bumper.
-const wheelCenters = [[60, 199], [177, 199]];
-const wheels = wheelCenters.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="41"/>`).join("");
-const rectangle = '<rect width="256" height="256"/>';
 
 // Solve the two rigid leg segments while lowering the hip and planting the ankle.
 function legTransforms(hip, knee, ankle, drop, outward) {
@@ -41,41 +38,36 @@ function legTransforms(hip, knee, ankle, drop, outward) {
 
 function poseSvg(kind, master, frame) {
   if (kind === "field-gun") return master;
+  if (kind === "truck") return truckIdlePose(master, frame);
   const image = `<image width="256" height="256" href="data:image/png;base64,${master.toString("base64")}"/>`;
-  let definitions, layers;
-  if (kind === "truck") {
-    const drop = [0, 4, 8, 4][frame];
-    definitions = `<mask id="body"><g fill="white">${rectangle}</g><g fill="black">${wheels}</g></mask><clipPath id="wheels">${wheels}</clipPath>`;
-    layers = `<g transform="translate(0 ${drop})"><g mask="url(#body)">${image}</g></g><g clip-path="url(#wheels)">${image}</g>`;
+  const parts = rigs[kind];
+  const drop = (kind === "infantry" ? [0, 6, 11, 6] : [0, 3, 6, 3])[frame];
+  const bodyBottom = kind === "infantry" ? 145 : 177;
+  let definitions = `<clipPath id="upperBody"><rect width="256" height="${bodyBottom}"/></clipPath>` +
+    `<mask id="fixed"><rect width="256" height="256" fill="white"/><g fill="black">${parts.map(p => p.shape).join("")}</g></mask>` +
+    parts.map(p => `<clipPath id="${p.name}">${p.shape}</clipPath>`).join("");
+  const body = `<g clip-path="url(#upperBody)"><g mask="url(#fixed)">${image}</g>` + parts.map(p =>
+    `<g transform="rotate(${p.angles[frame]} ${p.pivot.join(" ")})"><g clip-path="url(#${p.name})">${image}</g></g>`).join("") + `</g>`;
+  let layers;
+  if (kind === "tank") {
+    definitions += '<clipPath id="tracks"><rect y="177" width="256" height="79"/></clipPath>';
+    layers = `<g transform="translate(0 ${drop})">${body}</g><g clip-path="url(#tracks)">${image}</g>`;
   } else {
-    const parts = rigs[kind];
-    const drop = (kind === "infantry" ? [0, 6, 11, 6] : [0, 3, 6, 3])[frame];
-    const bodyBottom = kind === "infantry" ? 145 : 177;
-    definitions = `<clipPath id="upperBody"><rect width="256" height="${bodyBottom}"/></clipPath>` +
-      `<mask id="fixed"><g fill="white">${rectangle}</g><g fill="black">${parts.map(p => p.shape).join("")}</g></mask>` +
-      parts.map(p => `<clipPath id="${p.name}">${p.shape}</clipPath>`).join("");
-    const body = `<g clip-path="url(#upperBody)"><g mask="url(#fixed)">${image}</g>` + parts.map(p =>
-      `<g transform="rotate(${p.angles[frame]} ${p.pivot.join(" ")})"><g clip-path="url(#${p.name})">${image}</g></g>`).join("") + `</g>`;
-    if (kind === "tank") {
-      definitions += '<clipPath id="tracks"><rect y="177" width="256" height="79"/></clipPath>';
-      layers = `<g transform="translate(0 ${drop})">${body}</g><g clip-path="url(#tracks)">${image}</g>`;
-    } else {
-      const legs = [
-        { name: "left", x: 0, width: 94, hip: [65, 139], knee: [50, 173], ankle: [48, 201], outward: -1 },
-        { name: "right", x: 94, width: 162, hip: [111, 139], knee: [144, 171], ankle: [142, 201], outward: 1 },
-      ];
-      let legLayers = "";
-      for (const leg of legs) {
-        const transforms = legTransforms(leg.hip, leg.knee, leg.ankle, drop, leg.outward);
-        for (const [segment, y, height] of [[0, 132, 44], [1, 170, 34]]) {
-          const id = `${leg.name}${segment}`;
-          definitions += `<clipPath id="${id}"><rect x="${leg.x}" y="${y}" width="${leg.width}" height="${height}"/></clipPath>`;
-          legLayers += `<g transform="${transforms[segment]}"><g clip-path="url(#${id})">${image}</g></g>`;
-        }
+    const legs = [
+      { name: "left", x: 0, width: 94, hip: [65, 139], knee: [50, 173], ankle: [48, 201], outward: -1 },
+      { name: "right", x: 94, width: 162, hip: [111, 139], knee: [144, 171], ankle: [142, 201], outward: 1 },
+    ];
+    let legLayers = "";
+    for (const leg of legs) {
+      const transforms = legTransforms(leg.hip, leg.knee, leg.ankle, drop, leg.outward);
+      for (const [segment, y, height] of [[0, 132, 44], [1, 170, 34]]) {
+        const id = `${leg.name}${segment}`;
+        definitions += `<clipPath id="${id}"><rect x="${leg.x}" y="${y}" width="${leg.width}" height="${height}"/></clipPath>`;
+        legLayers += `<g transform="${transforms[segment]}"><g clip-path="url(#${id})">${image}</g></g>`;
       }
-      definitions += '<clipPath id="boots"><rect y="201" width="256" height="55"/></clipPath>';
-      layers = `${legLayers}<g transform="translate(0 ${drop})">${body}</g><g clip-path="url(#boots)">${image}</g>`;
     }
+    definitions += '<clipPath id="boots"><rect y="201" width="256" height="55"/></clipPath>';
+    layers = `${legLayers}<g transform="translate(0 ${drop})">${body}</g><g clip-path="url(#boots)">${image}</g>`;
   }
   return Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256"><defs>${definitions}</defs>${layers}</svg>`);
 }
@@ -113,7 +105,7 @@ async function main() {
       if (kind === "infantry" || kind === "truck") {
         const original = poses[0];
         const region = kind === "infantry" ? [145, 60, 240, 94] : [223, 165, 244, 190];
-        const offsets = kind === "infantry" ? [0, 6, 11, 6] : [0, 4, 8, 4];
+        const offsets = kind === "infantry" ? [0, 6, 11, 6] : truckIdleDrops;
         for (let frame = 0; frame < 4; frame++) {
           for (let y = region[1]; y < region[3]; y++) for (let x = region[0]; x < region[2]; x++) {
             for (let channel = 0; channel < 4; channel++) {
@@ -129,7 +121,7 @@ async function main() {
         if (kind === "field-gun") continue;
         for (let y = 0; y < cell; y++) for (let x = 0; x < cell; x++) {
           const fixed = kind === "infantry" ? y >= 211 : kind === "tank" ? y >= 185 :
-            wheelCenters.some(([cx, cy]) => (x - cx) ** 2 + (y - cy) ** 2 < 32 ** 2);
+            boardTruckWheels.some(wheel => (x - wheel.x) ** 2 + (y - wheel.y) ** 2 < 32 ** 2);
           if (fixed) for (let channel = 0; channel < 4; channel++) {
             const i = (y * cell + x) * 4 + channel;
             assert.equal(poses[frame][i], poses[0][i], `${kind}-${team}: fixed region changed`);

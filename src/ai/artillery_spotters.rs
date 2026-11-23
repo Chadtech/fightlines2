@@ -210,9 +210,22 @@ pub(crate) fn plan(
     enemy: &EnemyMemory,
     turn: i32,
 ) -> Result<Vec<UnitOrderInput>, &'static str> {
+    plan_with_forecast_score(scenario, player, enemy, turn, |_, _| 0)
+}
+
+/// The scorer receives a simulated board built from the AI's observation,
+/// along with the number of remembered enemy contacts before simulation.
+pub(super) fn plan_with_forecast_score(
+    scenario: &Scenario,
+    player: PlayerNumber,
+    enemy: &EnemyMemory,
+    turn: i32,
+    score_forecast: impl Fn(&Scenario, usize) -> i64,
+) -> Result<Vec<UnitOrderInput>, &'static str> {
     let visible = visibility::visible_tiles(scenario, player);
     let mut observed = visibility::observed_scenario(scenario, player, &visible);
     let contacts = enemy.contacts(&observed, turn, CONTACT_POLICY);
+    let score_forecast = |board: &Scenario| score_forecast(board, contacts.len());
     // Projection hides gauges in GraphQL but retains their underlying values.
     // Replace them before any search, including combat and replenishment.
     for unit in &mut observed.units {
@@ -290,8 +303,7 @@ pub(crate) fn plan(
                 .get(index)
                 .ok_or("the AI unit has no order.")?
                 .clone();
-            // Counterplay scoring weights the worst result twice and scales by
-            // response count. Apply the same scale to the order preferences.
+            // Match the response count used to sum forecast scores.
             let score_scale = responses.len() as i64;
             let fog_readiness = |order: &UnitOrderInput| {
                 let memory_readiness = contact.map_or(0, |contact| contact.readiness(order));
@@ -334,7 +346,14 @@ pub(crate) fn plan(
                 (positioning + board_preference + last_contact + spotting) * score_scale
             };
             let evaluate = |orders: &[UnitOrderInput]| {
-                counterplay_score(&observed, player, orders, &responses, &goals)
+                counterplay_score(
+                    &observed,
+                    player,
+                    orders,
+                    &responses,
+                    &goals,
+                    &score_forecast,
+                )
             };
             let mut best_score =
                 evaluate(&orders)? + fog_readiness(&best) + tactical_preference(&best);
@@ -673,18 +692,28 @@ fn direction_offset(direction: Direction) -> (i32, i32) {
     }
 }
 
-/// Weight the worst response twice as heavily as the mean. Scaling
-/// by response count avoids rounding and keeps order bonuses comparable.
+/// Sum scores across responses so each candidate is tested against the same
+/// counterplay. Order bonuses are scaled by the response count to match.
 fn counterplay_score(
     scenario: &Scenario,
     player: PlayerNumber,
     own_orders: &[UnitOrderInput],
     responses: &[Vec<UnitOrderInput>],
     goals: &BTreeMap<UnitId, StrategicGoal>,
+    score_forecast: &impl Fn(&Scenario) -> i64,
 ) -> Result<i64, &'static str> {
     let scores = responses
         .iter()
-        .map(|response| forecast(scenario, player, own_orders, response, goals))
+        .map(|response| {
+            forecast(
+                scenario,
+                player,
+                own_orders,
+                response,
+                goals,
+                score_forecast,
+            )
+        })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(scores.iter().sum::<i64>())
 }
@@ -727,6 +756,7 @@ fn forecast(
     own_orders: &[UnitOrderInput],
     enemy_orders: &[UnitOrderInput],
     goals: &BTreeMap<UnitId, StrategicGoal>,
+    score_forecast: &impl Fn(&Scenario) -> i64,
 ) -> Result<i64, &'static str> {
     let mut board = scenario.clone();
     let mut turns = Turns::default();
@@ -773,5 +803,5 @@ fn forecast(
             }
         }
     }
-    Ok(score)
+    Ok(score + score_forecast(&board))
 }

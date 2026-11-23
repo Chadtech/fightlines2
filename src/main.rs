@@ -27,6 +27,7 @@ mod map_editor;
 mod map_id;
 mod map_thumbnail;
 mod match_making;
+mod matchmaking_data;
 mod matchmaking_sms;
 mod movement;
 mod movement_resolution;
@@ -55,10 +56,13 @@ use actix_web::{
     middleware::{self, DefaultHeaders},
     web,
 };
+use deployment::CurrentReleaseLock;
 use environment::Environment;
 
 use std::{
-    env, io,
+    env,
+    ffi::OsString,
+    io,
     net::TcpListener,
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -109,11 +113,31 @@ fn main() -> io::Result<()> {
     result
 }
 
+fn matchmaking_data_directory(setting: impl Fn(&'static str) -> Option<OsString>) -> PathBuf {
+    setting("FIGHTLINES_MATCHMAKING_DATA_DIR")
+        .map(PathBuf::from)
+        .or_else(|| {
+            setting("FIGHTLINES_DEPLOYMENTS_DIR")
+                .map(|directory| PathBuf::from(directory).join(".matchmaking"))
+        })
+        .or_else(|| {
+            let directories = setting("STATE_DIRECTORY")?;
+            env::split_paths(&directories)
+                .next()
+                .filter(|directory| directory.is_absolute())
+                .map(|directory| directory.join("matchmaking-data"))
+        })
+        .unwrap_or_else(|| PathBuf::from("matchmaking-data"))
+}
+
 async fn run(frontend: PathBuf, log_directory: PathBuf) -> io::Result<()> {
     let environment = Environment::load()?;
+    environment.validate_arguments(env::args().skip(1))?;
     let admin_auth = admin::Auth::load()?;
     let sms = matchmaking_sms::Alerts::load()?.map(web::Data::new);
-    environment.validate_arguments(env::args().skip(1))?;
+    let player_alerts = matchmaking_sms::PlayerAlerts::load()?;
+    let matchmaking_path = matchmaking_data_directory(env::var_os);
+    let matchmaking_data = matchmaking_data::Data::open(matchmaking_path, &frontend)?;
     let address = env::var("FIGHTLINES_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".into());
 
     let seed_override = match env::var("FIGHTLINES_SEED") {
@@ -161,7 +185,9 @@ async fn run(frontend: PathBuf, log_directory: PathBuf) -> io::Result<()> {
         store::Store::new(seed)
     };
     let store = store
+        .with_environment(environment)
         .with_game_logs(logs)
+        .with_matchmaking(matchmaking_data, player_alerts)
         .with_deployment(deployment::Deployment::load(&frontend)?);
     let editor_enabled = env::args().any(|argument| argument == "--map-editor");
     let editor = web::Data::new(map_editor::Editor {
@@ -185,6 +211,7 @@ async fn run(frontend: PathBuf, log_directory: PathBuf) -> io::Result<()> {
         },
     ));
     let cleanup_store = store.clone();
+    let alerts_store = store.clone();
     let server = HttpServer::new(move || {
         let mut app = App::new()
             .wrap(DefaultHeaders::new().add(("Cache-Control", "no-cache")))
@@ -214,9 +241,61 @@ async fn run(frontend: PathBuf, log_directory: PathBuf) -> io::Result<()> {
     .listen(listener)?
     .run();
     let cleanup = actix_web::rt::spawn(cleanup_expired_entries(cleanup_store));
+    let alerts = actix_web::rt::spawn(deliver_matchmaking_alerts(alerts_store));
     let result = server.await;
     cleanup.abort();
+    alerts.abort();
     result
+}
+
+async fn deliver_matchmaking_alerts(store: web::Data<store::Store>) {
+    let dispatch = tracing::dispatcher::get_default(Clone::clone);
+    let interval = if store.matchmaking_alerts.is_some() {
+        Duration::from_secs(1)
+    } else {
+        Duration::from_secs(60)
+    };
+    loop {
+        actix_web::rt::time::sleep(interval).await;
+        let store = store.clone();
+        let dispatch = dispatch.clone();
+        let result = web::block(move || {
+            tracing::dispatcher::with_default(&dispatch, || {
+                if let Some(alerts) = &store.matchmaking_alerts {
+                    deliver_pending_matchmaking_alert(&store, |phone| alerts.deliver(phone))?;
+                } else {
+                    store.matchmaking_data.expire_alerts()?;
+                }
+                Ok::<_, juniper::FieldError>(())
+            })
+        })
+        .await;
+        if !matches!(result, Ok(Ok(()))) {
+            tracing::warn!(
+                event = "matchmaking_alert_worker_failed",
+                "could not process player text alerts"
+            );
+        }
+    }
+}
+
+fn deliver_pending_matchmaking_alert(
+    store: &store::Store,
+    deliver: impl FnOnce(&matchmaking_sms::PhoneNumber),
+) -> juniper::FieldResult<()> {
+    let _current_release = match &store.deployment {
+        Some(deployment) => match deployment.try_lock_current()? {
+            CurrentReleaseLock::Held(lock) => Some(lock),
+            CurrentReleaseLock::Busy | CurrentReleaseLock::OtherRelease => return Ok(()),
+        },
+        None => None,
+    };
+    // Keep ownership through submission so cutover waits for a send in progress.
+    // The matchmaking storage lock is released before the provider call.
+    if let Some(phone) = store.matchmaking_data.claim_delivery()? {
+        deliver(&phone);
+    }
+    Ok(())
 }
 
 async fn cleanup_expired_entries(store: web::Data<store::Store>) {
@@ -338,7 +417,40 @@ mod tests {
     use super::*;
     use crate::test_support::TestResult;
     use actix_web::{http::StatusCode, test};
-    use std::fs;
+    use std::{collections::HashMap, fs};
+
+    #[actix_web::test]
+    async fn matchmaking_data_directory_prefers_hosted_state_to_the_working_directory() {
+        let directory = |settings: &HashMap<_, _>| {
+            matchmaking_data_directory(|name| settings.get(name).copied().map(OsString::from))
+        };
+        let mut settings = HashMap::new();
+        assert_eq!(directory(&settings), Path::new("matchmaking-data"));
+
+        settings.insert("STATE_DIRECTORY", "/var/lib/fightlines:/var/lib/other");
+        assert_eq!(
+            directory(&settings),
+            Path::new("/var/lib/fightlines/matchmaking-data")
+        );
+
+        settings.insert(
+            "FIGHTLINES_DEPLOYMENTS_DIR",
+            "/var/lib/fightlines/deployments",
+        );
+        assert_eq!(
+            directory(&settings),
+            Path::new("/var/lib/fightlines/deployments/.matchmaking")
+        );
+
+        settings.insert(
+            "FIGHTLINES_MATCHMAKING_DATA_DIR",
+            "/var/lib/custom-matchmaking",
+        );
+        assert_eq!(
+            directory(&settings),
+            Path::new("/var/lib/custom-matchmaking")
+        );
+    }
 
     #[actix_web::test]
     async fn admin_routes_keep_replay_navigation_in_the_admin_app() -> TestResult<()> {

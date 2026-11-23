@@ -151,12 +151,19 @@ They depend on the saved orders, not on the candidate route.
 -}
 canStopAt : MovePurpose -> PlannedTransport.Occupancy -> Bool -> Unit -> Movement.Option -> Bool
 canStopAt purpose destinations dismounting unit option =
+    let
+        alliedOccupants : List Unit
+        alliedOccupants =
+            List.filter
+                (\other -> other.playerNumber == unit.playerNumber)
+                destinations.units
+    in
     case purpose of
         NormalMove ->
             let
                 endsOnTruck : Bool
                 endsOnTruck =
-                    destinations.units
+                    alliedOccupants
                         |> List.any
                             (\other ->
                                 (other.kind == Kind.Truck)
@@ -166,16 +173,12 @@ canStopAt purpose destinations dismounting unit option =
             not (dismounting && endsOnTruck)
                 && Movement.canStop
                     destinations.reserved
-                    destinations.units
+                    alliedOccupants
                     unit
                     option
 
         AttackMove ->
             let
-                alliedOccupants : List Unit
-                alliedOccupants =
-                    List.filter (\other -> other.playerNumber == unit.playerNumber) destinations.units
-
                 occupied : Bool
                 occupied =
                     List.any

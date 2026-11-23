@@ -9,6 +9,7 @@ module DevPanel exposing
     )
 
 import AppVersion
+import Css
 import Features exposing (Feature)
 import Html.Styled as H exposing (Html)
 import Html.Styled.Attributes as A
@@ -110,9 +111,12 @@ dialog zone errors features model =
             [ A.css
                 [ S.grid
                 , S.gridColumns "7rem minmax(0, 1fr)"
+                , S.gridRows "minmax(0, 1fr)"
                 , S.g3
-                , S.h75Viewport
-                , S.flex1
+
+                -- Leave room for the title, version, footer, and viewport margins.
+                , Css.property "flex"
+                    "1 1 clamp(0px, 100dvh - 10rem, 28rem)"
                 , S.minH0
                 , S.belowWidth 480
                     [ S.gridColumns "5rem minmax(0, 1fr)" ]

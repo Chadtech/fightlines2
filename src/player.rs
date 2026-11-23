@@ -15,6 +15,7 @@ pub(crate) enum AiOpponent {
     ScreenedBattery,
     FindTheBlindSide,
     ArtillerySpotters,
+    Learned,
 }
 
 impl PlayerController {
@@ -25,6 +26,7 @@ impl PlayerController {
             Self::Ai(AiOpponent::ScreenedBattery) => Controller::ScreenedBattery,
             Self::Ai(AiOpponent::FindTheBlindSide) => Controller::FindTheBlindSide,
             Self::Ai(AiOpponent::ArtillerySpotters) => Controller::ArtillerySpotters,
+            Self::Ai(AiOpponent::Learned) => Controller::Learned,
         }
     }
 
@@ -47,6 +49,8 @@ pub enum Controller {
     FindTheBlindSide,
     #[graphql(name = "AI_VERY_HARD")]
     ArtillerySpotters,
+    #[graphql(name = "AI_LEARNED")]
+    Learned,
 }
 
 impl Controller {
@@ -57,6 +61,7 @@ impl Controller {
             Self::ScreenedBattery => Some(AiOpponent::ScreenedBattery),
             Self::FindTheBlindSide => Some(AiOpponent::FindTheBlindSide),
             Self::ArtillerySpotters => Some(AiOpponent::ArtillerySpotters),
+            Self::Learned => Some(AiOpponent::Learned),
         }
     }
 }
@@ -71,6 +76,7 @@ pub enum RecordedController {
     ScreenedBattery,
     FindTheBlindSide,
     ArtillerySpotters,
+    Learned,
 }
 
 impl RecordedController {
@@ -82,6 +88,7 @@ impl RecordedController {
             Self::ScreenedBattery => Some(Controller::ScreenedBattery),
             Self::FindTheBlindSide => Some(Controller::FindTheBlindSide),
             Self::ArtillerySpotters => Some(Controller::ArtillerySpotters),
+            Self::Learned => Some(Controller::Learned),
         }
     }
 }
@@ -94,6 +101,7 @@ impl From<Controller> for RecordedController {
             Controller::ScreenedBattery => Self::ScreenedBattery,
             Controller::FindTheBlindSide => Self::FindTheBlindSide,
             Controller::ArtillerySpotters => Self::ArtillerySpotters,
+            Controller::Learned => Self::Learned,
         }
     }
 }

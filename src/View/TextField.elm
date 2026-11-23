@@ -3,10 +3,13 @@ module View.TextField exposing
     , accessibleLabel
     , disabled
     , password
+    , phone
     , simple
     , toHtml
+    , verificationCode
     , withAutofocus
     , withHtmlId
+    , withPlaceholder
     , withoutAutocomplete
     )
 
@@ -35,12 +38,15 @@ type alias TextField msg =
     , autofocus : Bool
     , autocomplete : Bool
     , kind : Kind
+    , placeholder : Maybe String
     }
 
 
 type Kind
     = Text
     | Password
+    | Phone
+    | VerificationCode
 
 
 
@@ -59,6 +65,7 @@ simple initialValue onChange =
     , autofocus = False
     , autocomplete = True
     , kind = Text
+    , placeholder = Nothing
     }
 
 
@@ -70,6 +77,31 @@ password value onChange =
             simple value onChange
     in
     { field | kind = Password }
+
+
+phone : String -> (String -> msg) -> TextField msg
+phone value onChange =
+    let
+        field : TextField msg
+        field =
+            simple value onChange
+    in
+    { field | kind = Phone }
+
+
+verificationCode : String -> (String -> msg) -> TextField msg
+verificationCode value onChange =
+    let
+        field : TextField msg
+        field =
+            simple value onChange
+    in
+    { field | kind = VerificationCode }
+
+
+withPlaceholder : String -> TextField msg -> TextField msg
+withPlaceholder placeholder textField =
+    { textField | placeholder = Just placeholder }
 
 
 withHtmlId : String -> TextField msg -> TextField msg
@@ -159,8 +191,14 @@ toHtml textField =
                 Password ->
                     "password"
 
-        passwordAttributes : List (Html.Attribute msg)
-        passwordAttributes =
+                Phone ->
+                    "tel"
+
+                VerificationCode ->
+                    "text"
+
+        kindAttributes : List (Html.Attribute msg)
+        kindAttributes =
             case textField.kind of
                 Text ->
                     []
@@ -169,7 +207,22 @@ toHtml textField =
                     [ Attr.attribute "autocomplete" "current-password"
                     , Attr.spellcheck False
                     ]
+
+                Phone ->
+                    [ Attr.attribute "autocomplete" "tel" ]
+
+                VerificationCode ->
+                    [ Attr.attribute "autocomplete" "one-time-code"
+                    , Attr.attribute "inputmode" "numeric"
+                    , Attr.maxlength 6
+                    ]
+
+        placeholderAttributes : List (Html.Attribute msg)
+        placeholderAttributes =
+            textField.placeholder
+                |> Maybe.map (Attr.placeholder >> List.singleton)
+                |> Maybe.withDefault []
     in
     Html.input
-        (fieldAttributes ++ idAttributes ++ accessibleLabelAttributes ++ autocompleteAttributes ++ passwordAttributes)
+        (fieldAttributes ++ idAttributes ++ accessibleLabelAttributes ++ autocompleteAttributes ++ kindAttributes ++ placeholderAttributes)
         []

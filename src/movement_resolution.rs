@@ -1,5 +1,5 @@
 //! Shared arrivals use accumulated terrain cost / full movement allowance.
-//! Integer ticks are the least common multiple of allowances, never float comparisons.
+//! Integer ticks also represent thirds of each edge for attack-move turns.
 use crate::{
     combat::{AdvanceFacing, Combat},
     map::{Coordinate, Terrain},
@@ -8,6 +8,7 @@ use crate::{
     scenario::{Direction, Scenario, Unit, UnitId},
     turns::{self, MovementCollision, PlannedLoad, TurnFrame},
     unit_order::{UnitOrder, UnitOrderKind},
+    visibility,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -56,7 +57,7 @@ pub struct MovementResolution {
     pub frames: Vec<TurnFrame>,
 }
 
-fn frame(board: &Scenario, duration_ms: i32) -> TurnFrame {
+fn frame(board: &Scenario, duration_ms: i32, units: Vec<Unit>) -> TurnFrame {
     TurnFrame {
         losses: Vec::new(),
         sabotages: Vec::new(),
@@ -66,13 +67,13 @@ fn frame(board: &Scenario, duration_ms: i32) -> TurnFrame {
         buildings: board.buildings.clone(),
         supply_crates: board.supply_crates.clone(),
         shots: Vec::new(),
-        units: board.units.clone(),
+        units,
         visible_tiles: Vec::new(),
         duration_ms,
     }
 }
 
-// A full movement turn is 2520ms (30ms per exact tick for current budgets).
+// A full movement turn is 2520ms (10ms per exact tick for current budgets).
 const MOVEMENT_DURATION_MS: i32 = 2520;
 
 struct ArrivalTime {
@@ -161,11 +162,31 @@ struct MovementPlan {
 }
 
 impl MovementPlan {
-    fn facing_for_step(&self, step_number: usize) -> Option<AdvanceFacing> {
+    fn traveled_facing(&self, traveled: &[Coordinate]) -> Option<AdvanceFacing> {
         self.advance_facings
-            .get(step_number.checked_sub(1)?)
+            .get(traveled.len().checked_sub(2)?)
             .copied()
     }
+
+    fn corner_facing(&self, corner: usize) -> Option<AdvanceFacing> {
+        AdvanceFacing::around_corner(
+            *self.path.get(corner.checked_sub(1)?)?,
+            *self.path.get(corner)?,
+            *self.path.get(corner + 1)?,
+        )
+    }
+
+    fn departure_facing(&self, edge: usize) -> Option<AdvanceFacing> {
+        let forward = *self.advance_facings.get(edge)?;
+        self.path.get(edge + 1)?;
+        Some(self.corner_facing(edge).unwrap_or(forward))
+    }
+}
+
+#[derive(Default)]
+struct MovementBoundary {
+    arrivals: Vec<(UnitId, Coordinate)>,
+    facing_changes: Vec<(UnitId, AdvanceFacing)>,
 }
 
 fn resolve_prepared(
@@ -313,10 +334,10 @@ fn resolve_arrivals(
     if rules.iter().any(|rule| rule.budget <= 0) {
         return Err(ResolutionError::InvalidAllowance);
     }
-    let ticks = rules.iter().fold(1, |total, rule| {
+    let ticks = 3 * rules.iter().fold(1, |total, rule| {
         total / gcd(total, rule.budget) * rule.budget
     });
-    let mut arrivals: BTreeMap<i32, Vec<(UnitId, Coordinate)>> = BTreeMap::new();
+    let mut timeline = BTreeMap::<i32, MovementBoundary>::new();
     for order in orders {
         let unit = scenario
             .units
@@ -327,22 +348,46 @@ fn resolve_arrivals(
             .iter()
             .find(|rule| rule.kind == unit.kind())
             .ok_or(ResolutionError::MissingRule)?;
-        let mut cost = 0;
-        for destination in order.path.iter().skip(1) {
+        let mut departure_tick = 0;
+        for (edge, destination) in order.path.iter().skip(1).enumerate() {
             let terrain = scenario
                 .map
                 .tile_at(*destination)
                 .ok_or(ResolutionError::MissingTerrain)?;
-            cost += rule
+            let cost = rule
                 .terrain_costs
                 .iter()
                 .find(|entry| entry.terrain == terrain && entry.cost > 0)
                 .ok_or(ResolutionError::MissingTerrainCost)?
                 .cost;
-            arrivals
-                .entry(cost * (ticks / rule.budget))
+            let edge_ticks = cost * (ticks / rule.budget);
+            let arrival_tick = departure_tick + edge_ticks;
+            timeline
+                .entry(arrival_tick)
                 .or_default()
+                .arrivals
                 .push((order.unit_id, *destination));
+            if let Some(&facing) = order.advance_facings.get(edge) {
+                let third = edge_ticks / 3;
+                // Cover the corner over the last third into it and the first third out.
+                if order.departure_facing(edge) != Some(facing) {
+                    timeline
+                        .entry(departure_tick + third)
+                        .or_default()
+                        .facing_changes
+                        .push((order.unit_id, facing));
+                }
+                if let Some(corner) = order.corner_facing(edge + 1)
+                    && corner != facing
+                {
+                    timeline
+                        .entry(arrival_tick - third)
+                        .or_default()
+                        .facing_changes
+                        .push((order.unit_id, corner));
+                }
+            }
+            departure_tick = arrival_tick;
         }
     }
     let mut board = scenario.clone();
@@ -357,13 +402,27 @@ fn resolve_arrivals(
             .tile_at(origin)
             .ok_or(ResolutionError::MissingTerrain)?;
     }
-    let initial_frame = frame(&board, 0);
+    let mut initial_frame = frame(&board, 0, board.units.clone());
+    let already_prepared = combat.is_some();
     let mut combat = match combat {
         Some(combat) => combat.clone(),
         None => Combat::prepare(&mut board, combat_orders),
     };
     let mut stopped = BTreeSet::new();
     let mut contact_reveals = BTreeSet::new();
+    let mut advancing = BTreeSet::new();
+    for order in orders {
+        if let Some(heading) = order.departure_facing(0) {
+            combat.set_advance_facing(order.unit_id, Some(heading));
+            advancing.insert(order.unit_id);
+        }
+    }
+    // Keep the opening snapshot's original resources and sprite poses.
+    for (snapshot, unit) in initial_frame.units.iter_mut().zip(&board.units) {
+        if advancing.contains(&unit.unit_id()) || already_prepared {
+            snapshot.combat_facing = combat.presentation_facing(unit);
+        }
+    }
     let mut frames = vec![initial_frame];
     if orders.iter().any(|order| {
         order.kind == UnitOrderKind::DigIn
@@ -371,7 +430,7 @@ fn resolve_arrivals(
             || order.kind == UnitOrderKind::StandGround
             || order.kind == UnitOrderKind::IndirectFire
     }) {
-        frames.push(frame(&board, 180));
+        frames.push(frame(&board, 180, combat.frame_units(&board.units)));
     }
     let priority = if turn % 2 == 1 {
         PlayerNumber::Player1
@@ -379,8 +438,42 @@ fn resolve_arrivals(
         PlayerNumber::Player2
     };
     let mut previous_tick = 0;
-    for (tick, scheduled) in arrivals {
-        let intents: BTreeMap<_, _> = scheduled
+    let movement_ms = |tick| tick * MOVEMENT_DURATION_MS / ticks;
+    for (tick, boundary) in timeline {
+        let turning: Vec<_> = boundary
+            .facing_changes
+            .into_iter()
+            .filter(|(id, _)| !stopped.contains(id))
+            .collect();
+        for &(id, facing) in &turning {
+            combat.set_advance_facing(id, Some(facing));
+        }
+        let duration_ms = movement_ms(tick) - movement_ms(previous_tick);
+        if boundary.arrivals.is_empty() {
+            if !turning.is_empty()
+                && let Some(previous) = frames.last()
+            {
+                // A heading change between arrivals only changes the marker.
+                let mut units = previous.units.clone();
+                for (id, _) in turning {
+                    let facing = board
+                        .units
+                        .iter()
+                        .find(|unit| unit.unit_id() == id)
+                        .and_then(|unit| combat.presentation_facing(unit));
+                    if let Some(unit) = units.iter_mut().find(|unit| unit.unit_id() == id) {
+                        unit.combat_facing = facing;
+                    }
+                }
+                if units != previous.units {
+                    frames.push(frame(&board, duration_ms, units));
+                    previous_tick = tick;
+                }
+            }
+            continue;
+        }
+        let intents: BTreeMap<_, _> = boundary
+            .arrivals
             .into_iter()
             .filter(|(id, _)| {
                 !stopped.contains(id)
@@ -474,33 +567,22 @@ fn resolve_arrivals(
                 }
                 None => continue,
             };
-            let mover = board
+            let mut targets: Vec<_> = board
                 .units
                 .iter()
-                .find(|unit| unit.unit_id() == id)
-                .ok_or(ResolutionError::MissingUnit)?;
-            let target = board
-                .units
-                .iter()
-                .filter(|unit| unit.is_alive() && unit.player_number() != mover.player_number())
-                .filter(|unit| {
-                    let enemy_step = intents.get(&unit.unit_id());
+                .filter(|unit| collisions.contains(&collision_pair(id, unit.unit_id())))
+                .map(|unit| {
+                    let enemy_id = unit.unit_id();
                     let shares_destination =
-                        scheduled_step.is_some() && enemy_step == Some(destination);
-                    let holds_destination = scheduled_step.is_some()
-                        && (enemy_step.is_none() || blocked.contains(&unit.unit_id()));
-                    let head_on =
-                        enemy_step.is_some_and(|target| Some(*target) == mover.board_position());
-                    shares_destination
-                        || (unit.board_position() == Some(*destination)
-                            && (holds_destination || head_on))
+                        scheduled_step.is_some() && intents.get(&enemy_id) == Some(destination);
+                    let on_route =
+                        shares_destination || unit.board_position() == Some(*destination);
+                    // Prefer contacts on the route among targets the mover can fire at.
+                    (!on_route, enemy_id)
                 })
-                .min_by_key(|unit| unit.unit_id());
-            if let Some(target) = target {
-                contacts.push((id, target.unit_id()));
-                let traveled = paths.get(&id).ok_or(ResolutionError::MissingPath)?;
-                combat.set_advance_facing(id, order.facing_for_step(traveled.len()));
-            }
+                .collect();
+            targets.sort_unstable();
+            contacts.extend(targets.into_iter().map(|(_, enemy_id)| (id, enemy_id)));
         }
         for (attacker, target) in &contacts {
             stop_after_arrival.extend([*attacker, *target]);
@@ -517,6 +599,7 @@ fn resolve_arrivals(
             .map(|order| (order.unit_id, order.arrival_direction))
             .collect();
         let mut blocked_forest_entries = Vec::new();
+        let mut revealed_origins = BTreeMap::new();
         let mut arrived = BTreeSet::new();
         for (&id, &destination) in &intents {
             let unit = board
@@ -535,21 +618,25 @@ fn resolve_arrivals(
             let passenger_count = scenario.passenger_count(id);
             let path = paths.get_mut(&id).ok_or(ResolutionError::MissingPath)?;
             let origin = *path.last().ok_or(ResolutionError::EmptyPath)?;
-            if let Some(facing) = orders
-                .iter()
-                .find(|order| order.unit_id == id)
-                .and_then(|order| order.facing_for_step(path.len()))
-            {
-                combat.set_advance_facing(id, Some(facing));
+            if unit.position_revealed() {
+                revealed_origins.insert(id, origin);
             }
             unit.follow_terrain_path(&board.map, &[origin, destination], passenger_count);
             path.push(destination);
+            if !stop_after_arrival.contains(&id)
+                && let Some(order) = orders
+                    .iter()
+                    .find(|order| order.unit_id == id && order.kind == UnitOrderKind::AttackMove)
+                && let Some(facing) = order.departure_facing(path.len() - 1)
+            {
+                combat.set_advance_facing(id, Some(facing));
+            }
             arrived.insert(id);
         }
         stopped.extend(&blocked);
         stopped.extend(stop_after_arrival);
-        // Check the final facing after every simultaneous arrival has been applied.
-        // Adjacent contact is physical, just like attempting to enter an enemy tile.
+        // Acquiring a target on arrival requires sight after simultaneous movement.
+        let mut visible_by_player = PlayerNumber::ALL.map(|_| None);
         for (id, facing) in completing_attack_moves {
             let mover = board
                 .units
@@ -571,8 +658,13 @@ fn resolve_arrivals(
                     unit.board_position().is_some_and(|destination| {
                         (destination.x() - origin.x()).abs() + (destination.y() - origin.y()).abs()
                             == 1
-                            && crate::scenario::Direction::between(origin, destination) == direction
+                            && Direction::between(origin, destination) == direction
                     })
+                })
+                .filter(|unit| {
+                    let visible = visible_by_player[player.index()]
+                        .get_or_insert_with(|| visibility::visible_tiles(&board, player));
+                    visibility::unit_observable(&board.map, visible, unit)
                 })
                 .min_by_key(|unit| unit.unit_id());
             if let Some(target) = target {
@@ -630,7 +722,7 @@ fn resolve_arrivals(
                 let facing = orders
                     .iter()
                     .find(|order| order.unit_id == id)
-                    .and_then(|order| order.facing_for_step(index));
+                    .and_then(|order| order.traveled_facing(path));
                 combat.set_advance_facing(id, facing);
                 arrived.remove(&id);
                 let initial = scenario
@@ -645,6 +737,14 @@ fn resolve_arrivals(
                     .find(|unit| unit.unit_id() == id)
                     .ok_or(ResolutionError::MissingUnit)?;
                 unit.retract_movement(path, &board.map, &discarded_path, initial, passenger_count);
+                // A provisional arrival rolled back at this boundary
+                // never left its revealed square.
+                if revealed_origins
+                    .get(&id)
+                    .is_some_and(|origin| unit.board_position() == Some(*origin))
+                {
+                    unit.reveal_position();
+                }
             }
         }
         // Check settled positions so an opposing arrival can reveal the unit
@@ -660,10 +760,7 @@ fn resolve_arrivals(
             }
         }
         // Retain waiting time even after a route ends; timing is independent of its length.
-        let mut arrival = frame(
-            &board,
-            (tick - previous_tick) * MOVEMENT_DURATION_MS / ticks,
-        );
+        let mut arrival = frame(&board, duration_ms, combat.frame_units(&board.units));
         let position = |id| {
             board
                 .units
@@ -742,7 +839,8 @@ mod tests {
     fn setup(
         paths: &[(&str, &[(u16, u16)])],
     ) -> Result<(Scenario, Vec<UnitOrder>), Box<dyn std::error::Error>> {
-        let mut scenario = Scenario::supply_point().map_err(|error| format!("{error:?}"))?;
+        let mut scenario =
+            Scenario::combined_arms_fixture().map_err(|error| format!("{error:?}"))?;
         scenario.map = Map::new(17, 17, Terrain::Plain, BTreeMap::new())
             .map_err(|error| format!("{error:?}"))?;
         scenario
@@ -1044,7 +1142,8 @@ mod tests {
             UnitKind::Truck,
             UnitKind::FieldGun,
         ] {
-            let fixture = Scenario::supply_point().map_err(|error| format!("{error:?}"))?;
+            let fixture =
+                Scenario::combined_arms_fixture().map_err(|error| format!("{error:?}"))?;
             let id = fixture
                 .units
                 .iter()
@@ -1067,7 +1166,8 @@ mod tests {
     #[test]
     fn resolution_rejects_vehicle_mountain_routes() -> Result<(), Box<dyn std::error::Error>> {
         for kind in [UnitKind::Tank, UnitKind::Truck, UnitKind::FieldGun] {
-            let fixture = Scenario::supply_point().map_err(|error| format!("{error:?}"))?;
+            let fixture =
+                Scenario::combined_arms_fixture().map_err(|error| format!("{error:?}"))?;
             let id = fixture
                 .units
                 .iter()
@@ -1589,20 +1689,30 @@ mod tests {
     }
 
     #[test]
-    fn final_attack_contact_interrupts_a_later_enemy_departure_and_handles_concealment()
-    -> Result<(), Box<dyn std::error::Error>> {
-        for concealed in [false, true] {
+    fn final_attack_contact_interrupts_only_visible_enemies() -> TestResult<()> {
+        for (terrain, revealed, fires) in [
+            ("....", false, true),
+            ("..#.", false, false),
+            ("..#.", true, true),
+        ] {
             let (mut scenario, mut orders) =
                 setup(&[("11", &[(0, 0), (1, 0)]), ("6", &[(2, 0), (3, 0)])])?;
-            if concealed {
-                scenario.map = Map::from_ascii("..#.").map_err(|error| format!("{error:?}"))?;
+            scenario.map = Map::from_ascii(terrain).map_err(|error| format!("{error:?}"))?;
+            if revealed {
+                scenario
+                    .units
+                    .iter_mut()
+                    .find(|unit| unit.id() == "6")
+                    .fixture()?
+                    .reveal_position();
             }
             attack_move(&mut orders[0], ArrivalFacing::AlongRoute)?;
             let result = resolve(&scenario, &orders, 1)?;
-            assert_eq!(path(&result, "6")?, vec![Coordinate::new(2, 0)]);
+            let enemy_position = Coordinate::new(if fires { 2 } else { 3 }, 0);
+            assert_eq!(path(&result, "6")?.last(), Some(&enemy_position));
             assert_eq!(
                 result.frames.iter().flat_map(|frame| &frame.shots).count(),
-                1
+                usize::from(fires)
             );
         }
         Ok(())
@@ -1728,7 +1838,7 @@ mod tests {
     fn frontal_tank_contact_requires_reciprocal_fire_and_both_fronts() -> TestResult<()> {
         for (first_path, second_path, expected) in [
             (&[(2, 2), (3, 2)][..], &[(3, 2), (2, 2)][..], &[4, 4][..]),
-            (&[(2, 2), (3, 2)][..], &[(3, 3), (3, 2)][..], &[7, 12][..]),
+            (&[(2, 2), (3, 2)][..], &[(3, 3), (3, 2)][..], &[12][..]),
             (
                 &[(2, 2), (3, 2), (3, 1), (4, 1)][..],
                 &[(3, 2), (2, 2), (2, 3), (1, 3)][..],
@@ -1773,33 +1883,33 @@ mod tests {
     }
 
     #[test]
-    fn attack_move_fires_when_an_oncoming_truck_arrives_first() -> TestResult<()> {
+    fn attack_move_fires_at_a_truck_colliding_from_its_current_front() -> TestResult<()> {
         let tank_origin = Coordinate::new(0, 0);
-        let truck_origin = Coordinate::new(1, 0);
-        for (tank_destination, head_on) in [((1, 0), true), ((0, 1), false)] {
+        let tank_position = Coordinate::new(1, 0);
+        let truck_origin = Coordinate::new(3, 0);
+        let truck_position = Coordinate::new(2, 0);
+        for (next_step, fires) in [((2, 0), true), ((1, 1), false)] {
             let (scenario, mut orders) = setup(&[
-                ("11", &[(0, 0), tank_destination]),
-                ("9", &[(1, 0), (0, 0)]),
+                ("11", &[(0, 0), (1, 0), next_step]),
+                ("9", &[(3, 0), (2, 0), (1, 0)]),
             ])?;
             attack_move(orders.first_mut().fixture()?, ArrivalFacing::AlongRoute)?;
             let result = resolve(&scenario, &orders, 1)?;
-            assert_eq!(path(&result, "11")?, [tank_origin]);
-            assert_eq!(path(&result, "9")?, [truck_origin]);
+            assert_eq!(path(&result, "11")?, [tank_origin, tank_position]);
+            assert_eq!(path(&result, "9")?, [truck_origin, truck_position]);
+            assert_eq!(result.stopped.len(), 2);
 
             let shots: Vec<_> = result
                 .frames
                 .iter()
                 .flat_map(|frame| &frame.shots)
                 .collect();
-            if head_on {
-                assert_eq!(shots.len(), 1);
-                let shot = shots.first().fixture()?;
+            assert_eq!(shots.len(), usize::from(fires), "next step {next_step:?}");
+            if let Some(shot) = shots.first() {
                 assert_eq!(shot.kind, CombatKind::AttackMove);
-                assert_eq!(shot.origin, tank_origin);
-                assert_eq!(shot.destination, truck_origin);
+                assert_eq!(shot.origin, tank_position);
+                assert_eq!(shot.destination, truck_position);
                 assert_eq!(shot.target_health.after.current(), 0);
-            } else {
-                assert!(shots.is_empty());
             }
         }
         Ok(())

@@ -4,6 +4,7 @@ use crate::{
     admin::dashboard::{self, AdminEntry},
     app_version,
     deployment_id::DeploymentId,
+    deployment_routing,
     lobby_id::LobbyId,
     server_log,
     store::Store,
@@ -11,7 +12,9 @@ use crate::{
 use juniper::{FieldError, FieldResult, GraphQLObject};
 use serde::{Deserialize, Serialize};
 use std::{
-    env, fs, io,
+    env,
+    fs::{self, File, TryLockError},
+    io,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard},
     time::{Instant, SystemTime, UNIX_EPOCH},
@@ -28,6 +31,12 @@ pub struct Deployment {
     root: PathBuf,
     started_at: u64,
     phase: Mutex<Phase>,
+}
+
+pub(crate) enum CurrentReleaseLock {
+    Held(File),
+    Busy,
+    OtherRelease,
 }
 
 enum Phase {
@@ -186,6 +195,22 @@ impl Deployment {
         &self.root
     }
 
+    /// Keep a release-owned operation from overlapping a supervisor cutover.
+    pub(crate) fn try_lock_current(&self) -> FieldResult<CurrentReleaseLock> {
+        let lock =
+            File::open(self.root.join(".supervisor.lock")).map_err(current_lock_unavailable)?;
+        match lock.try_lock_shared() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => return Ok(CurrentReleaseLock::Busy),
+            Err(TryLockError::Error(error)) => return Err(current_lock_unavailable(error)),
+        }
+        if deployment_routing::is_current(&self.root, &self.id).map_err(current_lock_unavailable)? {
+            Ok(CurrentReleaseLock::Held(lock))
+        } else {
+            Ok(CurrentReleaseLock::OtherRelease)
+        }
+    }
+
     // Hold this guard through publication of a new lobby/match. Snapshotting
     // takes the same lock, so ready-to-stop cannot overtake admitted creation.
     pub fn admission(&self) -> FieldResult<Admission<'_>> {
@@ -302,6 +327,15 @@ impl Deployment {
         observations.sort_by(|a, b| b.id.cmp(&a.id));
         Ok(observations)
     }
+}
+
+fn current_lock_unavailable(error: io::Error) -> FieldError {
+    tracing::warn!(
+        event = "deployment_current_lock_unavailable",
+        error = %error,
+        "could not verify the current deployment"
+    );
+    server_log::internal_error("could not verify the current deployment.")
 }
 
 pub fn draining_error() -> FieldError {

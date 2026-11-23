@@ -58,9 +58,11 @@ defensive protection. Guns always take the ×2 exposed-defender multiplier,
 regardless of order or approach direction. Their firing direction, coverage,
 and tank interception still apply normally.
 Cardinal facing uses 90-degree front and rear sectors, including diagonal
-boundaries. Other bearings are flank hits. On an attack-move staircase of at least
-three alternating perpendicular steps, combat uses one diagonal heading for
-the whole stretch. For a northeast advance, shots from north and east count
+boundaries. Other bearings are flank hits. An attack mover fires on contact
+through its current front. At a right-angle turn, that front is diagonal for
+the last third of the incoming step and the first third of the outgoing step.
+A staircase of at least three alternating perpendicular steps uses a diagonal
+heading throughout. For a northeast advance, shots from north and east count
 as frontal and apply ×1.25 incoming damage. Shots from south and west are
 flanking shots and apply ×1.75. Diagonal headings scale facing and aim with
 the angle to the opponent, from straight ahead to directly behind.
@@ -120,9 +122,9 @@ use ambush shots. Readiness does not grant return fire by itself.
 | Ambushing infantry | Ready tank hit from the flank | 8 | 8 |
 | Ambushing infantry | Ready tank hit from behind | 10 | 6 |
 
-Hills and forests use the same damage reduction. Forest examples require an
-otherwise legal encounter: forest concealment still prevents ordinary ambush
-shots at hidden targets, while attack-move contact can engage concealed enemies.
+Hills and forests use the same damage reduction. An ordinary ambush or an
+attack triggered by completing an attack move requires an enemy visible to
+the attacking side. A movement collision can engage a concealed enemy.
 Infantry without entrenchment remain exposed to heavy weapons even when ambushing. Ready tanks resist infantry fire particularly
 strongly; infantry readiness does not make them effective against prepared armor.
 Infantry flank and rear ambushes are the exception: at full health on open ground,

@@ -160,6 +160,8 @@ async function main() {
   assert.equal(mixer.voices[4].destination.destination, combatBus, 'infantry fire uses combat volume');
   await mixer.audio.handleEvent({ play: 'movementCollision' });
   assert.equal(mixer.voices.at(-1).destination, movementBus, 'collisions use movement volume');
+  await mixer.audio.handleEvent({ play: 'combatSpotlight' });
+  assert.equal(mixer.voices.at(-1).destination, combatBus, 'combat spotlight uses combat volume');
   await mixer.audio.handleEvent({ volumes: { ...mix, combat: 0, movement: 55 } });
   assert.equal(combatBus.gain.value, 0, 'changing volume affects voices already playing');
   assert.equal(movementBus.gain.value, 0.55);
@@ -229,6 +231,7 @@ async function main() {
     'audio/lobby-player-joined-pager-v1.ogg',
     'audio/lobby-player-left-scanner-v1.ogg',
     'audio/match-making-ready-v1.ogg',
+    'audio/combat/indirect-fire-spotlight-v2.ogg',
     'audio/combat/field-gun-fire-01.ogg',
     'audio/combat/field-gun-fire-02.ogg',
     'audio/combat/field-gun-fire-03.ogg',
@@ -250,7 +253,7 @@ async function main() {
     'audio/movement/infantry-stib-2x.ogg',
     'audio/combat/infantry-fire-heavy-v1.ogg',
   ]);
-  assert.equal(app.contexts[0].decodes, 28);
+  assert.equal(app.contexts[0].decodes, 29);
 
   const stalledAudio = boot({ firstLoadHangs: true });
   await stalledAudio.gesture();
@@ -266,7 +269,7 @@ async function main() {
   }
   assert.equal(app.voices.length, 5);
   assert.equal(app.voices[0].stopped, true, 'voice limit replaces the oldest voice');
-  assert.equal(app.contexts[0].decodes, 28, 'decoded buffers are reused');
+  assert.equal(app.contexts[0].decodes, 29, 'decoded buffers are reused');
   app.voices[1].finish();
   assert.equal(app.voices[1].disconnected, true);
   app.audio.setVolume(0);
@@ -384,7 +387,7 @@ async function main() {
   await ambience.audio.handleEvent({ ambience: [plains] });
   assert.equal(ambience.contexts.length, 0, 'ambience cannot unlock the context');
   await ambience.gesture();
-  assert.equal(ambience.requests.length, 28, 'ambience loads only when the theater needs it');
+  assert.equal(ambience.requests.length, 29, 'ambience loads only when the theater needs it');
   await ambience.audio.handleEvent({ ambience: [plains, forest] });
   assert.equal(ambience.voices.length, 2);
   assert.ok(ambience.voices.every(voice => voice.loop && voice.started));

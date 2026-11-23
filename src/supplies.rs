@@ -393,7 +393,7 @@ mod tests {
     }
 
     fn board() -> TestResult<Scenario> {
-        let mut board = Scenario::supply_point().fixture()?;
+        let mut board = Scenario::combined_arms_fixture().fixture()?;
         board.map = Map::from_ascii(".......\n.......\n.......").fixture()?;
         board.buildings.clear();
         board
@@ -647,7 +647,7 @@ mod tests {
 
     #[test]
     fn fuel_refills_to_capacity_only_in_cardinal_range_and_skips_dead_vehicles() -> TestResult<()> {
-        let mut board = Scenario::supply_point().fixture()?;
+        let mut board = Scenario::combined_arms_fixture().fixture()?;
         board.buildings = vec![Building {
             kind: BuildingKind::Fuel,
             position: Coordinate::new(8, 8),
@@ -922,7 +922,7 @@ mod tests {
     fn either_player_number_can_collect_neutral_ground_crates_without_refilling_stock()
     -> TestResult<()> {
         for player_number in [PlayerNumber::Player1, PlayerNumber::Player2] {
-            let mut board = Scenario::supply_point().fixture()?;
+            let mut board = Scenario::combined_arms_fixture().fixture()?;
             board.units.retain(|unit| {
                 unit.kind() == UnitKind::Truck && unit.player_number() == player_number
             });
@@ -1127,7 +1127,7 @@ mod visibility_tests {
 
     #[test]
     fn unseen_depot_stock_and_ground_crates_are_concealed() -> TestResult<()> {
-        let mut board = Scenario::supply_point().fixture()?;
+        let mut board = Scenario::combined_arms_fixture().fixture()?;
         board.map = Map::from_ascii("....................").fixture()?;
         board.units.retain(|unit| unit.id() == "4");
         board

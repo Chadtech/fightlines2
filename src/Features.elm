@@ -29,6 +29,9 @@ type Feature
     = Placeholder
     | BoardTilt
     | CrtBattlefield
+    | CombatFacing
+    | LearnedAi
+    | MatchmakingRoom
     | Army ArmyStyle
 
 
@@ -67,7 +70,14 @@ init storage =
 
 all : List Feature
 all =
-    Placeholder :: BoardTilt :: CrtBattlefield :: List.map Army ArmyStyle.priority
+    [ Placeholder
+    , BoardTilt
+    , CrtBattlefield
+    , CombatFacing
+    , LearnedAi
+    , MatchmakingRoom
+    ]
+        ++ List.map Army ArmyStyle.priority
 
 
 armyStyle : Model -> Maybe ArmyStyle
@@ -111,6 +121,15 @@ label feature =
         CrtBattlefield ->
             "crt battlefield"
 
+        CombatFacing ->
+            "combat facing"
+
+        LearnedAi ->
+            "learned ai"
+
+        MatchmakingRoom ->
+            "matchmaking room"
+
         Army style ->
             ArmyStyle.label style ++ " army style"
 
@@ -139,6 +158,15 @@ toString feature =
 
         CrtBattlefield ->
             "crt-battlefield"
+
+        CombatFacing ->
+            "combat-facing"
+
+        LearnedAi ->
+            "learned-ai"
+
+        MatchmakingRoom ->
+            "matchmaking-room"
 
         Army style ->
             "army-" ++ ArmyStyle.slug style

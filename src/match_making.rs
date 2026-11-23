@@ -1,20 +1,23 @@
 //! Session-owned, first-in-first-out pairing. A ticket identifies one queue visit,
 //! so a delayed poll or cancellation cannot alter a later visit.
 use crate::{
+    deployment::{self, CurrentReleaseLock},
     game::Game,
     graphql::Context,
     lobby_id::LobbyId,
     lobby_name::LobbyName,
     map_definition::NamedMap,
     map_id::CatalogAccess,
-    player::{Player, PlayerController},
+    matchmaking_data::{CodeRequest, MatchmakingChatInput, MatchmakingRoom, MatchmakingTextAlert},
+    matchmaking_sms::{self, PhoneNumber, VerificationCode},
+    player::{AiOpponent, Player, PlayerController},
     player_name::PlayerName,
     player_number::PlayerNumber,
     server_log,
     session_token::SessionToken,
     store::{GameRegistry, Store},
 };
-use juniper::{FieldResult, GraphQLUnion, graphql_object};
+use juniper::{FieldError, FieldResult, GraphQLUnion, graphql_object, graphql_value};
 use std::{
     collections::BTreeMap,
     num::NonZeroUsize,
@@ -24,6 +27,8 @@ use std::{
 
 const PRESENCE_TIMEOUT: Duration = Duration::from_secs(30);
 const GET_READY_DURATION: Duration = Duration::from_secs(16);
+const FOLLOW_UP_DELAY: Duration = Duration::from_secs(30);
+pub(crate) const ROOM_CLOSED_CODE: &str = "MATCHMAKING_ROOM_CLOSED";
 
 #[derive(Clone, PartialEq, Eq)]
 struct Ticket(String);
@@ -32,6 +37,7 @@ struct WaitingPlayer {
     session: SessionToken,
     ticket: Ticket,
     name: PlayerName,
+    joined_at: Instant,
     last_seen: Instant,
 }
 
@@ -63,7 +69,14 @@ pub enum Snapshot {
 
 struct Join {
     snapshot: Snapshot,
-    started_waiting: bool,
+    outcome: JoinOutcome,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum JoinOutcome {
+    AlreadyJoined,
+    StartedWaiting,
+    Paired,
 }
 
 #[derive(Clone, Copy)]
@@ -96,6 +109,7 @@ impl IdleSnapshot {
 
 pub struct WaitingSnapshot {
     ticket: Ticket,
+    joined_at: Instant,
     activity: RecentActivity,
 }
 
@@ -107,6 +121,14 @@ impl WaitingSnapshot {
 
     fn last_game_started_seconds_ago(&self) -> Option<i32> {
         self.activity.seconds_ago()
+    }
+
+    fn waited_milliseconds(&self) -> i32 {
+        self.activity
+            .observed_at
+            .saturating_duration_since(self.joined_at)
+            .as_millis()
+            .min(i32::MAX as u128) as i32
     }
 }
 
@@ -157,7 +179,7 @@ impl Queue {
             Snapshot::Idle(_) | Snapshot::Waiting(_) => {
                 if draining {
                     self.waiting = None;
-                    Err(crate::deployment::draining_error())
+                    Err(deployment::draining_error())
                 } else {
                     Ok(snapshot)
                 }
@@ -205,6 +227,7 @@ impl Queue {
             {
                 return Snapshot::Waiting(WaitingSnapshot {
                     ticket: player.ticket.clone(),
+                    joined_at: player.joined_at,
                     activity,
                 });
             }
@@ -251,7 +274,7 @@ impl Queue {
         if self.matches.contains_key(&session) {
             return Ok(Join {
                 snapshot: self.snapshot(Some(&session), None, now),
-                started_waiting: false,
+                outcome: JoinOutcome::AlreadyJoined,
             });
         }
         if let Some(waiting) = self
@@ -262,93 +285,96 @@ impl Queue {
             waiting.last_seen = now;
             return Ok(Join {
                 snapshot: self.snapshot(Some(&session), None, now),
-                started_waiting: false,
+                outcome: JoinOutcome::AlreadyJoined,
             });
         }
-        let length =
-            NonZeroUsize::new(maps.len()).ok_or("no maps are available for match making.")?;
+        if maps.is_empty() {
+            return Err("no maps are available for match making.".into());
+        }
         let ticket = Ticket(store.next_token()?);
-        let started_waiting = self.waiting.is_none();
-        if let Some(opponent) = self.waiting.as_ref() {
+        let outcome = if let Some(opponent) = self.waiting.as_ref() {
             if name.matches(&opponent.name) {
                 return Err(
                     "another waiting player has that name. choose a different user name.".into(),
                 );
             }
-            let map_index = store.choose_index(length)?;
-            let map = maps
-                .into_iter()
-                .nth(map_index)
-                .ok_or("the match making map is unavailable.")?;
-            let side_count = NonZeroUsize::new(PlayerNumber::ALL.len())
-                .ok_or("no player sides are available.")?;
-            let side_index = store.choose_index(side_count)?;
-            let side = PlayerNumber::ALL
-                .get(side_index)
-                .copied()
-                .ok_or("the player side is unavailable.")?;
-            let id = LobbyId::from_token(store.next_token()?);
-            let game = Game::new(
-                id.clone(),
-                LobbyName::parse(&format!("match making {:.8}", id.to_string()))
-                    .ok_or("invalid match making name")?,
-                map.map_type.clone(),
-                opponent.session.clone(),
-                vec![
-                    Player {
-                        player_number: side,
-                        controller: PlayerController::Human(opponent.session.clone()),
-                        name: opponent.name.clone(),
-                    },
-                    Player {
-                        player_number: side.opponent(),
-                        controller: PlayerController::Human(session.clone()),
-                        name: name.clone(),
-                    },
-                ],
-                map.definition
-                    .scenario()
-                    .map_err(|error| error.to_string())?,
-            );
             // Keep the waiting player and both receipts unchanged if recording fails.
-            store.insert_match(id.clone(), game)?;
-            let map = Arc::new(map);
-            let started = Instant::now();
-            let ready_at = started + GET_READY_DURATION;
-            self.matches.insert(
-                opponent.session.clone(),
-                Match {
-                    ticket: opponent.ticket.clone(),
-                    game_id: id.clone(),
-                    map: map.clone(),
-                    opponent: name,
-                    ready_at,
-                },
-            );
+            let (found, started) = create_match(
+                store,
+                maps,
+                opponent,
+                PlayerController::Human(session.clone()),
+                name,
+            )?;
             self.matches.insert(
                 session.clone(),
                 Match {
                     ticket,
-                    game_id: id,
-                    map,
                     opponent: opponent.name.clone(),
-                    ready_at,
+                    ..found.clone()
                 },
             );
+            self.matches.insert(opponent.session.clone(), found);
             self.waiting = None;
             self.last_game_started = Some(started);
+            JoinOutcome::Paired
         } else {
             self.waiting = Some(WaitingPlayer {
                 session: session.clone(),
                 ticket,
                 name,
+                joined_at: now,
                 last_seen: now,
             });
-        }
+            JoinOutcome::StartedWaiting
+        };
         Ok(Join {
             snapshot: self.snapshot(Some(&session), None, Instant::now()),
-            started_waiting,
+            outcome,
         })
+    }
+
+    fn waiting_player(
+        &self,
+        session: &SessionToken,
+        ticket: &Ticket,
+    ) -> FieldResult<&WaitingPlayer> {
+        self.waiting
+            .as_ref()
+            .filter(|player| &player.session == session && &player.ticket == ticket)
+            .ok_or_else(|| "this matchmaking visit is no longer waiting.".into())
+    }
+
+    fn match_ai(
+        &mut self,
+        store: &Store,
+        session: &SessionToken,
+        ticket: &Ticket,
+        maps: Vec<NamedMap>,
+        now: Instant,
+    ) -> FieldResult<Snapshot> {
+        self.remove_absent_players(now);
+        if self
+            .matches
+            .get(session)
+            .is_some_and(|found| &found.ticket == ticket)
+        {
+            return Ok(self.snapshot(Some(session), Some(ticket), now));
+        }
+        let player = self.waiting_player(session, ticket)?;
+        require_follow_up(player, now)?;
+        let name = PlayerName::parse("ai").ok_or("invalid ai opponent name.")?;
+        let (found, started) = create_match(
+            store,
+            maps,
+            player,
+            PlayerController::Ai(AiOpponent::ScreenedBattery),
+            name,
+        )?;
+        self.matches.insert(session.clone(), found);
+        self.waiting = None;
+        self.last_game_started = Some(started);
+        Ok(self.snapshot(Some(session), Some(ticket), Instant::now()))
     }
 
     fn poll(&mut self, session: &SessionToken, ticket: &Ticket, now: Instant) -> Snapshot {
@@ -374,6 +400,80 @@ impl Queue {
         }
         self.snapshot(Some(session), Some(ticket), now)
     }
+}
+
+fn require_follow_up(player: &WaitingPlayer, now: Instant) -> FieldResult<()> {
+    if now.saturating_duration_since(player.joined_at) < FOLLOW_UP_DELAY {
+        return Err("this option is available after 30 seconds in matchmaking.".into());
+    }
+    Ok(())
+}
+
+fn create_match(
+    store: &Store,
+    maps: Vec<NamedMap>,
+    player: &WaitingPlayer,
+    opponent_controller: PlayerController,
+    opponent: PlayerName,
+) -> FieldResult<(Match, Instant)> {
+    let length = NonZeroUsize::new(maps.len()).ok_or("no maps are available for match making.")?;
+    let map = maps
+        .into_iter()
+        .nth(store.choose_index(length)?)
+        .ok_or("the match making map is unavailable.")?;
+    let side_count =
+        NonZeroUsize::new(PlayerNumber::ALL.len()).ok_or("no player sides are available.")?;
+    let side = PlayerNumber::ALL
+        .get(store.choose_index(side_count)?)
+        .copied()
+        .ok_or("the player side is unavailable.")?;
+    let id = LobbyId::from_token(store.next_token()?);
+    let game = Game::new(
+        id.clone(),
+        LobbyName::parse(&format!("match making {:.8}", id.to_string()))
+            .ok_or("invalid match making name")?,
+        map.map_type.clone(),
+        player.session.clone(),
+        vec![
+            Player {
+                player_number: side,
+                controller: PlayerController::Human(player.session.clone()),
+                name: player.name.clone(),
+            },
+            Player {
+                player_number: side.opponent(),
+                controller: opponent_controller,
+                name: opponent.clone(),
+            },
+        ],
+        map.definition
+            .scenario()
+            .map_err(|error| error.to_string())?,
+    );
+    store.insert_match(id.clone(), game)?;
+    let started = Instant::now();
+    Ok((
+        Match {
+            ticket: player.ticket.clone(),
+            game_id: id,
+            map: Arc::new(map),
+            opponent,
+            ready_at: started + GET_READY_DURATION,
+        },
+        started,
+    ))
+}
+
+fn maps() -> FieldResult<Vec<NamedMap>> {
+    // Local editor access never changes the public matchmaking pool.
+    let maps = CatalogAccess::Public.catalog().map_err(|error| {
+        tracing::error!(event = "match_making_maps_unavailable", error = %error, "could not read match making maps");
+        server_log::internal_error("the match making maps are unavailable.")
+    })?;
+    Ok(maps
+        .into_iter()
+        .filter(|map| map.definition.match_making)
+        .collect())
 }
 
 fn queue(context: &Context) -> FieldResult<MutexGuard<'_, Queue>> {
@@ -412,25 +512,35 @@ pub fn join(context: &Context, input: &str) -> FieldResult<Snapshot> {
         }
     };
     let name = PlayerName::parse(input).ok_or("enter a name between 1 and 40 characters.")?;
-    // Always use the public pool, including when the caller has local editor access.
-    let maps = CatalogAccess::Public.catalog().map_err(|error| {
-        tracing::error!(event = "match_making_maps_unavailable", error = %error, "could not read match making maps");
-        server_log::internal_error("the match making maps are unavailable.")
-    })?.into_iter().filter(|map| map.definition.match_making).collect();
+    let maps = maps()?;
     let session = match context.identity() {
         Some(session) => session,
         None => SessionToken::from_token(context.store.next_token()?),
     };
-    let result =
-        queue(context)?.join(&context.store, session.clone(), name, maps, Instant::now())?;
+    let mut queue = queue(context)?;
+    let Join { snapshot, outcome } =
+        queue.join(&context.store, session.clone(), name, maps, Instant::now())?;
+    if let JoinOutcome::StartedWaiting | JoinOutcome::Paired = outcome
+        && let Err(error) = context
+            .store
+            .matchmaking_data
+            .player_arrived(&session.matchmaking_key())
+    {
+        tracing::error!(
+            event = "matchmaking_alert_trigger_failed",
+            message = error.message(),
+            "could not schedule player text alerts"
+        );
+    }
+    drop(queue);
     context.set_identity(session);
     drop(admission);
-    if result.started_waiting
+    if let JoinOutcome::StartedWaiting = outcome
         && let Some(sms) = &context.matchmaking_sms
     {
         sms.player_waiting();
     }
-    Ok(result.snapshot)
+    Ok(snapshot)
 }
 
 pub fn poll(context: &Context, ticket: String) -> FieldResult<Snapshot> {
@@ -444,6 +554,161 @@ pub fn poll(context: &Context, ticket: String) -> FieldResult<Snapshot> {
 pub fn leave(context: &Context, ticket: String) -> FieldResult<Snapshot> {
     let session = context.identity().ok_or("join match making first.")?;
     Ok(queue(context)?.leave(&session, &Ticket(ticket), Instant::now()))
+}
+
+pub fn match_ai(context: &Context, ticket: String) -> FieldResult<Snapshot> {
+    let admission = match context.store.admit_session() {
+        Ok(admission) => admission,
+        Err(error) => {
+            if context.store.is_draining()? {
+                return poll(context, ticket);
+            }
+            return Err(error);
+        }
+    };
+    let session = context.identity().ok_or("join match making first.")?;
+    let result = queue(context)?.match_ai(
+        &context.store,
+        &session,
+        &Ticket(ticket),
+        maps()?,
+        Instant::now(),
+    );
+    drop(admission);
+    result
+}
+
+pub fn room(context: &Context, ticket: String) -> FieldResult<MatchmakingRoom> {
+    let session = context.identity().ok_or("join match making first.")?;
+    let ticket = Ticket(ticket);
+    let mut queue = queue(context)?;
+    queue.remove_absent_players(Instant::now());
+    // The room read may observe a committed match before the queue poll does.
+    if queue
+        .matches
+        .get(&session)
+        .is_some_and(|found| found.ticket == ticket)
+    {
+        return Err(FieldError::new(
+            "this matchmaking chat room is closed.",
+            graphql_value!({"code": ROOM_CLOSED_CODE}),
+        ));
+    }
+    queue.waiting_player(&session, &ticket)?;
+    context.store.matchmaking_data.room(
+        &session.matchmaking_key(),
+        context.store.matchmaking_alerts.is_some(),
+    )
+}
+
+pub fn send_chat(context: &Context, input: MatchmakingChatInput) -> FieldResult<MatchmakingRoom> {
+    let session = context.identity().ok_or("join match making first.")?;
+    with_waiting_player(context, &session, input.ticket.clone(), |player, _| {
+        context.store.matchmaking_data.send(
+            session.matchmaking_key(),
+            &player.name,
+            &input,
+            context.store.matchmaking_alerts.is_some(),
+        )
+    })
+}
+
+pub fn request_text_alert_code(
+    context: &Context,
+    ticket: String,
+    number: String,
+) -> FieldResult<MatchmakingTextAlert> {
+    let provider = context
+        .store
+        .matchmaking_alerts
+        .as_ref()
+        .ok_or("text alerts are unavailable.")?;
+    let session = context.identity().ok_or("join match making first.")?;
+    let phone = PhoneNumber::parse(&number)?;
+    let code = VerificationCode::generate();
+    let digest = code.digest(&session)?;
+    let key = session.matchmaking_key();
+    let data = &context.store.matchmaking_data;
+    // Reserve and send with the same provider key. Cutover waits until
+    // an in-progress verification finishes, just as for pending alerts.
+    let current_release = match &context.store.deployment {
+        Some(deployment) => match deployment.try_lock_current()? {
+            CurrentReleaseLock::Held(lock) => Some(lock),
+            CurrentReleaseLock::Busy => {
+                return Err("matchmaking is updating. try again in a moment.".into());
+            }
+            CurrentReleaseLock::OtherRelease => return Err(deployment::draining_error()),
+        },
+        None => None,
+    };
+    let request = with_waiting_player(context, &session, ticket, |player, now| {
+        require_follow_up(player, now)?;
+        data.request_code(&key, &phone, &digest)
+    })?;
+    if let CodeRequest::SendCode = request {
+        match provider.send_code(&phone, &code) {
+            // The provider might have received the request before the timeout.
+            Ok(()) | Err(matchmaking_sms::Error::Transport) => {}
+            Err(_) => {
+                data.discard_code(&key, &digest)?;
+                return Err(
+                    "couldn’t send a verification text. check the number or try again later."
+                        .into(),
+                );
+            }
+        }
+    }
+    drop(current_release);
+    data.text_alert(Some(&key), true)
+}
+
+pub fn confirm_text_alert(context: &Context, code: String) -> FieldResult<MatchmakingTextAlert> {
+    if context.store.matchmaking_alerts.is_none() {
+        return Err("text alerts are unavailable.".into());
+    }
+    let session = context.identity().ok_or("join match making first.")?;
+    let code = VerificationCode::parse(&code)?;
+    context
+        .store
+        .matchmaking_data
+        .confirm_code(&session, &code)?;
+    context
+        .store
+        .matchmaking_data
+        .text_alert(Some(&session.matchmaking_key()), true)
+}
+
+pub fn text_alert(context: &Context) -> FieldResult<MatchmakingTextAlert> {
+    let key = context.identity().map(|session| session.matchmaking_key());
+    context
+        .store
+        .matchmaking_data
+        .text_alert(key.as_ref(), context.store.matchmaking_alerts.is_some())
+}
+
+pub fn clear_text_alert(context: &Context) -> FieldResult<MatchmakingTextAlert> {
+    let session = context.identity().ok_or("join match making first.")?;
+    let key = session.matchmaking_key();
+    context.store.matchmaking_data.unsubscribe(&key)?;
+    context
+        .store
+        .matchmaking_data
+        .text_alert(Some(&key), context.store.matchmaking_alerts.is_some())
+}
+
+fn with_waiting_player<T>(
+    context: &Context,
+    session: &SessionToken,
+    ticket: String,
+    action: impl FnOnce(&WaitingPlayer, Instant) -> FieldResult<T>,
+) -> FieldResult<T> {
+    let mut queue = queue(context)?;
+    let now = Instant::now();
+    queue.remove_absent_players(now);
+    let player = queue.waiting_player(session, &Ticket(ticket))?;
+    let result = action(player, now);
+    drop(queue);
+    result
 }
 
 #[cfg(test)]
@@ -510,6 +775,48 @@ mod tests {
     }
 
     #[test]
+    fn ai_match_requires_the_wait_and_recovers_the_committed_match() -> TestResult {
+        let store = Store::new(Seed::new([26; 32]));
+        let mut queue = Queue::default();
+        let first = SessionToken::from_token("first".into());
+        let now = Instant::now();
+        let visit = ticket(
+            queue
+                .join(&store, first.clone(), name("first")?, pool()?, now)
+                .fixture()?
+                .snapshot,
+        )?;
+        let before = now + FOLLOW_UP_DELAY - Duration::from_secs(1);
+        queue.poll(&first, &visit, before);
+        assert!(
+            queue
+                .match_ai(&store, &first, &visit, pool()?, before)
+                .is_err()
+        );
+        let after = now + FOLLOW_UP_DELAY;
+        let id = game_id(
+            queue
+                .match_ai(&store, &first, &visit, pool()?, after)
+                .fixture()?,
+        )?;
+        assert!(queue.waiting.is_none());
+        assert_eq!(
+            queue.matches.get(&first).fixture()?.opponent.to_string(),
+            "ai"
+        );
+        assert_eq!(
+            game_id(
+                queue
+                    .match_ai(&store, &first, &visit, pool()?, after)
+                    .fixture()?
+            )?,
+            id
+        );
+        assert_eq!(game_id(queue.leave(&first, &visit, after))?, id);
+        Ok(())
+    }
+
+    #[test]
     fn ready_countdown_is_shared_and_refreshes_and_retries_do_not_restart_it() -> TestResult {
         let store = Store::new(Seed::new([95; 32]));
         let mut queue = Queue::default();
@@ -532,6 +839,14 @@ mod tests {
         assert!(Arc::ptr_eq(&receipt.map, &other.map));
         assert_eq!(receipt.opponent.to_string(), "second");
         assert_eq!(other.opponent.to_string(), "first");
+        assert_eq!(
+            game_id(
+                queue
+                    .match_ai(&store, &first, &first_ticket, pool()?, now)
+                    .fixture()?
+            )?,
+            receipt.game_id
+        );
         assert_idle(queue.snapshot(Some(&stranger), None, now))?;
         assert_idle(queue.snapshot(Some(&first), Some(&Ticket("stale".into())), now))?;
 
@@ -611,12 +926,12 @@ mod tests {
         let joined = queue
             .join(&store, session.clone(), name("first")?, pool()?, now)
             .fixture()?;
-        assert!(joined.started_waiting);
+        assert_eq!(joined.outcome, JoinOutcome::StartedWaiting);
         let first = ticket(joined.snapshot)?;
         let retried = queue
             .join(&store, session.clone(), name("first")?, pool()?, now)
             .fixture()?;
-        assert!(!retried.started_waiting);
+        assert_eq!(retried.outcome, JoinOutcome::AlreadyJoined);
         let duplicate = ticket(retried.snapshot)?;
         assert!(first == duplicate);
         assert!(queue.waiting.is_some());
@@ -677,7 +992,7 @@ mod tests {
             let paired = queue
                 .join(&store, second.clone(), name("second")?, pool()?, now)
                 .fixture()?;
-            assert!(!paired.started_waiting);
+            assert_eq!(paired.outcome, JoinOutcome::Paired);
             let id = game_id(paired.snapshot)?;
             assert_eq!(game_id(queue.poll(&first, &first_ticket, now))?, id);
             assert_eq!(
@@ -685,15 +1000,11 @@ mod tests {
                 id,
                 "a match wins a cancellation race"
             );
-            assert_eq!(
-                game_id(
-                    queue
-                        .join(&store, second.clone(), name("second")?, pool()?, now)
-                        .fixture()?
-                        .snapshot
-                )?,
-                id
-            );
+            let retried = queue
+                .join(&store, second.clone(), name("second")?, pool()?, now)
+                .fixture()?;
+            assert_eq!(retried.outcome, JoinOutcome::AlreadyJoined);
+            assert_eq!(game_id(retried.snapshot)?, id);
             assert!(queue.waiting.is_none());
             let response = web_test::call_service(&app, web_test::TestRequest::post().uri("/graphql")
                 .cookie(first.cookie(Environment::Development))
@@ -845,6 +1156,11 @@ mod tests {
             Some(first.clone())
         );
         assert_eq!(recovered["data"]["matchMaking"]["ticket"], ticket);
+        let room_query =
+            format!("{{ matchmakingRoom(ticket: {ticket:?}) {{ messages {{ id }} }} }}");
+        let (open_room, _) = execute!(&app, &room_query, Some(first.clone()));
+        assert_eq!(open_room["data"]["matchmakingRoom"]["messages"], json!([]));
+
         let (paired, second) = execute!(
             &app,
             format!("mutation {{ joinMatchMaking(name: \"Second\") {{ {fields} }} }}"),
@@ -866,6 +1182,22 @@ mod tests {
         let id = paired["data"]["joinMatchMaking"]["gameId"]
             .as_str()
             .fixture()?;
+        // The room read can finish after pairing but before the first player's poll.
+        let (closed_room, _) = execute!(&app, &room_query, Some(first.clone()));
+        assert_eq!(
+            closed_room["errors"][0]["extensions"]["code"],
+            ROOM_CLOSED_CODE
+        );
+        assert!(closed_room["data"].is_null(), "{closed_room}");
+
+        let (foreign_visit, _) = execute!(&app, &room_query, Some(second.clone()));
+        assert_eq!(
+            foreign_visit["errors"][0]["message"],
+            "this matchmaking visit is no longer waiting."
+        );
+        assert!(foreign_visit["errors"][0]["extensions"].is_null());
+        assert!(foreign_visit["data"].is_null(), "{foreign_visit}");
+
         for cookie in [first.clone(), second] {
             let (snapshot, _) = execute!(
                 &app,

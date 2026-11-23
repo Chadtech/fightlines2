@@ -15,6 +15,7 @@ module Audio exposing
     , chatReceived
     , chatSent
     , combatImpact
+    , combatSpotlight
     , confirm
     , defaultVolumes
     , encodeEvent
@@ -292,6 +293,7 @@ type Audio
     | TankFire
     | FieldGunFire
     | CombatImpact
+    | CombatSpotlight
     | MovementCollision
 
 
@@ -355,6 +357,11 @@ combatImpact =
     e CombatImpact
 
 
+combatSpotlight : Event
+combatSpotlight =
+    e CombatSpotlight
+
+
 movementCollision : Event
 movementCollision =
     e MovementCollision
@@ -400,6 +407,9 @@ audioToName audio =
 
         CombatImpact ->
             "combatImpact"
+
+        CombatSpotlight ->
+            "combatSpotlight"
 
         MovementCollision ->
             "movementCollision"

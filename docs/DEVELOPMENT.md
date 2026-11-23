@@ -172,21 +172,41 @@ Frontend feature switches live in
 starts with no enabled features; malformed values also record a diagnostic.
 
 Open the dev panel with backtick and select **features** to toggle local features.
-Changes apply immediately and persist on this device, including across reloads
-and other open tabs. The **placeholder** flag exercises the switch and storage
-flow. The retired `"mobileLandscape"`, `"ai-difficulty"`, and
+Changes persist on this device, including across reloads and other open tabs.
+The **placeholder** flag exercises the switch and storage flow. The retired
+`"mobileLandscape"`, `"ai-difficulty"`, and
 `"tournament-very-hard"` values are ignored when reading preferences.
 
 The **crt battlefield** flag adds stationary scanlines, RGB phosphor stripes,
 and a vignette to the battlefield viewport in live games and archive replays.
 
-Army style switches change the current player's tank and unentrenched infantry
-sprites on the live board, including turn playback. If several army styles are
-checked, the first one listed in the Features tab wins. Turning off every army
-style restores the standard sprites.
+The **matchmaking room** flag starts off. It enables the redesigned queue,
+matchmaking chat, the AI fallback, and player text alerts in this browser.
+Matchmaking reads the flag when you open or reload the page. Reloading applies
+the new setting and recovers your current queue visit. Existing text alerts run
+until delivery, expiry, or cancellation.
+
+Army style switches change the current player's tank, truck, and unentrenched
+infantry sprites on the live board, including turn playback. Trucks also use
+their army style in the live combat theater. If several army styles are checked,
+the first one listed in the Features tab wins. Turning off every army style
+restores the standard sprites.
 
 The **board tilt** switch pitches the battlefield by 10 degrees in live games
 and replays. It starts off.
+
+The **combat facing** switch starts off. It shows a chevron for a cardinal
+attack move, a triangle from the tile corner to the midpoints of its two sides
+for a diagonal attack move, and a straight edge for a ready unit standing
+ground. The markers draw above fog shading, which dims the terrain tint ahead
+of attack movers. While planning or waiting for the opponent, saved friendly
+orders show their opening facing. Other visible units with a facing from the
+previous turn keep a fainter line. During playback, markers move with their
+units at steady brightness. They follow the recorded heading used for
+contact fire, including the diagonal portion of a right-angle turn. The
+chosen final facing appears on arrival. Opposing units
+show markers only while visible on the battlefield. Older recordings show only
+the cues they captured.
 
 The minimal battlefield layout is automatic. See
 [touch navigation and narrow layouts](../ARCHITECTURE.md#touch-navigation-and-narrow-layouts)

@@ -27,3 +27,8 @@ ticket =
 lastGameStartedSecondsAgo : SelectionSet (Maybe Int) Api.Object.MatchMakingWaiting
 lastGameStartedSecondsAgo =
     Object.selectionForField "(Maybe Int)" "lastGameStartedSecondsAgo" [] (Decode.int |> Decode.nullable)
+
+
+waitedMilliseconds : SelectionSet Int Api.Object.MatchMakingWaiting
+waitedMilliseconds =
+    Object.selectionForField "Int" "waitedMilliseconds" [] Decode.int

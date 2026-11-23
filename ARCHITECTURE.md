@@ -78,10 +78,14 @@ for UI decisions, the [map guide](docs/MAPS.md) for map authoring, and the
   contact reveals distinct. A known tile can contain a concealed unit.
   Remembered objects support inspection without granting current targeting or
   pickup information.
+- Position reveals expire when a unit leaves the revealed tile or at the end
+  of the following turn. Apply that rule before checking ambushes at movement
+  arrivals and use the same visibility for playback.
 - Encounter portraits can show information omitted from the map. Camera
   framing, routes, map effects, audio, and loss notices must use only their
-  permitted projected inputs. A shot from a concealed indirect-fire origin can
-  produce a visible landing without exposing the gun.
+  permitted projected inputs. An indirect hit that destroys an enemy unit
+  grants the same firing reveal as direct fire. Other indirect shots can
+  produce a visible landing while the gun stays concealed.
 - Preserve the projected final-turn frames before revealing the complete
   battlefield. In archive replay, the viewer can opt out of fog. Live clients
   cannot request the authoritative board of an active game.
@@ -172,6 +176,12 @@ independent, and production rejects development flags. See the
   budget, separate from turn publication. Chat access does not confer game
   membership. In Elm, poll responses advance the transcript cursor so a send
   response cannot skip earlier messages.
+- Matchmaking chat and text alerts share private, bounded storage across
+  releases. Chat moderation uses a one-way browser session key. A new queue
+  arrival schedules eligible alerts while holding the queue lock. The delivery
+  worker records its claim before calling the provider outside those locks.
+  On managed deployments, the worker checks the registry's current release
+  under the supervisor lock and keeps that lock shared through submission.
 - Keep diagnostics, player analytics, feedback, and game records in their
   private stores. Analytics groups events by a random document ID, separate
   from the credential cookie. Reporting failures do not change gameplay.

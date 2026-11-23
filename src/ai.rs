@@ -15,6 +15,7 @@ pub(crate) mod artillery_spotters;
 mod board;
 pub(crate) mod easy;
 pub(crate) mod hard;
+pub(crate) mod learned;
 mod logistics;
 mod memory;
 pub(crate) use memory::EnemyMemory;
@@ -363,7 +364,7 @@ mod tests {
             UnitKind::Truck,
             UnitKind::FieldGun,
         ] {
-            let mut scenario = Scenario::supply_point().fixture()?;
+            let mut scenario = Scenario::combined_arms_fixture().fixture()?;
             scenario.map = Map::from_ascii(".~.").fixture()?;
             scenario.buildings.clear();
             scenario.units.retain(|unit| unit.kind() == kind);
@@ -402,7 +403,7 @@ mod tests {
 
     #[test]
     fn concealed_enemy_changes_do_not_change_orders() -> TestResult {
-        let scenario = Scenario::supply_point().fixture()?;
+        let scenario = Scenario::combined_arms_fixture().fixture()?;
         let mut changed = scenario.clone();
         let hidden = visibility::visible_tiles(&scenario, PlayerNumber::Player2);
         changed.units.retain(|unit| {
@@ -432,7 +433,7 @@ mod tests {
     #[test]
     fn advancing_model_attacks_visible_enemies() -> TestResult {
         for kind in [UnitKind::Infantry, UnitKind::Tank, UnitKind::FieldGun] {
-            let mut scenario = Scenario::supply_point().fixture()?;
+            let mut scenario = Scenario::combined_arms_fixture().fixture()?;
             let attacker = scenario
                 .units
                 .iter()
@@ -491,7 +492,7 @@ mod tests {
 
     #[test]
     fn exhausted_units_can_hold_and_do_not_overspend() -> TestResult {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         for unit in &mut scenario.units {
             unit.set_supplies_for_test(1);
             unit.set_fuel_for_test(0);

@@ -31,7 +31,7 @@ import Game.BattlefieldSnapshot exposing (Player)
 import Game.Building as Building exposing (Building)
 import Game.CombatHealth as CombatHealth exposing (CombatHealth)
 import Game.Coordinate as Coordinate exposing (Coordinate)
-import Game.IndirectImpact exposing (Attacker, BuildingImpact)
+import Game.IndirectImpact exposing (Attacker, BuildingImpact, Target)
 import Game.Map as Map exposing (Map)
 import Game.Road as Road
 import Game.Terrain as Terrain exposing (Terrain)
@@ -96,6 +96,18 @@ type alias BuildingDamage =
 type alias AttackTiming =
     { impactsReadyAt : Float
     , endsAt : Float
+    }
+
+
+type alias TimedDamage =
+    { health : CombatHealth
+    , impactDelay : Float
+    }
+
+
+type alias PortraitDamage =
+    { stage : TimedDamage
+    , groundImpacts : List Float
     }
 
 
@@ -561,35 +573,100 @@ environment theme terrain =
 
 participantImpactStarts : Panel -> List Float
 participantImpactStarts panel =
-    List.map ((+) (attackDelay panel)) (participantBaseImpactStarts panel)
-
-
-participantBaseImpactStarts : Panel -> List Float
-participantBaseImpactStarts panel =
+    let
+        delay : Float
+        delay =
+            attackDelay panel
+    in
     case panel.encounter of
         Exchange exchange ->
-            CombatFormation.impactStarts
-                (infantryLoadout panel exchange.attacker)
-                exchange.attacker.kind
-                exchange.attackerHealth
-                ++ CombatFormation.impactStarts
-                    (infantryLoadout panel exchange.target)
-                    exchange.target.kind
-                    exchange.targetHealth
+            let
+                starts : List Float
+                starts =
+                    formationImpactStarts panel exchange.attacker exchange.attackerHealth
+                        ++ formationImpactStarts panel exchange.target exchange.targetHealth
+            in
+            List.map ((+) delay) starts
 
-        Impact { target } ->
-            case target of
+        Impact impact ->
+            case impact.target of
                 Just observed ->
-                    CombatFormation.impactStarts (infantryLoadout panel observed.unit) observed.unit.kind observed.health
+                    targetDamageStages panel observed impact.targetHits
+                        |> List.concatMap (damageImpactStarts panel observed.unit)
 
                 Nothing ->
-                    List.map ((+) CombatAttack.anticipationMs) [ 0, 130, 260, 390 ]
+                    List.map ((+) (CombatAttack.anticipationMs + delay)) [ 0, 130, 260, 390 ]
 
         Sabotage _ ->
             [ sabotageBlastAt ]
 
         Exhaustion _ ->
             []
+
+
+formationImpactStarts : Panel -> Unit -> CombatHealth -> List Float
+formationImpactStarts panel unit health =
+    CombatFormation.impactStarts (infantryLoadout panel unit) unit.kind health
+
+
+damageImpactStarts : Panel -> Unit -> TimedDamage -> List Float
+damageImpactStarts panel unit damage =
+    case formationImpactStarts panel unit damage.health of
+        [] ->
+            [ CombatAttack.anticipationMs + damage.impactDelay ]
+
+        starts ->
+            List.map ((+) damage.impactDelay) starts
+
+
+{-| Use the same clock for every shell. Leave enough time for each formation
+change to settle before the next shell lands on the surviving figures.
+-}
+targetDamageStages : Panel -> Target -> List CombatHealth -> List TimedDamage
+targetDamageStages panel target hits =
+    let
+        addStage : CombatHealth -> List TimedDamage -> List TimedDamage
+        addStage health previous =
+            let
+                delay : Float
+                delay =
+                    case List.head previous of
+                        Just last ->
+                            damageEndsAt panel target.unit last - CombatAttack.anticipationMs
+
+                        Nothing ->
+                            attackDelay panel
+            in
+            { health = health, impactDelay = delay } :: previous
+    in
+    case hits of
+        [] ->
+            addStage target.health []
+
+        _ ->
+            List.foldl addStage [] hits |> List.reverse
+
+
+damageEndsAt : Panel -> Unit -> TimedDamage -> Float
+damageEndsAt panel unit damage =
+    let
+        impactsEndAt : Float
+        impactsEndAt =
+            damageImpactStarts panel unit damage
+                |> List.maximum
+                |> Maybe.withDefault (CombatAttack.anticipationMs + damage.impactDelay)
+                |> (+) (impactContactDelayMs + rumbleDurationMs)
+    in
+    max impactsEndAt (trenchLossEndsAt panel unit damage)
+
+
+trenchLossEndsAt : Panel -> Unit -> TimedDamage -> Float
+trenchLossEndsAt panel unit damage =
+    CombatFormation.trenchLossEndsAt
+        (infantryLoadout panel unit)
+        (UnitSprite.appearance unit)
+        damage.health
+        + damage.impactDelay
 
 
 participantsEndAt : Panel -> Float
@@ -609,16 +686,14 @@ participantsEndAt panel =
                 |> List.maximum
                 |> Maybe.withDefault 0
 
-        trenchMarkersEndAt : Float
-        trenchMarkersEndAt =
+        damageEffectsEndAt : Float
+        damageEffectsEndAt =
             let
                 endsAt : Unit -> CombatHealth -> Float
                 endsAt unit health =
-                    CombatFormation.trenchLossEndsAt
-                        (infantryLoadout panel unit)
-                        (UnitSprite.appearance unit)
-                        health
-                        + attackDelay panel
+                    trenchLossEndsAt panel
+                        unit
+                        { health = health, impactDelay = attackDelay panel }
             in
             case panel.encounter of
                 Exchange exchange ->
@@ -626,14 +701,20 @@ participantsEndAt panel =
                         (endsAt exchange.target exchange.targetHealth)
 
                 Impact impact ->
-                    impact.target
-                        |> Maybe.map (\observed -> endsAt observed.unit observed.health)
-                        |> Maybe.withDefault 0
+                    case impact.target of
+                        Just observed ->
+                            targetDamageStages panel observed impact.targetHits
+                                |> List.map (trenchLossEndsAt panel observed.unit)
+                                |> List.maximum
+                                |> Maybe.withDefault 0
+
+                        Nothing ->
+                            0
 
                 _ ->
                     0
     in
-    max trenchMarkersEndAt (max impactsEndAt attacksEndAt)
+    max damageEffectsEndAt (max impactsEndAt attacksEndAt)
 
 
 {-| Finish the participant hits before cutting to the building as a whole.
@@ -832,7 +913,7 @@ theaterView calibrations options armyStyle players frame map panel =
                             portrait
                                 scenery
                                 panel
-                                exchange.attackerHealth
+                                (singlePortraitDamage panel exchange.attackerHealth)
                                 (attacker
                                     |> Unit.setSpriteFacing facing
                                 )
@@ -842,7 +923,7 @@ theaterView calibrations options armyStyle players frame map panel =
                             portrait
                                 scenery
                                 panel
-                                exchange.targetHealth
+                                (singlePortraitDamage panel exchange.targetHealth)
                                 (target
                                     |> Unit.setSpriteFacing facing
                                 )
@@ -923,15 +1004,19 @@ theaterView calibrations options armyStyle players frame map panel =
                     let
                         source : String
                         source =
-                            case impact.attackers of
-                                [] ->
-                                    "an enemy field gun fired from an unknown location at this space."
+                            if List.length impact.targetHits > 1 then
+                                "field guns fired indirectly at this space."
 
-                                [ _ ] ->
-                                    "a field gun fired indirectly at this space."
+                            else
+                                case impact.attackers of
+                                    [] ->
+                                        "an enemy field gun fired from an unknown location at this space."
 
-                                _ ->
-                                    "field guns fired indirectly at this space."
+                                    [ _ ] ->
+                                        "a field gun fired indirectly at this space."
+
+                                    _ ->
+                                        "field guns fired indirectly at this space."
 
                         outcome : String
                         outcome =
@@ -1386,7 +1471,9 @@ impactAttacker scenery panel attacker facing =
     in
     portrait scenery
         panel
-        { before = attacker.health, after = attacker.health }
+        (singlePortraitDamage panel
+            { before = attacker.health, after = attacker.health }
+        )
         (unit
             |> Unit.setSpriteFacing facing
         )
@@ -1407,7 +1494,7 @@ unknownAttackerScene =
 
 
 {-| Render each observed gun and a single landing in horizontal map order.
-All formations share one panel clock and the combined target health transition.
+All formations share one panel clock as the target takes successive hits.
 -}
 impactPortraits : List Coordinate -> Scenery -> Panel -> ImpactEncounter -> List (Html Msg)
 impactPortraits visibleTiles scenery panel impact =
@@ -1441,11 +1528,21 @@ impactPortraits visibleTiles scenery panel impact =
             , view = impactTarget visibleTiles scenery panel impact targetFacing
             }
 
+        firesFromAnotherTile : Attacker -> Bool
+        firesFromAnotherTile attacker =
+            Maybe.map (.unit >> .id) impact.target /= Just attacker.unit.id
+
+        attackers : List { position : Coordinate, view : Html Msg }
+        attackers =
+            impact.attackers
+                |> List.filter firesFromAnotherTile
+                |> List.map attackerView
+
         positionKey : { position : Coordinate, view : Html Msg } -> Coordinate.Key
         positionKey positioned =
             Coordinate.key positioned.position
     in
-    (target :: List.map attackerView impact.attackers)
+    (target :: attackers)
         |> List.sortBy positionKey
         |> List.map .view
 
@@ -1461,7 +1558,7 @@ impactTarget visibleTiles scenery panel impact facing =
             in
             portrait scenery
                 panel
-                target.health
+                (targetPortraitDamage panel target impact.targetHits)
                 (unit
                     |> Unit.setSpriteFacing facing
                 )
@@ -1473,34 +1570,11 @@ impactTarget visibleTiles scenery panel impact facing =
 impactScene : List Coordinate -> Scenery -> Panel -> Coordinate -> Html Msg
 impactScene visibleTiles scenery panel position =
     let
-        burst : Int -> Float -> Maybe (Svg Msg)
-        burst index startsAt =
-            let
-                age : Float
-                age =
-                    panel.elapsed - startsAt
-            in
-            if (age >= 0) && (age <= CombatExplosion.durationMs) then
-                Just
-                    (Svg.g
-                        [ SA.transform
-                            ("translate("
-                                ++ String.fromInt (24 + index * 16)
-                                ++ " "
-                                ++ String.fromInt (40 + modBy 2 index * 8)
-                                ++ ")"
-                            )
-                        ]
-                        [ CombatExplosion.toSvg SpriteFacing.Left age ]
-                    )
-
-            else
-                Nothing
-
         explosions : List (Svg Msg)
         explosions =
             impactStarts panel
-                |> List.indexedMap burst
+                |> List.indexedMap
+                    (\index startsAt -> landingBurst index (panel.elapsed - startsAt))
                 |> List.filterMap identity
 
         concealed : Bool
@@ -1528,6 +1602,26 @@ impactScene visibleTiles scenery panel position =
         (rumbleTransform panel)
         description
         content
+
+
+landingBurst : Int -> Float -> Maybe (Svg msg)
+landingBurst index age =
+    if (age >= 0) && (age <= CombatExplosion.durationMs) then
+        Just
+            (Svg.g
+                [ SA.transform
+                    ("translate("
+                        ++ String.fromInt (24 + index * 16)
+                        ++ " "
+                        ++ String.fromInt (40 + modBy 2 index * 8)
+                        ++ ")"
+                    )
+                ]
+                [ CombatExplosion.toSvg SpriteFacing.Left age ]
+            )
+
+    else
+        Nothing
 
 
 buildingScene : Scenery -> Panel -> BuildingDamage -> Html Msg
@@ -1781,8 +1875,8 @@ questionMark =
         [ Svg.text "?" ]
 
 
-portrait : Scenery -> Panel -> CombatHealth -> Unit -> Html Msg
-portrait scenery panel health unit =
+portrait : Scenery -> Panel -> PortraitDamage -> Unit -> Html Msg
+portrait scenery panel damage unit =
     let
         bonuses : { flank : Bool, ambush : AmbushBonus }
         bonuses =
@@ -1817,14 +1911,14 @@ portrait scenery panel health unit =
         caption =
             case ListUtil.find (\player -> player.playerNumber == unit.playerNumber) scenery.players of
                 Just player ->
-                    participantCaption scenery.mobile panel health unit player
+                    participantCaption scenery.mobile panel damage.stage unit player
 
                 Nothing ->
                     H.text ""
 
         artwork : Html Msg
         artwork =
-            portraitScene scenery panel health unit
+            portraitScene scenery panel damage unit
 
         sceneWithCaption : Html Msg
         sceneWithCaption =
@@ -1923,8 +2017,8 @@ combatBonusChip attribute label =
         [ H.text label ]
 
 
-participantCaption : Bool -> Panel -> CombatHealth -> Unit -> Player -> Html Msg
-participantCaption mobile panel health unit player =
+participantCaption : Bool -> Panel -> TimedDamage -> Unit -> Player -> Html Msg
+participantCaption mobile panel damage unit player =
     let
         unitName : String
         unitName =
@@ -1932,16 +2026,16 @@ participantCaption mobile panel health unit player =
 
         hitPoints : HitPoints
         hitPoints =
-            case List.minimum (CombatFormation.impactStarts (infantryLoadout panel unit) unit.kind health) of
+            case List.minimum (formationImpactStarts panel unit damage.health) of
                 Just startsAt ->
-                    if panel.elapsed >= startsAt + attackDelay panel + impactContactDelayMs then
-                        health.after
+                    if panel.elapsed >= startsAt + damage.impactDelay + impactContactDelayMs then
+                        damage.health.after
 
                     else
-                        health.before
+                        damage.health.before
 
                 Nothing ->
-                    health.before
+                    damage.health.before
 
         meter : Html Msg
         meter =
@@ -2064,9 +2158,55 @@ trenchOccupancy appearance panel unit =
         CombatFormation.Occupied
 
 
-portraitScene : Scenery -> Panel -> CombatHealth -> Unit -> Html Msg
-portraitScene scenery panel health unit =
+singlePortraitDamage : Panel -> CombatHealth -> PortraitDamage
+singlePortraitDamage panel health =
+    { stage = { health = health, impactDelay = attackDelay panel }
+    , groundImpacts = []
+    }
+
+
+targetPortraitDamage : Panel -> Target -> List CombatHealth -> PortraitDamage
+targetPortraitDamage panel target hits =
     let
+        targetStages : List TimedDamage
+        targetStages =
+            targetDamageStages panel target hits
+
+        selectStage : TimedDamage -> TimedDamage -> TimedDamage
+        selectStage next current =
+            -- A shell after the kill can hit the same ground while the last
+            -- unit animation stays in place, including a trench loss marker.
+            if (next.health.before.current > 0) && (panel.elapsed >= CombatAttack.anticipationMs + next.impactDelay) then
+                next
+
+            else
+                current
+
+        groundImpact : TimedDamage -> Maybe Float
+        groundImpact stage =
+            if List.isEmpty (formationImpactStarts panel target.unit stage.health) then
+                Just (CombatAttack.anticipationMs + stage.impactDelay)
+
+            else
+                Nothing
+    in
+    case targetStages of
+        first :: later ->
+            { stage = List.foldl selectStage first later
+            , groundImpacts = List.filterMap groundImpact targetStages
+            }
+
+        [] ->
+            singlePortraitDamage panel target.health
+
+
+portraitScene : Scenery -> Panel -> PortraitDamage -> Unit -> Html Msg
+portraitScene scenery panel damage unit =
+    let
+        health : CombatHealth
+        health =
+            damage.stage.health
+
         insideFortress : Building -> Bool
         insideFortress building =
             (building.kind == BuildingKind.Fortress)
@@ -2083,7 +2223,7 @@ portraitScene scenery panel health unit =
         animation : CombatFormation.Animation
         animation =
             { elapsed = panel.elapsed
-            , impactDelay = attackDelay panel
+            , impactDelay = damage.stage.impactDelay
             , attack = attackFor panel unit
             , armyStyle = armyStyleFor scenery unit
             , infantryLoadout = infantryLoadout panel unit
@@ -2136,22 +2276,27 @@ portraitScene scenery panel health unit =
 
             else
                 rumbleTransform panel
+
+        formation : List (Svg Msg)
+        formation =
+            CombatFormation.toSvgWithCalibration
+                (BackdropCalibration.find
+                    { backdrop = path
+                    , unitKind = unit.kind
+                    }
+                    scenery.calibrations
+                )
+                animation
+                health
+                appearance
+
+        groundBursts : List (Svg Msg)
+        groundBursts =
+            List.filterMap
+                (\startsAt -> landingBurst 1 (panel.elapsed - startsAt))
+                damage.groundImpacts
     in
-    scene
-        (Just path)
-        transform
-        description
-        (CombatFormation.toSvgWithCalibration
-            (BackdropCalibration.find
-                { backdrop = path
-                , unitKind = unit.kind
-                }
-                scenery.calibrations
-            )
-            animation
-            health
-            appearance
-        )
+    scene (Just path) transform description (formation ++ groundBursts)
 
 
 {-| Review artwork with the exact gameplay crop, sprites, and formation placements.

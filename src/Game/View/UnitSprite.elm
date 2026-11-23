@@ -8,6 +8,7 @@ module Game.View.UnitSprite exposing
     , portraitToSvg
     , portraitWidth
     , toSvg
+    , truckPortraitToSvg
     )
 
 import Api.Enum.Entrenchment as Entrenchment exposing (Entrenchment)
@@ -18,6 +19,7 @@ import Css
 import Game.ArmyStyle as ArmyStyle exposing (ArmyStyle)
 import Game.Unit exposing (Unit)
 import Html.Styled.Lazy as Lazy
+import Style as S
 import Svg.Styled as Svg exposing (Svg)
 import Svg.Styled.Attributes as SA
 import View.Sprite as Sprite
@@ -144,15 +146,60 @@ battlefieldToSvg : Maybe ArmyStyle -> Int -> Unit -> Svg msg
 battlefieldToSvg style column unit =
     case Maybe.andThen (armyAtlas unit) style of
         Just path ->
-            Lazy.lazy5 atlasView
-                path
-                32
-                column
-                (teamRow unit.playerNumber)
-                (unit.spriteFacing == SpriteFacingEnum.Left)
+            let
+                draw : String -> Int -> PlayerNumber -> SpriteFacing -> Svg msg
+                draw =
+                    if unit.kind == Kind.Truck then
+                        Lazy.lazy4 truckSpriteView
+
+                    else
+                        armySpriteView
+            in
+            draw path column unit.playerNumber unit.spriteFacing
 
         Nothing ->
             toSvg column unit
+
+
+truckPortraitToSvg : ArmyStyle -> Int -> Appearance -> Svg msg
+truckPortraitToSvg style column unit =
+    Lazy.lazy4 truckSpriteView
+        (armyTruckPath style)
+        column
+        unit.playerNumber
+        unit.spriteFacing
+
+
+truckSpriteView : String -> Int -> PlayerNumber -> SpriteFacing -> Svg msg
+truckSpriteView path column player facing =
+    let
+        draw : Int -> Svg msg
+        draw frame =
+            armySpriteView path frame player facing
+    in
+    Svg.g
+        []
+        [ Svg.g
+            [ SA.css [ S.reducedMotion [ S.displayNone ] ] ]
+            [ draw column ]
+        , Svg.g
+            [ SA.css
+                [ S.displayNone
+                , S.reducedMotion [ Css.display Css.inline ]
+                ]
+            ]
+            [ draw 0 ]
+        ]
+
+
+armySpriteView : String -> Int -> PlayerNumber -> SpriteFacing -> Svg msg
+armySpriteView path column player facing =
+    Lazy.lazy5 atlasView
+        path
+        32
+        column
+        (teamRow player)
+        (facing == SpriteFacingEnum.Left)
 
 
 armyAtlas : Unit -> ArmyStyle -> Maybe String
@@ -174,10 +221,15 @@ armyAtlas unit style =
             Just ("assets/army-tanks-v1/" ++ filename)
 
         Kind.Truck ->
-            Nothing
+            Just (armyTruckPath style)
 
         Kind.FieldGun ->
             Nothing
+
+
+armyTruckPath : ArmyStyle -> String
+armyTruckPath style =
+    "assets/army-trucks-v1/" ++ ArmyStyle.slug style ++ ".png"
 
 
 teamRow : PlayerNumber -> Int

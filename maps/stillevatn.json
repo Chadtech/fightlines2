@@ -1,7 +1,7 @@
 {
   "description": "a still glacial lake divides two snowy shore roads. staggered supply depots draw convoys down one shore and infantry through the pines on the other. a small mountain rises from an island in the middle.",
-  "releaseStatus": "Draft",
-  "matchMaking": false,
+  "releaseStatus": "Released",
+  "matchMaking": true,
   "width": 27,
   "height": 19,
   "theme": "Snow",
@@ -1841,7 +1841,7 @@
       },
       "playerNumber": "Player1",
       "kind": "Truck",
-      "direction": null
+      "direction": "East"
     },
     {
       "id": 8,
@@ -1851,7 +1851,7 @@
       },
       "playerNumber": "Player1",
       "kind": "Truck",
-      "direction": null
+      "direction": "East"
     },
     {
       "id": 9,
@@ -1921,7 +1921,7 @@
       },
       "playerNumber": "Player2",
       "kind": "Truck",
-      "direction": null
+      "direction": "West"
     },
     {
       "id": 16,
@@ -1931,7 +1931,7 @@
       },
       "playerNumber": "Player2",
       "kind": "Truck",
-      "direction": null
+      "direction": "West"
     }
   ]
 }

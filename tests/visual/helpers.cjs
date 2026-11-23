@@ -1,7 +1,8 @@
 const { test: base, expect } = require('@playwright/test');
 
 const test = base.extend({
-  page: async ({ page }, use) => {
+  expectedHttpError: null,
+  page: async ({ page, expectedHttpError }, use) => {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     page.on('requestfailed', request => {
@@ -10,7 +11,9 @@ const test = base.extend({
       if (failure !== 'net::ERR_ABORTED') errors.push(`${failure} ${request.url()}`);
     });
     page.on('response', response => {
-      if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`);
+      if (response.status() >= 400 && !expectedHttpError?.matches(response)) {
+        errors.push(`${response.status()} ${response.url()}`);
+      }
     });
     await page.clock.setFixedTime(new Date('2026-01-15T12:00:00Z'));
     await page.addInitScript(() => {

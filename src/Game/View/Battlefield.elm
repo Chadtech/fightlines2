@@ -34,6 +34,7 @@ import Game.ArmyStyle exposing (ArmyStyle)
 import Game.BattlefieldNavigation as Navigation exposing (TouchInput)
 import Game.Building as Building exposing (Building)
 import Game.Camera as Camera exposing (Camera)
+import Game.CombatFacing as CombatFacing exposing (CombatFacing)
 import Game.CombatRules exposing (CombatRules)
 import Game.Coordinate as Coordinate exposing (Coordinate)
 import Game.Direction as Direction
@@ -48,6 +49,7 @@ import Game.Unit as Unit exposing (Unit)
 import Game.UnitId as UnitId exposing (UnitId)
 import Game.View.Ambush as Ambush
 import Game.View.CombatEffects as CombatEffects
+import Game.View.CombatFacing as CombatFacingView
 import Game.View.DepotStock as DepotStock
 import Game.View.MovementRoute as MovementRoute
 import Game.View.ReplayOrders as ReplayOrders
@@ -530,12 +532,26 @@ viewportAttributes view =
     ]
 
 
-{-| Keep the scanlines and phosphor stripes fixed to the screen as the camera
-moves. A static overlay also avoids flicker and leaves the SVG's hit areas intact.
+{-| Keep the CRT overlays fixed to the screen as the camera moves and let
+pointer events reach the SVG beneath them.
 -}
 crtScreen : Css.Style
 crtScreen =
     let
+        overlay : Css.Style
+        overlay =
+            Css.batch
+                [ S.contentEmpty
+                , S.absolute
+                , S.inset0
+                , S.z1
+                , S.pointerEventsNone
+                ]
+
+        cornerMask : String
+        cornerMask =
+            "radial-gradient(ellipse, transparent 74%, black 100%)"
+
         vignette : String
         vignette =
             "radial-gradient(ellipse, transparent 45%, "
@@ -566,13 +582,20 @@ crtScreen =
                 ++ S.blue1Str
                 ++ "16 2px 3px)"
     in
-    Css.after
-        [ S.contentEmpty
-        , S.absolute
-        , S.inset0
-        , S.pointerEventsNone
-        , Css.property "background-image"
-            (String.join ", " [ vignette, glassGlow, scanlines, phosphorStripes ])
+    Css.batch
+        [ S.isolate
+        , Css.before
+            [ overlay
+            , Css.property "-webkit-backdrop-filter" "blur(1.5px)"
+            , Css.property "backdrop-filter" "blur(1.5px)"
+            , Css.property "-webkit-mask-image" cornerMask
+            , Css.property "mask-image" cornerMask
+            ]
+        , Css.after
+            [ overlay
+            , Css.property "background-image"
+                (String.join ", " [ vignette, glassGlow, scanlines, phosphorStripes ])
+            ]
         ]
 
 
@@ -803,6 +826,7 @@ type alias Args =
     , selected : Maybe Coordinate
     , selectedUnitId : Maybe UnitId
     , facingUnits : List UnitId
+    , showCombatFacing : Bool
     , presentation : Presentation
     }
 
@@ -1031,8 +1055,122 @@ toSvg args =
                         ++ String.fromInt (position.y * 16)
                         ++ ")"
 
-        facingView : Unit -> Maybe (Svg Msg)
-        facingView unit =
+        facingCue :
+            CombatFacingView.Timing
+            -> Unit
+            -> CombatFacing
+            -> Coordinate
+            -> CombatFacingView.Cue
+        facingCue timing unit facing position =
+            let
+                opacity : Float
+                opacity =
+                    case timing of
+                        CombatFacingView.PreviousTurn ->
+                            0.65
+
+                        CombatFacingView.Planned ->
+                            1
+
+                        CombatFacingView.Resolving ->
+                            TurnPlayback.unitOpacity animation unit.id
+            in
+            { unitId = unit.id
+            , player = unit.playerNumber
+            , facing = facing
+            , timing = timing
+            , transform = unitTransform unit position
+            , opacity = opacity
+            }
+
+        recordedFacingCue :
+            CombatFacingView.Timing
+            -> Maybe CombatFacing
+            -> Unit
+            -> Maybe CombatFacingView.Cue
+        recordedFacingCue timing facing unit =
+            Maybe.map2 (facingCue timing unit)
+                facing
+                (Unit.mapPosition unit)
+
+        plannedFacingCue :
+            Unit
+            -> PlannedOrder.Action
+            -> Maybe CombatFacingView.Cue
+        plannedFacingCue unit action =
+            let
+                cue : CombatFacing -> Coordinate -> CombatFacingView.Cue
+                cue =
+                    facingCue CombatFacingView.Planned unit
+            in
+            case action of
+                PlannedOrder.AttackMove attack ->
+                    let
+                        directions : List Direction
+                        directions =
+                            CombatFacing.openingDirections attack.move.path
+                    in
+                    List.head attack.move.path
+                        |> Maybe.map
+                            (cue { attackMove = True, directions = directions })
+
+                PlannedOrder.StandGround facing ->
+                    if List.member unit.kind [ UnitKind.Infantry, UnitKind.Tank ] then
+                        Just
+                            (cue
+                                { attackMove = False, directions = [ facing.direction ] }
+                                facing.position
+                            )
+
+                    else
+                        Nothing
+
+                _ ->
+                    Nothing
+
+        combatFacingCue : Unit -> Maybe CombatFacingView.Cue
+        combatFacingCue unit =
+            let
+                choosingFacing : Bool
+                choosingFacing =
+                    Maybe.map .unitId rotationPreview == Just unit.id
+
+                showFacing : Bool
+                showFacing =
+                    args.showCombatFacing && not (Unit.isDying unit) && not choosingFacing
+            in
+            if not showFacing then
+                Nothing
+
+            else
+                case animation of
+                    Just playing ->
+                        recordedFacingCue
+                            CombatFacingView.Resolving
+                            (TurnPlayback.combatFacing playing unit)
+                            unit
+
+                    Nothing ->
+                        case ListUtil.find (\order -> order.unitId == unit.id) paths of
+                            Just order ->
+                                plannedFacingCue unit order.action
+
+                            Nothing ->
+                                recordedFacingCue
+                                    CombatFacingView.PreviousTurn
+                                    unit.combatFacing
+                                    unit
+
+        unitsWithFacing : List ( Unit, Maybe CombatFacingView.Cue )
+        unitsWithFacing =
+            List.map (\unit -> ( unit, combatFacingCue unit )) args.units
+
+        combatFacingLayers : { wash : Svg Msg, edges : Svg Msg }
+        combatFacingLayers =
+            List.filterMap Tuple.second unitsWithFacing |> CombatFacingView.layers
+
+        facingView : ( Unit, Maybe CombatFacingView.Cue ) -> Maybe (Svg Msg)
+        facingView ( unit, cue ) =
             let
                 savedPosition : Maybe Coordinate
                 savedPosition =
@@ -1078,7 +1216,9 @@ toSvg args =
 
                 showFacing : Bool
                 showFacing =
-                    List.member unit.id args.facingUnits && not (Unit.isDying unit)
+                    List.member unit.id args.facingUnits
+                        && not (Unit.isDying unit)
+                        && (cue == Nothing)
             in
             if showFacing then
                 markerPosition |> Maybe.map markerAt
@@ -1088,7 +1228,7 @@ toSvg args =
 
         facingOverlay : List (Svg Msg)
         facingOverlay =
-            List.filterMap facingView args.units
+            List.filterMap facingView unitsWithFacing
 
         spotlightOverlay : List (Svg Msg)
         spotlightOverlay =
@@ -1134,8 +1274,8 @@ toSvg args =
                         |> Maybe.map lossSpotlight
                         |> Maybe.withDefault []
 
-        unitView : Unit -> Coordinate -> Svg Msg
-        unitView unit position =
+        unitView : ( Unit, Maybe CombatFacingView.Cue ) -> Maybe (Svg Msg)
+        unitView ( unit, cue ) =
             let
                 aboardThisTruck : Unit -> Bool
                 aboardThisTruck passenger =
@@ -1161,18 +1301,31 @@ toSvg args =
 
                         Nothing ->
                             Nothing
+
+                atPosition : Coordinate -> Svg Msg
+                atPosition position =
+                    let
+                        facingLabel : String
+                        facingLabel =
+                            cue
+                                |> Maybe.map CombatFacingView.label
+                                |> Maybe.withDefault ""
+                    in
+                    Svg.g
+                        [ SA.opacity (String.fromFloat (TurnPlayback.unitOpacity animation unit.id))
+                        , SA.transform (unitTransform unit position)
+                        ]
+                        [ SvgLazy.lazy7 boardUnit
+                            unit
+                            (previewedUnit unit).spriteFacing
+                            facingLabel
+                            (List.member unit.id orderedUnits)
+                            passengerCount
+                            (AnimationFrame.unitColumn args.frame unit.id)
+                            armyStyle
+                        ]
             in
-            Svg.g
-                [ SA.opacity (String.fromFloat (TurnPlayback.unitOpacity animation unit.id)) ]
-                [ SvgLazy.lazy7 boardUnit
-                    unit
-                    (previewedUnit unit).spriteFacing
-                    (unitTransform unit position)
-                    (List.member unit.id orderedUnits)
-                    passengerCount
-                    (AnimationFrame.unitColumn args.frame unit.id)
-                    armyStyle
-                ]
+            Maybe.map atPosition (Unit.mapPosition unit)
 
         pathPoint : Coordinate -> String
         pathPoint position =
@@ -1389,7 +1542,7 @@ toSvg args =
         , Ev.on "mouseleave" (Decode.succeed TargetPreviewLeft)
         ]
         (List.concat
-            [ [ orderedUnitFilter, terrain ]
+            [ [ orderedUnitFilter, terrain, combatFacingLayers.wash ]
             , [ interactionTileTargets args.map boardInteraction ]
             , List.map depotView args.buildings
             , List.map crateView args.supplyCrates
@@ -1397,12 +1550,8 @@ toSvg args =
               , interactionMovement args.map paths boardInteraction
               ]
             , List.concatMap (PlannedOrder.crateUnloads >> List.map (.destination >> targetOutline)) paths
-            , List.filterMap
-                (\unit ->
-                    Unit.mapPosition unit
-                        |> Maybe.map (unitView unit)
-                )
-                args.units
+            , [ combatFacingLayers.edges ]
+            , List.filterMap unitView unitsWithFacing
             , facingCoverage
             , [ unloadOverlay, shotOverlay ]
             , [ recordedOrders ]
@@ -1575,7 +1724,7 @@ boardUnit :
     -> Int
     -> Maybe ArmyStyle
     -> Svg Msg
-boardUnit unit facing transform ordered passengerCount column armyStyle =
+boardUnit unit facing combatFacingLabel ordered passengerCount column armyStyle =
     let
         freightCount : Int
         freightCount =
@@ -1617,11 +1766,9 @@ boardUnit unit facing transform ordered passengerCount column armyStyle =
 
         accessibleLabel : String
         accessibleLabel =
-            if String.isEmpty warningLabel then
-                cargoLabel
-
-            else
-                cargoLabel ++ ", " ++ warningLabel
+            [ cargoLabel, warningLabel, combatFacingLabel ]
+                |> List.filter (not << String.isEmpty)
+                |> String.join ", "
 
         spriteFilter : List (Svg.Attribute Msg)
         spriteFilter =
@@ -1682,10 +1829,7 @@ boardUnit unit facing transform ordered passengerCount column armyStyle =
         children =
             artwork ++ [ hitTarget ]
     in
-    Svg.g
-        [ SA.transform transform
-        ]
-        children
+    Svg.g [] children
 
 
 boardTerrainTile : Map -> Bool -> Int -> Int -> Svg Msg

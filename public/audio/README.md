@@ -282,6 +282,18 @@ The approved stereo 44.1kHz WAV was encoded as Vorbis quality 6 without another
 gain change. Live games and replays play one thud at the start of each visible
 collision hold through the movement volume channel.
 
+## Combat spotlight
+
+`combat/indirect-fire-spotlight-v2.ogg` is a 430ms edit of
+[Anime_drama_shing_sword_2.wav by Euphrosyyn](https://freesound.org/people/Euphrosyyn/sounds/529019/),
+released under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+The edit uses 0.025–0.455s of the public high-quality MP3, with a 6ms fade in,
+a half-sine fade over the final 130ms, and −6.5dB of gain. The runtime clip
+is stereo 48kHz Vorbis quality 6. Live games and logged replays play it through
+the combat channel when both combatants are spotlighted before the theater.
+Indirect-fire spotlights play the same cue for confirmed and unconfirmed
+landings.
+
 ## Combat impacts
 
 `combat/impact-01.ogg` through `combat/impact-05.ogg` reuse the five original

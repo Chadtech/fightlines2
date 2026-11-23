@@ -855,6 +855,23 @@ advancePlayback delta model =
                 |> E.withOut
 
 
+withPlaybackCues :
+    Model
+    -> ( Model, Eff Msg )
+    -> ( Model, Eff Msg )
+withPlaybackCues before ( next, effect ) =
+    let
+        cues : List (Eff Msg)
+        cues =
+            PlaybackPresentation.audioBetween
+                { before = playback before
+                , after = playback next
+                }
+                |> List.map E.audio
+    in
+    ( next, E.batch (effect :: cues) )
+
+
 updateCamera : Float -> Model -> Model
 updateCamera deltaMs model =
     case ( model.timeline, model.viewport ) of
@@ -1159,25 +1176,12 @@ update msg model =
         PlaybackMsg playbackMsg ->
             case playbackMsg of
                 PlaybackPresentation.FrameElapsed delta ->
-                    let
-                        ( next, effect ) =
-                            advancePlayback delta model
-
-                        sounds : List (Eff Msg)
-                        sounds =
-                            PlaybackPresentation.audioBetween
-                                { before = playback model
-                                , after = playback next
-                                }
-                                |> List.map E.audio
-                    in
-                    ( next
-                    , E.batch (effect :: sounds)
-                    )
+                    advancePlayback delta model
+                        |> withPlaybackCues model
 
                 PlaybackPresentation.CombatEnterReleased ->
-                    model
-                        |> continueCombat
+                    continueCombat model
+                        |> withPlaybackCues model
 
                 PlaybackPresentation.CombatSeeMapReleased ->
                     model
@@ -1220,8 +1224,8 @@ update msg model =
                     )
 
                 CombatTheater.ContinueClicked ->
-                    model
-                        |> continueCombat
+                    continueCombat model
+                        |> withPlaybackCues model
 
                 CombatTheater.SeeMapPressed ->
                     model
@@ -1443,6 +1447,7 @@ battlefieldView model =
             , selected = inspectionPosition model
             , selectedUnitId = selectedUnit model |> Maybe.map .id
             , facingUnits = facingUnits model
+            , showCombatFacing = Features.enabled Features.CombatFacing model.shared.features
             , presentation = presentation
             }
 
@@ -1857,7 +1862,7 @@ subscriptions : Model -> Sub Msg
 subscriptions model =
     Sub.batch
         [ ScreenSize.subscription WindowResized
-        , Time.every 400 (\_ -> AnimationTimerElapsed)
+        , Time.every AnimationFrame.intervalMs (\_ -> AnimationTimerElapsed)
         , PlaybackPresentation.subscriptions
             (model.viewport /= Nothing)
             (playback model)

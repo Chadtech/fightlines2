@@ -117,7 +117,7 @@ cameraPanDurationMs =
     1200
 
 
-{-| Play once when a collision hold starts or the theater clock crosses a cue.
+{-| Play once at a collision hold, a combat spotlight, or a theater cue.
 An unchanged clock during a pause cannot replay a cue. A new encounter
 or rewind starts a fresh interval instead of catching up old shots.
 -}
@@ -131,9 +131,17 @@ audioBetween transition =
         holdingCollision : Maybe TurnPlayback.Playback -> Bool
         holdingCollision =
             Maybe.map TurnPlayback.collisionInProgress >> Maybe.withDefault False
+
+        hasSpotlightCue : Maybe TurnPlayback.Playback -> Bool
+        hasSpotlightCue =
+            Maybe.map TurnPlayback.hasCombatSpotlightCue
+                >> Maybe.withDefault False
     in
     if holdingCollision transition.after && not (holdingCollision transition.before) then
         [ Audio.movementCollision ]
+
+    else if hasSpotlightCue transition.after && not (hasSpotlightCue transition.before) then
+        [ Audio.combatSpotlight ]
 
     else
         combatAudioBetween transition

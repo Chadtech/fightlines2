@@ -13,17 +13,36 @@ use crate::{
     server_log,
 };
 use actix_web::{HttpRequest, web};
-use juniper::{FieldResult, GraphQLInputObject, GraphQLObject};
+use juniper::{FieldError, FieldResult, GraphQLInputObject, GraphQLObject};
 use std::{
     fs, io,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard},
 };
 
 pub struct Editor {
     pub directory: PathBuf,
     pub frontend: PathBuf,
     pub writes: Mutex<()>,
+}
+
+impl Editor {
+    fn lock_writes(&self) -> FieldResult<MutexGuard<'_, ()>> {
+        self.writes.lock().map_err(|_| {
+            tracing::error!(
+                event = "map_write_lock_unavailable",
+                "map write lock is poisoned"
+            );
+            server_log::internal_error("map write lock is unavailable")
+        })
+    }
+
+    fn catalog(&self) -> FieldResult<Vec<NamedMap>> {
+        map_id::catalog_in(&self.directory).map_err(|error| {
+            tracing::error!(event = "editable_maps_load_failed", error = %error, "could not load editable maps");
+            server_log::internal_error(error)
+        })
+    }
 }
 
 pub enum Access {
@@ -64,7 +83,7 @@ impl Access {
         let editor = self.read()?;
         match self {
             Self::Writable(_) => Ok(editor),
-            _ => Err("save maps from the localhost editor".into()),
+            _ => Err("edit maps from the localhost editor".into()),
         }
     }
 }
@@ -172,12 +191,7 @@ impl MapDefinitionInput {
 
 pub fn maps(context: &Context) -> FieldResult<MapCatalog> {
     let editor = context.editor.read()?;
-    let mut maps = map_id::catalog_in(&editor.directory)
-        .map_err(|error| {
-            tracing::error!(event = "editable_maps_load_failed", error = %error, "could not load editable maps");
-            server_log::internal_error(error)
-        })?
-        .into_iter();
+    let mut maps = editor.catalog()?.into_iter();
     let first = maps.next().ok_or("no editable maps were returned")?;
     Ok(MapCatalog {
         first,
@@ -203,6 +217,31 @@ pub fn create_map(
     write_map(context, map_type, definition, thumbnail, WriteMode::Create)
 }
 
+pub fn delete_map(context: &Context, map_type: MapId) -> FieldResult<MapId> {
+    let editor = context.editor.write()?;
+    let _guard = editor.lock_writes()?;
+    let path = editor.directory.join(format!("{}.json", map_type.as_str()));
+    let delete_error = |error: io::Error| -> FieldError {
+        tracing::error!(event = "map_delete_failed", map_id = map_type.as_str(), error = %error, "could not delete map");
+        server_log::internal_error(error)
+    };
+
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => return Err("unknown map".into()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(map_type),
+        Err(error) => return Err(delete_error(error)),
+    }
+    if !editor.catalog()?.iter().any(|map| map.map_type != map_type) {
+        return Err("the map editor needs at least one saved map".into());
+    }
+    match fs::remove_file(path) {
+        Ok(()) => Ok(map_type),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(map_type),
+        Err(error) => Err(delete_error(error)),
+    }
+}
+
 enum WriteMode {
     Create,
     Update,
@@ -225,13 +264,7 @@ fn write_map(
         tracing::error!(event = "map_serialization_failed", map_id = map_type.as_str(), error = %error, "could not serialize map");
         server_log::internal_error(error)
     })? + "\n";
-    let _guard = editor.writes.lock().map_err(|_| {
-        tracing::error!(
-            event = "map_save_lock_unavailable",
-            "map save lock is poisoned"
-        );
-        server_log::internal_error("map save lock is unavailable")
-    })?;
+    let _guard = editor.lock_writes()?;
     let destination = editor.directory.join(format!("{name}.json"));
     match mode {
         WriteMode::Create if destination.exists() => {
@@ -287,13 +320,19 @@ fn same_origin(request: &HttpRequest) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{environment::Environment, seed::Seed, store::Store, test_support::TestResult};
+    use crate::{
+        environment::Environment,
+        seed::Seed,
+        store::Store,
+        test_support::{COMBINED_ARMS_MAP, TestResult},
+    };
     use actix_web::{App, http::StatusCode, test};
     use serde_json::{Value, json};
     use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
     const SAVE: &str = "mutation Save($definition: MapDefinitionInput!, $kind: MapId!) { saveMap(mapType: $kind, definition: $definition) { mapType definition { description releaseStatus theme width buildings { kind } } } }";
     const CREATE: &str = "mutation Create($definition: MapDefinitionInput!, $kind: MapId!) { createMap(mapType: $kind, definition: $definition) { mapType } }";
+    const DELETE: &str = "mutation Delete($kind: MapId!) { deleteMap(mapType: $kind) }";
 
     fn store() -> web::Data<Store> {
         web::Data::new(Store::new(Seed::new([0; 32])))
@@ -308,8 +347,8 @@ mod tests {
 
     // GraphQL enums use their schema names independently of map-file Serde names.
     fn graphql_definition() -> TestResult<Value> {
-        let definition = MapDefinition::parse(include_str!("../maps/supply-point.json"))
-            .map_err(|error| error.to_string())?;
+        let definition =
+            MapDefinition::parse(COMBINED_ARMS_MAP).map_err(|error| error.to_string())?;
         let position = |coordinate: Coordinate| PositionInput {
             x: coordinate.x(),
             y: coordinate.y(),
@@ -365,7 +404,7 @@ mod tests {
         )
         .await;
         let valid = graphql_definition()?;
-        for query in ["{ maps { first { mapType } } }", SAVE, CREATE] {
+        for query in ["{ maps { first { mapType } } }", SAVE, CREATE, DELETE] {
             let request = test::TestRequest::post()
                 .uri("/graphql")
                 .peer_addr(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 1234))
@@ -478,7 +517,7 @@ mod tests {
             std::env::temp_dir().join(format!("fightlines-editor-unified-{}", std::process::id()));
         fs::create_dir_all(&directory)?;
         let destination = directory.join("supply-point.json");
-        let original = include_str!("../maps/supply-point.json");
+        let original = COMBINED_ARMS_MAP;
         fs::write(&destination, original)?;
         let app = test::init_service(
             App::new()
@@ -682,6 +721,73 @@ mod tests {
     }
 
     #[actix_web::test]
+    async fn deletes_only_authorized_maps_and_keeps_the_catalog_nonempty() -> TestResult<()> {
+        let directory =
+            std::env::temp_dir().join(format!("fightlines-delete-map-{}", std::process::id()));
+        fs::create_dir_all(&directory)?;
+        let keep = directory.join("keep.json");
+        let remove = directory.join("remove.json");
+        let original = r#"{
+            "width": 2, "height": 2, "theme": "GreenForest", "features": [], "depots": [],
+            "units": [
+                {"id": 1, "position": {"x": 0, "y": 0}, "playerNumber": "Player1", "kind": "Infantry", "direction": "East"},
+                {"id": 2, "position": {"x": 1, "y": 1}, "playerNumber": "Player2", "kind": "Infantry", "direction": "West"}
+            ]
+        }"#;
+        fs::write(&keep, original)?;
+        fs::write(&remove, original)?;
+        let app = test::init_service(
+            App::new()
+                .app_data(store())
+                .app_data(editor(directory.clone()))
+                .app_data(web::Data::new(crate::graphql::endpoint(
+                    Environment::Development,
+                )))
+                .route("/graphql", web::post().to(crate::graphql::handle)),
+        )
+        .await;
+        let request = |peer, origin: Option<&str>, map_type| {
+            let mut request = test::TestRequest::post()
+                .uri("/graphql")
+                .peer_addr(SocketAddr::new(IpAddr::V4(peer), 1234))
+                .insert_header(("host", "localhost:8080"));
+            if let Some(origin) = origin {
+                request = request.insert_header(("origin", origin));
+            }
+            request
+                .set_json(json!({"query": DELETE, "variables": {"kind": map_type}}))
+                .to_request()
+        };
+        let local = Ipv4Addr::LOCALHOST;
+        let same_origin = Some("http://localhost:8080");
+        for (peer, origin) in [
+            (Ipv4Addr::new(192, 168, 1, 2), same_origin),
+            (local, Some("http://example.com")),
+            (local, None),
+        ] {
+            let body: Value =
+                test::call_and_read_body_json(&app, request(peer, origin, "remove")).await;
+            assert!(body.get("errors").is_some(), "{body}");
+            assert_eq!(fs::read_to_string(&remove)?, original);
+        }
+        for _ in 0..2 {
+            let body: Value =
+                test::call_and_read_body_json(&app, request(local, same_origin, "remove")).await;
+            assert_eq!(body["data"]["deleteMap"], "remove", "{body}");
+            assert!(!remove.exists());
+        }
+        let body: Value =
+            test::call_and_read_body_json(&app, request(local, same_origin, "keep")).await;
+        assert_eq!(
+            body["errors"][0]["message"],
+            "the map editor needs at least one saved map"
+        );
+        assert_eq!(fs::read_to_string(&keep)?, original);
+        fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    #[actix_web::test]
     async fn saves_thumbnail_with_its_map_and_rejects_invalid_image_before_map_write()
     -> TestResult<()> {
         use base64::{Engine, engine::general_purpose::STANDARD};
@@ -690,10 +796,7 @@ mod tests {
         let maps = root.join("maps");
         let frontend = root.join("public");
         fs::create_dir_all(&maps)?;
-        fs::write(
-            maps.join("custom-thumbnail.json"),
-            include_str!("../maps/supply-point.json"),
-        )?;
+        fs::write(maps.join("custom-thumbnail.json"), COMBINED_ARMS_MAP)?;
         fs::create_dir_all(&frontend)?;
         let app = test::init_service(
             App::new()

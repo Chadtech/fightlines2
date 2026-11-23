@@ -117,7 +117,8 @@ directory is available. A fresh clone does not include that directory.
   Rows 0–2 are red/blue/neutral infantry, 3–5 tanks, 6–8 trucks and 9–11 field guns.
   Infantry, tanks and trucks use rigid-part idle loops; field guns use four drawn
   elevation poses. Frames cycle every 400ms with stable unit ID phase offsets.
-- `army-infantry-v1/` and `army-tanks-v1/`: six style atlases per unit kind.
+- `army-infantry-v1/`, `army-tanks-v1/`, and `army-trucks-v1/`: six style atlases
+  per unit kind.
   Each 1024 × 512 sheet has four 256px idle frames and red and blue team rows.
   The Features tab switches these atlases on the live board, using the same
   animation clock and facing as the standard atlas. The infantry sheets are
@@ -125,6 +126,12 @@ directory is available. A fresh clone does not include that directory.
   sheets are the board exports from the tank idle artwork in `design/tanks/`.
   The United States atlas uses the approved
   [v32 master](../../design/tanks/united-states/concept-v32.png).
+  The truck sheets use the [red and blue style masters](../../design/trucks/TEAM_COLORS.md).
+  Run `node tools/build-army-truck-atlases.cjs` to rebuild them with planted
+  wheels and the standard four-pose truck suspension motion.
+  Styled trucks also cycle these poses in the combat theater, with staggered
+  timing across each formation. Reduced motion holds the resting pose on the
+  board and in the theater.
 
 Terrain, buildings and units use smooth scaling. Selection corners use pixelated
 rendering. Eastern units are mirrored to face west. Depots have no ownership

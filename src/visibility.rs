@@ -341,6 +341,36 @@ pub fn observed_resolution(
     observed
 }
 
+fn quiet_on_same_board(before: &TurnFrame, after: &TurnFrame) -> bool {
+    after.losses.is_empty()
+        && after.sabotages.is_empty()
+        && after.departures.is_empty()
+        && after.collisions.is_empty()
+        && after.indirect_impacts.is_empty()
+        && after.shots.is_empty()
+        && before.buildings == after.buildings
+        && before.supply_crates == after.supply_crates
+        && before.visible_tiles == after.visible_tiles
+}
+
+fn only_facing_changed(before: &TurnFrame, after: &TurnFrame) -> bool {
+    before.units.len() == after.units.len()
+        && before.units != after.units
+        && quiet_on_same_board(before, after)
+        && before
+            .units
+            .iter()
+            .zip(&after.units)
+            .all(|(before, after)| {
+                if before == after {
+                    return true;
+                }
+                let mut turned = before.clone();
+                turned.combat_facing = after.combat_facing;
+                &turned == after
+            })
+}
+
 /// Project authoritative shared frames independently, withholding hidden units.
 fn observed_frames(
     scenario: &Scenario,
@@ -349,23 +379,35 @@ fn observed_frames(
 ) -> Vec<TurnFrame> {
     let mut previous_visible = BTreeSet::new();
     let mut previous_shots = false;
+    let mut previous_source = None;
     let mut casualties = BTreeSet::new();
     let mut concealed_casualties = BTreeSet::new();
-    let mut frames: Vec<TurnFrame> = resolution
+    let projected_frames = resolution
         .frames
         .iter()
-        .map(|frame| {
+        .enumerate()
+        .map(|(index, frame)| {
+            let changed_facing = previous_source
+                .replace(frame)
+                .is_some_and(|before| only_facing_changed(before, frame));
+            let facing_only = changed_facing && index + 1 < resolution.frames.len();
             let mut board = scenario.clone();
             board.units = frame.units.clone();
             board.buildings = frame.buildings.clone();
             board.supply_crates = frame.supply_crates.clone();
-            let mut visible = visible_tiles(&board, player_number);
-            // Keep the observed exchange visible when the volley kills an observer.
-            if !frame.shots.is_empty() || previous_shots {
-                visible.extend(&previous_visible);
-            }
-            previous_visible = visible.clone();
-            previous_shots = !frame.shots.is_empty();
+            let visible = if facing_only {
+                // A marker between arrivals must preserve the current sight window.
+                previous_visible.clone()
+            } else {
+                let mut visible = visible_tiles(&board, player_number);
+                // Keep the observed exchange visible when the volley kills an observer.
+                if !frame.shots.is_empty() || previous_shots {
+                    visible.extend(&previous_visible);
+                }
+                previous_visible = visible.clone();
+                previous_shots = !frame.shots.is_empty();
+                visible
+            };
             let known_endpoint = |position| {
                 observable(&board.map, &visible, position)
                     || board.units.iter().any(|unit| {
@@ -392,7 +434,7 @@ fn observed_frames(
             observed
                 .units
                 .retain(|unit| !concealed_casualties.contains(&unit.unit_id()));
-            TurnFrame {
+            let projected = TurnFrame {
                 losses: frame
                     .losses
                     .iter()
@@ -484,15 +526,30 @@ fn observed_frames(
                 duration_ms: frame.duration_ms,
                 units: observed.units,
                 visible_tiles: visible.into_iter().collect(),
-            }
+            };
+            (projected, facing_only)
         })
-        .collect();
-    let departures: Vec<Vec<UnitDeparture>> = resolution
-        .frames
+        .zip(&resolution.frames);
+    let mut frames = Vec::<(&TurnFrame, TurnFrame)>::with_capacity(resolution.frames.len());
+    let mut hidden_duration_ms = 0;
+    for ((mut projected, facing_only), source) in projected_frames {
+        // A hidden facing change must not add an observable timing boundary.
+        // Keep the source paired with retained frames for fog departures below.
+        let hidden_facing_change = facing_only
+            && frames.last().is_some_and(|(_, before)| {
+                before.units == projected.units && quiet_on_same_board(before, &projected)
+            });
+        if hidden_facing_change {
+            hidden_duration_ms += projected.duration_ms;
+        } else {
+            projected.duration_ms += std::mem::take(&mut hidden_duration_ms);
+            frames.push((source, projected));
+        }
+    }
+    let departures: Vec<Vec<UnitDeparture>> = frames
         .iter()
-        .skip(1)
-        .zip(frames.iter().zip(frames.iter().skip(1)))
-        .map(|(after, (before, next))| {
+        .zip(frames.iter().skip(1))
+        .map(|((_, before), (after, next))| {
             // An exit is disclosed only from a current sighting and one adjacent
             // movement edge. Losing an observer, boarding, and death are not exits.
             before
@@ -527,16 +584,18 @@ fn observed_frames(
                 .collect()
         })
         .collect();
-    for (frame, exits) in frames.iter_mut().zip(departures) {
+    for ((_, frame), exits) in frames.iter_mut().zip(departures) {
         frame.departures = exits;
     }
-    frames
+    frames.into_iter().map(|(_, frame)| frame).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scenario::{BuildingKind, ResourceKind};
+    use crate::combat::{CombatFacing, CombatHealth, Shot};
+    use crate::map_definition::MapDefinition;
+    use crate::scenario::{BuildingKind, ResourceKind, UnitId};
     use crate::supplies::CargoStock;
     use crate::test_support::{FixtureValue, TestResult};
     use crate::turns::{MovementCollision, TurnEvent, TurnEventKind};
@@ -544,7 +603,7 @@ mod tests {
 
     fn scenario(kind: UnitKind, sketch: &str) -> TestResult<Scenario> {
         Ok({
-            let mut scenario = Scenario::supply_point().fixture()?;
+            let mut scenario = Scenario::combined_arms_fixture().fixture()?;
             scenario.map = Map::from_ascii(sketch).fixture()?;
             scenario.units.retain(|unit| {
                 unit.player_number() == PlayerNumber::Player1 && unit.kind() == kind
@@ -575,7 +634,7 @@ mod tests {
     fn movement_collisions_require_both_projected_units() -> TestResult<()> {
         let mut board = scenario(UnitKind::Infantry, ".#...")?;
         let ally = board.units.first().fixture()?.unit_id();
-        let mut enemy = Scenario::supply_point()
+        let mut enemy = Scenario::combined_arms_fixture()
             .fixture()?
             .units
             .into_iter()
@@ -774,7 +833,7 @@ mod tests {
     fn hidden_casualties_stay_hidden_after_sight_or_firing_reveal() -> TestResult<()> {
         for firing_reveal in [false, true] {
             let mut board = scenario(UnitKind::Infantry, "........")?;
-            let mut enemy = Scenario::supply_point()
+            let mut enemy = Scenario::combined_arms_fixture()
                 .fixture()?
                 .units
                 .into_iter()
@@ -809,11 +868,7 @@ mod tests {
             ));
             frames.push(death_frame);
             if firing_reveal {
-                board
-                    .units
-                    .get_mut(1)
-                    .fixture()?
-                    .finish_position_reveal(true);
+                board.units.get_mut(1).fixture()?.reveal_position();
             } else {
                 board
                     .units
@@ -882,7 +937,7 @@ mod tests {
 
     #[test]
     fn graphql_conceals_enemy_resources_in_snapshots_and_frames() -> TestResult<()> {
-        let mut board = Scenario::supply_point().fixture()?;
+        let mut board = Scenario::combined_arms_fixture().fixture()?;
         board.map = Map::from_ascii(".....").fixture()?;
         let unit_count = board.units.len();
         for unit in &mut board.units {
@@ -977,7 +1032,7 @@ mod tests {
     fn passengers_do_not_grant_sight_or_reveal_enemy_cargo() -> TestResult<()> {
         let mut board = scenario(UnitKind::Truck, ".........")?;
         let truck = board.units[0].unit_id();
-        let mut passenger = Scenario::supply_point().fixture()?.units.remove(0);
+        let mut passenger = Scenario::combined_arms_fixture().fixture()?.units.remove(0);
         passenger.move_to(Coordinate::new(0, 0));
         passenger.board(truck);
         board.units.push(passenger);
@@ -1207,7 +1262,7 @@ mod tests {
     #[test]
     fn hill_observers_reveal_enemies_beyond_forests_but_not_inside_them() -> TestResult<()> {
         let mut board = scenario(UnitKind::Infantry, "%#%#...")?;
-        let mut enemy = Scenario::supply_point()
+        let mut enemy = Scenario::combined_arms_fixture()
             .fixture()?
             .units
             .into_iter()
@@ -1319,7 +1374,7 @@ mod tests {
     #[test]
     fn forest_contents_are_hidden_even_when_occupied_by_an_ally() -> TestResult<()> {
         let mut board = scenario(UnitKind::Infantry, ".#...")?;
-        let mut enemy = Scenario::supply_point()
+        let mut enemy = Scenario::combined_arms_fixture()
             .fixture()?
             .units
             .into_iter()
@@ -1364,9 +1419,182 @@ mod tests {
     }
 
     #[test]
+    fn hidden_facing_changes_preserve_arrival_times_and_fog_departures() -> TestResult<()> {
+        let board = MapDefinition::parse(
+            r#"{
+                "width": 7, "height": 2, "theme": "GreenForest",
+                "features": [], "depots": [],
+                "units": [
+                    {"id": 1, "position": {"x": 0, "y": 0}, "playerNumber": "Player1", "kind": "Truck"},
+                    {"id": 2, "position": {"x": 1, "y": 0}, "playerNumber": "Player2", "kind": "Infantry", "direction": "East"},
+                    {"id": 3, "position": {"x": 6, "y": 0}, "playerNumber": "Player2", "kind": "Infantry", "direction": "West"},
+                    {"id": 4, "position": {"x": 0, "y": 1}, "playerNumber": "Player1", "kind": "Truck"},
+                    {"id": 5, "position": {"x": 1, "y": 1}, "playerNumber": "Player2", "kind": "Truck"}
+                ]
+            }"#,
+        )
+        .fixture()?
+        .scenario()
+        .fixture()?;
+        let visible_enemy = UnitId::parse("2").fixture()?;
+        let hidden_enemy = UnitId::parse("3").fixture()?;
+        let collision = MovementCollision::between(
+            UnitId::parse("4").fixture()?,
+            UnitId::parse("5").fixture()?,
+        );
+        let mut frame = recorded_frame(&board);
+        frame.duration_ms = 0;
+        let mut recorded = vec![frame.clone()];
+        for (id, direction, duration_ms) in [
+            (hidden_enemy, Direction::North, 80),
+            (visible_enemy, Direction::East, 100),
+            (hidden_enemy, Direction::West, 110),
+            (hidden_enemy, Direction::South, 130),
+        ] {
+            frame.duration_ms = duration_ms;
+            frame
+                .units
+                .iter_mut()
+                .find(|unit| unit.unit_id() == id)
+                .fixture()?
+                .combat_facing = Some(CombatFacing::AttackMove(direction.into()));
+            let mut boundary = frame.clone();
+            if id == visible_enemy {
+                boundary.collisions.push(collision);
+            }
+            recorded.push(boundary);
+        }
+        frame.duration_ms = 140;
+        frame
+            .units
+            .iter_mut()
+            .find(|unit| unit.unit_id() == visible_enemy)
+            .fixture()?
+            .move_to(Coordinate::new(2, 0));
+        recorded.push(frame);
+        let frames = observed_frames(
+            &board,
+            PlayerNumber::Player1,
+            &TurnResolution {
+                reports: Vec::new(),
+                events: Vec::new(),
+                turn_number: 1,
+                frames: recorded,
+            },
+        );
+        assert_eq!(
+            frames
+                .iter()
+                .map(|frame| frame.duration_ms)
+                .collect::<Vec<_>>(),
+            [0, 180, 380]
+        );
+        let visible_turn = frames.get(1).fixture()?;
+        assert_eq!(visible_turn.collisions, [collision]);
+        assert_eq!(
+            visible_turn
+                .units
+                .iter()
+                .find(|unit| unit.unit_id() == visible_enemy)
+                .and_then(Unit::combat_facing),
+            Some(CombatFacing::AttackMove(Direction::East.into()))
+        );
+        assert_eq!(visible_turn.departures.len(), 1);
+        let exit = visible_turn.departures.first().fixture()?;
+        assert_eq!(exit.unit_id, visible_enemy);
+        assert_eq!(exit.direction, Direction::East);
+        assert!(frames.iter().all(|frame| {
+            frame
+                .units
+                .iter()
+                .all(|unit| unit.unit_id() != hidden_enemy)
+        }));
+        Ok(())
+    }
+
+    #[test]
+    fn hidden_facing_changes_do_not_end_the_volley_sight_window() -> TestResult<()> {
+        let mut board = MapDefinition::parse(
+            r#"{
+                "width": 7, "height": 1, "theme": "GreenForest",
+                "features": [], "depots": [],
+                "units": [
+                    {"id": 1, "position": {"x": 0, "y": 0}, "playerNumber": "Player1", "kind": "Truck"},
+                    {"id": 2, "position": {"x": 1, "y": 0}, "playerNumber": "Player2", "kind": "Infantry", "direction": "West"},
+                    {"id": 3, "position": {"x": 6, "y": 0}, "playerNumber": "Player2", "kind": "Infantry", "direction": "West"}
+                ]
+            }"#,
+        )
+        .fixture()?
+        .scenario()
+        .fixture()?;
+        let mut opening = recorded_frame(&board);
+        opening.duration_ms = 0;
+        let attacker = board.units.get(1).fixture()?.clone();
+        let observer = board.units.first_mut().fixture()?;
+        let target = observer.clone();
+        observer.take_damage(16);
+        let observer_health_after = observer.hit_points();
+        let mut volley = recorded_frame(&board);
+        volley.duration_ms = 450;
+        volley.shots.push(Shot {
+            kind: CombatKind::Ambush,
+            origin: attacker.board_position().fixture()?,
+            destination: target.board_position().fixture()?,
+            damage: 16,
+            flank_bonus: false,
+            ambush_bonus: Default::default(),
+            attacker_health: CombatHealth {
+                before: attacker.hit_points(),
+                after: attacker.hit_points(),
+            },
+            target_health: CombatHealth {
+                before: target.hit_points(),
+                after: observer_health_after,
+            },
+            attacker,
+            target,
+        });
+        let mut clear = recorded_frame(&board);
+        clear.duration_ms = 600;
+        board.units.get_mut(2).fixture()?.combat_facing =
+            Some(CombatFacing::AttackMove(Direction::West.into()));
+        let mut turn = recorded_frame(&board);
+        turn.duration_ms = 80;
+        board
+            .units
+            .get_mut(2)
+            .fixture()?
+            .move_to(Coordinate::new(5, 0));
+        let frames = observed_frames(
+            &board,
+            PlayerNumber::Player1,
+            &TurnResolution {
+                reports: Vec::new(),
+                events: Vec::new(),
+                turn_number: 1,
+                frames: vec![opening, volley, clear, turn, recorded_frame(&board)],
+            },
+        );
+        assert_eq!(
+            frames
+                .iter()
+                .map(|frame| frame.duration_ms)
+                .collect::<Vec<_>>(),
+            [0, 450, 600, 260]
+        );
+        assert_eq!(
+            frames.first().fixture()?.visible_tiles,
+            frames.get(2).fixture()?.visible_tiles
+        );
+        assert!(frames.last().fixture()?.visible_tiles.is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn departing_enemies_expose_only_the_exit_from_the_last_visible_square() -> TestResult<()> {
         let mut board = scenario(UnitKind::Truck, ".......")?;
-        let mut enemy = Scenario::supply_point()
+        let mut enemy = Scenario::combined_arms_fixture()
             .fixture()?
             .units
             .into_iter()
@@ -1474,7 +1702,7 @@ mod tests {
     #[test]
     fn timeline_replays_transient_sightings_without_hidden_positions() -> TestResult<()> {
         let mut board = scenario(UnitKind::Infantry, "........")?;
-        let mut enemy = Scenario::supply_point()
+        let mut enemy = Scenario::combined_arms_fixture()
             .fixture()?
             .units
             .into_iter()
@@ -1538,7 +1766,7 @@ mod tests {
         let mut board = scenario(UnitKind::Infantry, ".......")?;
         board.units[0].move_to(Coordinate::new(3, 0));
         let own_id = board.units[0].unit_id();
-        let mut enemy = Scenario::supply_point()
+        let mut enemy = Scenario::combined_arms_fixture()
             .fixture()?
             .units
             .into_iter()
@@ -1616,7 +1844,7 @@ mod tests {
     #[test]
     fn resolution_omits_enemy_paths_that_cross_fog() -> TestResult<()> {
         let mut board = scenario(UnitKind::Infantry, ".......")?;
-        let mut enemy = Scenario::supply_point()
+        let mut enemy = Scenario::combined_arms_fixture()
             .fixture()?
             .units
             .into_iter()

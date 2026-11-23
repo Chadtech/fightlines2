@@ -3,6 +3,7 @@
 ## doing now
 
 ## Bugs
+- Did I attack entrenched infantry without seeing them or colliding with them?
 
 ## Immediately
 - invite match makers to play against ai
@@ -11,8 +12,6 @@
 - Key commands section in settings
 
 ## Soon
-- crt view
-- tilt battlefield
 - Shadows under units in combat theater
 - Manufacturing and cities
 - Air planes and boats

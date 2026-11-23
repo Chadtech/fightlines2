@@ -220,6 +220,12 @@ pub struct CombatHealth {
     pub after: HitPoints,
 }
 
+impl CombatHealth {
+    pub(crate) fn is_lethal(self) -> bool {
+        self.before.current() > 0 && self.after.current() == 0
+    }
+}
+
 #[derive(Clone)]
 struct Engagement {
     shooter: UnitId,
@@ -298,10 +304,47 @@ pub enum AttackAspect {
     Rear,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdvanceFacing {
     x: i32,
     y: i32,
+}
+
+/// The observable front of a ready attack mover or unit standing ground.
+/// Counts neither ammunition nor how far the advance continues.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CombatFacing {
+    AttackMove(AdvanceFacing),
+    StandGround(Direction),
+}
+
+#[graphql_object]
+impl CombatFacing {
+    fn attack_move(&self) -> bool {
+        match self {
+            Self::AttackMove(_) => true,
+            Self::StandGround(_) => false,
+        }
+    }
+
+    fn directions(&self) -> Vec<Direction> {
+        match self {
+            Self::StandGround(direction) => vec![*direction],
+            Self::AttackMove(heading) => {
+                let horizontal = match heading.x.signum() {
+                    -1 => Some(Direction::West),
+                    1 => Some(Direction::East),
+                    _ => None,
+                };
+                let vertical = match heading.y.signum() {
+                    -1 => Some(Direction::North),
+                    1 => Some(Direction::South),
+                    _ => None,
+                };
+                vertical.into_iter().chain(horizontal).collect()
+            }
+        }
+    }
 }
 
 impl From<Direction> for AdvanceFacing {
@@ -317,8 +360,26 @@ impl From<Direction> for AdvanceFacing {
 }
 
 impl AdvanceFacing {
-    /// Three alternating edges distinguish a diagonal staircase from a corner.
-    /// Use the full submitted path so an interruption cannot change the heading.
+    fn diagonal(first: Self, second: Self) -> Option<Self> {
+        (first.x * second.x + first.y * second.y == 0).then_some(Self {
+            x: first.x + second.x,
+            y: first.y + second.y,
+        })
+    }
+
+    pub fn around_corner(
+        previous: Coordinate,
+        corner: Coordinate,
+        next: Coordinate,
+    ) -> Option<Self> {
+        Self::diagonal(
+            Direction::between(previous, corner)?.into(),
+            Direction::between(corner, next)?.into(),
+        )
+    }
+
+    /// Extend a staircase heading across its edges. Movement resolution
+    /// adds the timed transitions through individual corners.
     pub fn along_route(path: &[Coordinate]) -> Vec<Self> {
         let steps: Vec<_> = path
             .windows(2)
@@ -332,7 +393,7 @@ impl AdvanceFacing {
             let remaining = &steps[facings.len()..];
             if let [_, second, third, ..] = remaining
                 && first == *third
-                && first.x * second.x + first.y * second.y == 0
+                && let Some(diagonal) = Self::diagonal(first, *second)
             {
                 let length = remaining
                     .iter()
@@ -341,13 +402,7 @@ impl AdvanceFacing {
                         **edge == if index % 2 == 0 { first } else { *second }
                     })
                     .count();
-                facings.resize(
-                    facings.len() + length,
-                    Self {
-                        x: first.x + second.x,
-                        y: first.y + second.y,
-                    },
-                );
+                facings.resize(facings.len() + length, diagonal);
             } else {
                 facings.push(first);
             }
@@ -476,6 +531,7 @@ pub struct Combat {
     ambushers: BTreeSet<UnitId>,
     standing_ground: BTreeSet<UnitId>,
     fired: BTreeSet<UnitId>,
+    firing_reveals: BTreeSet<UnitId>,
     attack_movers: BTreeSet<UnitId>,
     deferred_targets: BTreeMap<UnitId, BTreeSet<UnitId>>,
     advance_facings: BTreeMap<UnitId, AdvanceFacing>,
@@ -512,6 +568,7 @@ impl Combat {
             ambushers: BTreeSet::new(),
             standing_ground: BTreeSet::new(),
             fired: BTreeSet::new(),
+            firing_reveals: BTreeSet::new(),
             attack_movers: BTreeSet::new(),
             deferred_targets: BTreeMap::new(),
             advance_facings: BTreeMap::new(),
@@ -576,9 +633,8 @@ impl Combat {
         self.indirect_targets.extend(additional.indirect_targets);
     }
 
-    pub fn has_fired_directly(&self, id: UnitId) -> bool {
-        // Indirect-fire orders are exclusive, but still consume the unit's shot.
-        self.fired.contains(&id) && !self.indirect_targets.contains_key(&id)
+    pub fn has_firing_reveal(&self, id: UnitId) -> bool {
+        self.firing_reveals.contains(&id)
     }
 
     fn can_fire(&self, unit: &Unit) -> bool {
@@ -607,13 +663,43 @@ impl Combat {
         }
     }
 
-    fn bearing(&self, unit: &Unit, opponent: &Unit) -> Bearing {
-        let facing = self
-            .advance_facings
+    fn heading(&self, unit: &Unit) -> Option<AdvanceFacing> {
+        self.advance_facings
             .get(&unit.unit_id())
             .copied()
-            .or_else(|| unit.direction().map(AdvanceFacing::from));
-        match (facing, unit.board_position(), opponent.board_position()) {
+            .or_else(|| unit.direction().map(AdvanceFacing::from))
+    }
+
+    /// Record the same front that combat uses at this movement boundary.
+    pub fn presentation_facing(&self, unit: &Unit) -> Option<CombatFacing> {
+        let id = unit.unit_id();
+        let facing = if self.attack_movers.contains(&id) {
+            self.heading(unit).map(CombatFacing::AttackMove)
+        } else if self.standing_ground.contains(&id) {
+            unit.direction().map(CombatFacing::StandGround)
+        } else {
+            None
+        };
+        facing.filter(|_| self.defensively_ready(unit))
+    }
+
+    pub fn frame_units(&self, units: &[Unit]) -> Vec<Unit> {
+        units
+            .iter()
+            .map(|unit| {
+                let mut snapshot = unit.clone();
+                snapshot.combat_facing = self.presentation_facing(unit);
+                snapshot
+            })
+            .collect()
+    }
+
+    fn bearing(&self, unit: &Unit, opponent: &Unit) -> Bearing {
+        match (
+            self.heading(unit),
+            unit.board_position(),
+            opponent.board_position(),
+        ) {
             (Some(facing), Some(from), Some(to)) => facing.bearing(from, to),
             _ => Bearing {
                 aspect: AttackAspect::Front,
@@ -842,7 +928,7 @@ impl Combat {
             .find(|unit| unit.unit_id() == launch.shooter)
         {
             unit.spend_supplies(rules(unit.kind()).shot_cost);
-            if !self.indirect_targets.contains_key(&launch.shooter) {
+            if self.has_firing_reveal(launch.shooter) {
                 unit.reveal_position();
             }
             if let Some(direction) = Direction::between(launch.origin, launch.destination) {
@@ -862,6 +948,17 @@ impl Combat {
         }
         let shots = theater_shots(board, engagements);
         let losses = unit_loss::combat(&shots, &board.units);
+        // Use the same killing shot that receives credit for the loss.
+        self.firing_reveals.extend(
+            shots
+                .iter()
+                .filter(|shot| {
+                    let lethal_enemy_hit = shot.target_health.is_lethal()
+                        && shot.attacker.player_number() != shot.target.player_number();
+                    shot.kind != CombatKind::IndirectFire || lethal_enemy_hit
+                })
+                .map(|shot| shot.attacker.unit_id()),
+        );
         let mut damage = BTreeMap::<UnitId, i32>::new();
         for engagement in engagements {
             self.fire(
@@ -901,7 +998,7 @@ impl Combat {
             indirect_impacts: Vec::new(),
             buildings: board.buildings.clone(),
             supply_crates: board.supply_crates.clone(),
-            units: board.units.clone(),
+            units: self.frame_units(&board.units),
             visible_tiles: Vec::new(),
             duration_ms: 450,
             shots,
@@ -919,7 +1016,7 @@ impl Combat {
             indirect_impacts: Vec::new(),
             buildings: board.buildings.clone(),
             supply_crates: board.supply_crates.clone(),
-            units: board.units.clone(),
+            units: self.frame_units(&board.units),
             visible_tiles: Vec::new(),
             duration_ms: if casualty_pause { 1400 } else { 600 },
             shots: Vec::new(),
@@ -956,6 +1053,7 @@ impl Combat {
         if !self.can_fire(shooter)
             || !target.is_alive()
             || shooter.player_number() == target.player_number()
+            || self.bearing(shooter, target).aspect != AttackAspect::Front
         {
             return None;
         }
@@ -1069,9 +1167,10 @@ impl Combat {
         let mut opening = Vec::new();
         let mut attacking = BTreeSet::new();
         for &(shooter, target) in contacts {
-            if let Some(engagement) = self.attack_move_engagement(board, shooter, target)
-                && attacking.insert(shooter)
+            if !attacking.contains(&shooter)
+                && let Some(engagement) = self.attack_move_engagement(board, shooter, target)
             {
+                attacking.insert(shooter);
                 opening.push(engagement);
             }
         }
@@ -1263,7 +1362,7 @@ impl Combat {
                 indirect_impacts: Vec::new(),
                 buildings: board.buildings.clone(),
                 supply_crates: board.supply_crates.clone(),
-                units: board.units.clone(),
+                units: self.frame_units(&board.units),
                 visible_tiles: Vec::new(),
                 duration_ms: 450,
                 shots: Vec::new(),
@@ -1276,7 +1375,7 @@ impl Combat {
                 indirect_impacts: Vec::new(),
                 buildings: board.buildings.clone(),
                 supply_crates: board.supply_crates.clone(),
-                units: board.units.clone(),
+                units: self.frame_units(&board.units),
                 visible_tiles: Vec::new(),
                 duration_ms: 1400,
                 shots: Vec::new(),
@@ -1312,6 +1411,7 @@ mod tests {
         player_number::PlayerNumber,
         scenario::Building,
         test_support::{FixtureValue, TestResult},
+        turns::TurnResolution,
     };
 
     /// Combat tests can prepare a stationary participant as an attack mover without
@@ -1379,7 +1479,7 @@ mod tests {
         enemy_kind: UnitKind,
         enemy: Coordinate,
     ) -> TestResult<(Scenario, Vec<CombatFixture>)> {
-        let mut scenario = Scenario::el_alamein().fixture()?;
+        let mut scenario = Scenario::armored_combat_fixture().fixture()?;
         let shooter = scenario
             .units
             .iter()
@@ -1870,7 +1970,7 @@ mod tests {
         );
         let mut frames = Vec::new();
         combat.finish(&mut board, &mut BTreeSet::new(), &mut frames);
-        assert!(!combat.has_fired_directly(board.units.get(1).fixture()?.unit_id()));
+        assert!(!combat.has_firing_reveal(board.units.get(1).fixture()?.unit_id()));
         Ok(())
     }
 
@@ -2882,7 +2982,7 @@ mod tests {
                 let (mut scenario, orders) = fixture(kind, UnitKind::Truck, position)?;
                 if kind == UnitKind::Tank {
                     // An allied observer supplies sight beyond a tank's own one-tile radius.
-                    let mut observer = Scenario::supply_point()
+                    let mut observer = Scenario::combined_arms_fixture()
                         .fixture()?
                         .units
                         .into_iter()
@@ -2974,8 +3074,26 @@ mod tests {
             }
             for (route, arrival_hit, expected_shot) in cases {
                 let (mut scenario, mut orders) = fixture(kind, UnitKind::Truck, origin)?;
-                // Keep the truck observable beyond the tank's one-tile sight radius.
-                scenario.units.get_mut(1).fixture()?.reveal_position();
+                if kind == UnitKind::Tank {
+                    // The covered arrival is beyond the tank's own sight.
+                    let mut observer = Scenario::combined_arms_fixture()
+                        .fixture()?
+                        .units
+                        .into_iter()
+                        .find(|unit| {
+                            unit.kind() == UnitKind::Truck
+                                && unit.player_number() == PlayerNumber::Player1
+                        })
+                        .fixture()?;
+                    let position = Coordinate::new(6, 3);
+                    observer.move_to(position);
+                    orders.push(CombatFixture {
+                        unit_id: observer.unit_id(),
+                        action: CombatAction::Unprepared,
+                        path: vec![position],
+                    });
+                    scenario.units.push(observer);
+                }
                 let target = orders.get_mut(1).fixture()?;
                 target.path.extend(route);
                 let mut result = resolve_fixture_movement(&scenario, &orders, 1)?;
@@ -3023,7 +3141,7 @@ mod tests {
     -> TestResult<()> {
         let (mut scenario, mut orders) =
             fixture(UnitKind::FieldGun, UnitKind::Truck, Coordinate::new(4, 3))?;
-        let mut newcomer = Scenario::el_alamein()
+        let mut newcomer = Scenario::armored_combat_fixture()
             .fixture()?
             .units
             .into_iter()
@@ -3176,6 +3294,348 @@ mod tests {
     }
 
     #[test]
+    fn north_to_west_corner_protects_both_forward_edges_at_the_turn() -> TestResult<()> {
+        let start = Coordinate::new(4, 5);
+        let corner = Coordinate::new(4, 4);
+        let exit = Coordinate::new(3, 4);
+        let west = Coordinate::new(2, 4);
+        let (mut scenario, mut orders) = fixture(UnitKind::Tank, UnitKind::Tank, start)?;
+        let mover = orders.get_mut(1).fixture()?;
+        let mover_id = mover.unit_id;
+        mover.action = CombatAction::AttackMove;
+        mover.path = vec![start, corner, exit, west];
+        let guard = orders.first_mut().fixture()?;
+        guard.action = CombatAction::Unprepared;
+        let result = resolve_fixture_movement(&scenario, &orders, 1)?;
+        let front_at = |frame: &TurnFrame, position| {
+            frame
+                .units
+                .iter()
+                .find(|unit| unit.unit_id() == mover_id && unit.board_position() == Some(position))
+                .and_then(Unit::combat_facing)
+                .map(|facing| facing.directions())
+        };
+        for (position, expected) in [
+            (
+                start,
+                vec![
+                    vec![Direction::North],
+                    vec![Direction::North, Direction::West],
+                ],
+            ),
+            (
+                corner,
+                vec![
+                    vec![Direction::North, Direction::West],
+                    vec![Direction::West],
+                ],
+            ),
+            (exit, vec![vec![Direction::West]]),
+            (west, vec![vec![Direction::West]]),
+        ] {
+            let fronts: Vec<_> = result
+                .frames
+                .iter()
+                .filter_map(|frame| front_at(frame, position))
+                .collect();
+            assert_eq!(fronts, expected);
+        }
+
+        orders.get_mut(1).fixture()?.path.pop();
+        for (origin, direction, damage, flank_bonus) in [
+            (Coordinate::new(4, 2), Direction::South, 11, false),
+            (Coordinate::new(2, 4), Direction::East, 11, false),
+            (Coordinate::new(4, 6), Direction::North, 16, true),
+            (Coordinate::new(6, 4), Direction::West, 16, true),
+        ] {
+            scenario.map = Map::new(
+                9,
+                9,
+                Terrain::Plain,
+                BTreeMap::from([(origin, Terrain::Hills)]),
+            )
+            .fixture()?;
+            scenario.units.first_mut().fixture()?.move_to(origin);
+            let guard = orders.first_mut().fixture()?;
+            guard.path = vec![origin];
+            guard.action = CombatAction::Ambush(direction);
+            let result = resolve_fixture_movement(&scenario, &orders, 1)?;
+            let (before, hit_frame) = result
+                .frames
+                .iter()
+                .zip(result.frames.iter().skip(1))
+                .find(|(_, after)| after.shots.iter().any(|shot| shot.destination == corner))
+                .fixture()?;
+            assert_eq!(
+                front_at(before, corner),
+                Some(vec![Direction::North, Direction::West])
+            );
+            let hit = hit_frame
+                .shots
+                .iter()
+                .find(|shot| shot.destination == corner)
+                .fixture()?;
+            assert_eq!(hit.damage, damage);
+            assert_eq!(hit.flank_bonus, flank_bonus);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn two_step_corner_records_three_equal_phases_before_final_facing() -> TestResult<()> {
+        use crate::unit_order::{ArrivalFacing, Route};
+
+        let start = Coordinate::new(4, 4);
+        let corner = Coordinate::new(5, 4);
+        let destination = Coordinate::new(5, 5);
+        let target = Coordinate::new(6, 5);
+        let (mut scenario, fixtures) = fixture(UnitKind::Infantry, UnitKind::Infantry, start)?;
+        scenario.units.first_mut().fixture()?.move_to(target);
+        let guard_id = fixtures.first().fixture()?.unit_id;
+        let mover_id = fixtures.get(1).fixture()?.unit_id;
+        let orders = [
+            UnitOrder::hold(guard_id, target),
+            UnitOrder {
+                unit_id: mover_id,
+                action: OrderAction::AttackMove {
+                    route: Route::new(vec![start, corner, destination])?,
+                    facing: ArrivalFacing::Face(Direction::East),
+                },
+            },
+        ];
+        let result = movement_resolution::resolve(&scenario, &orders, 1)?;
+        let mut elapsed_ms = 0;
+        let mut fronts = Vec::new();
+        for frame in result
+            .frames
+            .iter()
+            .take_while(|frame| frame.shots.is_empty())
+        {
+            elapsed_ms += frame.duration_ms;
+            let mover = frame
+                .units
+                .iter()
+                .find(|unit| unit.unit_id() == mover_id)
+                .fixture()?;
+            fronts.push((
+                elapsed_ms,
+                mover.board_position().fixture()?,
+                mover.combat_facing().fixture()?.directions(),
+            ));
+        }
+        assert_eq!(
+            fronts,
+            [
+                (0, start, vec![Direction::East]),
+                (840, start, vec![Direction::South, Direction::East]),
+                (1260, corner, vec![Direction::South, Direction::East]),
+                (1680, corner, vec![Direction::South]),
+                (2520, destination, vec![Direction::East]),
+            ],
+        );
+        let shots = shots(&result);
+        assert_eq!(shots.len(), 1);
+        let opening = shots.first().fixture()?;
+        assert_eq!(opening.kind, CombatKind::AttackMove);
+        assert_eq!(opening.origin, destination);
+        assert_eq!(opening.destination, target);
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_current_attack_front_can_fire_at_corner_contacts() -> TestResult<()> {
+        let start = Coordinate::new(4, 5);
+        let corner = Coordinate::new(4, 4);
+        let exit = Coordinate::new(3, 4);
+        let approach = Coordinate::new(4, 3);
+        let (mut scenario, mut orders) = fixture(UnitKind::Tank, UnitKind::Tank, start)?;
+        // The forest gives the enemy time to approach while the mover is westbound.
+        scenario.map = Map::new(
+            9,
+            9,
+            Terrain::Plain,
+            BTreeMap::from([(corner, Terrain::Hills), (exit, Terrain::Forest)]),
+        )
+        .fixture()?;
+        let mover = orders.get_mut(1).fixture()?;
+        mover.action = CombatAction::AttackMove;
+        mover.path = vec![start, corner, exit];
+        let mover_id = mover.unit_id;
+        for (path, expected_front, returns_fire) in [
+            (
+                vec![approach, corner],
+                vec![Direction::North, Direction::West],
+                true,
+            ),
+            (
+                vec![
+                    Coordinate::new(4, 1),
+                    Coordinate::new(4, 2),
+                    approach,
+                    corner,
+                ],
+                vec![Direction::West],
+                false,
+            ),
+        ] {
+            scenario
+                .units
+                .first_mut()
+                .fixture()?
+                .move_to(*path.first().fixture()?);
+            let enemy = orders.first_mut().fixture()?;
+            enemy.action = CombatAction::AttackMove;
+            enemy.path = path;
+
+            // The turning tank wins the corner on a simultaneous arrival.
+            let result = resolve_fixture_movement(&scenario, &orders, 2)?;
+            let (before, volley) = result
+                .frames
+                .iter()
+                .zip(result.frames.iter().skip(1))
+                .find(|(_, after)| !after.shots.is_empty())
+                .fixture()?;
+            let facing = before
+                .units
+                .iter()
+                .find(|unit| unit.unit_id() == mover_id && unit.board_position() == Some(corner))
+                .and_then(Unit::combat_facing)
+                .fixture()?;
+            assert_eq!(facing.directions(), expected_front);
+            let hit = volley
+                .shots
+                .iter()
+                .find(|shot| shot.origin == approach && shot.destination == corner)
+                .fixture()?;
+            assert_eq!(hit.kind, CombatKind::AttackMove);
+            assert_eq!(hit.flank_bonus, !returns_fire);
+            assert_eq!(
+                volley
+                    .shots
+                    .iter()
+                    .any(|shot| shot.origin == corner && shot.destination == approach),
+                returns_fire,
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn playback_records_opening_headings_and_only_reveals_visible_fronts() -> TestResult<()> {
+        let forest = Coordinate::new(1, 4);
+        let first_arrival = Coordinate::new(2, 4);
+        let (mut scenario, mut orders) = fixture(UnitKind::Infantry, UnitKind::Tank, forest)?;
+        scenario.map = Map::new(
+            9,
+            9,
+            Terrain::Plain,
+            BTreeMap::from([(forest, Terrain::Forest)]),
+        )
+        .fixture()?;
+        let guard_position = Coordinate::new(4, 4);
+        scenario
+            .units
+            .first_mut()
+            .fixture()?
+            .move_to(guard_position);
+        let guard = orders.first_mut().fixture()?;
+        guard.path = vec![guard_position];
+        guard.action = CombatAction::StandGround(Direction::West);
+        let guard_id = guard.unit_id;
+        let mover = orders.get_mut(1).fixture()?;
+        mover.path = vec![
+            forest,
+            first_arrival,
+            Coordinate::new(2, 3),
+            Coordinate::new(3, 3),
+        ];
+        mover.action = CombatAction::AttackMove;
+        let mover_id = mover.unit_id;
+
+        let result = resolve_fixture_movement(&scenario, &orders, 1)?;
+        let opening = result.frames.first().fixture()?;
+        let first_heading = opening
+            .units
+            .iter()
+            .find(|unit| unit.unit_id() == mover_id)
+            .and_then(Unit::combat_facing)
+            .fixture()?;
+        assert!(first_heading.attack_move());
+        assert_eq!(
+            first_heading.directions(),
+            [Direction::North, Direction::East]
+        );
+        assert!(
+            result
+                .board
+                .units
+                .iter()
+                .all(|unit| unit.combat_facing().is_none())
+        );
+
+        let resolution = TurnResolution {
+            frames: result.frames,
+            events: Vec::new(),
+            reports: Vec::new(),
+            turn_number: 1,
+        };
+        let visible = visibility::visible_tiles(&result.board, PlayerNumber::Player1);
+        let projected = visibility::observed_resolution(
+            &result.board,
+            PlayerNumber::Player1,
+            &visible,
+            &resolution,
+        );
+        assert!(
+            projected
+                .frames
+                .first()
+                .fixture()?
+                .units
+                .iter()
+                .all(|unit| unit.unit_id() != mover_id)
+        );
+        let frame = projected
+            .frames
+            .iter()
+            .find(|frame| {
+                frame.units.iter().any(|unit| {
+                    unit.unit_id() == mover_id && unit.board_position() == Some(first_arrival)
+                })
+            })
+            .fixture()?;
+        let mover = frame
+            .units
+            .iter()
+            .find(|unit| unit.unit_id() == mover_id)
+            .fixture()?;
+        assert_eq!(mover.combat_facing(), Some(first_heading));
+        assert!(mover.resources().is_none());
+        let guard = frame
+            .units
+            .iter()
+            .find(|unit| unit.unit_id() == guard_id)
+            .fixture()?;
+        assert_eq!(
+            guard.combat_facing(),
+            Some(CombatFacing::StandGround(Direction::West))
+        );
+
+        let mut recorded = serde_json::to_value(mover)?;
+        assert_eq!(
+            serde_json::from_value::<Unit>(recorded.clone())?.combat_facing(),
+            Some(first_heading)
+        );
+        recorded.as_object_mut().fixture()?.remove("combat_facing");
+        assert!(
+            serde_json::from_value::<Unit>(recorded)?
+                .combat_facing()
+                .is_none()
+        );
+        Ok(())
+    }
+
+    #[test]
     fn infantry_flank_ambush_damages_a_passing_tank_without_return_fire() -> TestResult<()> {
         let (scenario, mut orders) =
             fixture(UnitKind::Infantry, UnitKind::Tank, Coordinate::new(4, 2))?;
@@ -3249,7 +3709,7 @@ mod tests {
     fn ambushed_attack_move_can_reach_and_attack_an_enemy_later() -> TestResult<()> {
         let (mut scenario, mut orders) =
             fixture(UnitKind::Tank, UnitKind::Tank, Coordinate::new(4, 2))?;
-        let mut defender = Scenario::el_alamein()
+        let mut defender = Scenario::armored_combat_fixture()
             .fixture()?
             .units
             .into_iter()
@@ -3479,7 +3939,7 @@ mod tests {
         let (mut scenario, mut orders) =
             fixture(UnitKind::Tank, UnitKind::Tank, Coordinate::new(4, 3))?;
         let first_id = scenario.units.first().fixture()?.unit_id();
-        let mut second_shooter = Scenario::el_alamein()
+        let mut second_shooter = Scenario::armored_combat_fixture()
             .fixture()?
             .units
             .iter()
@@ -3553,7 +4013,7 @@ mod tests {
             UnitKind::Infantry,
             Coordinate::new(4, 4),
         )?;
-        let mut defender = Scenario::el_alamein()
+        let mut defender = Scenario::armored_combat_fixture()
             .fixture()?
             .units
             .into_iter()
@@ -3573,6 +4033,7 @@ mod tests {
         });
         scenario.units.push(defender);
         let mut combat = prepare_fixture(&mut scenario, &orders);
+        combat.set_advance_facing(attacker_id, Some(Direction::East.into()));
         scenario
             .units
             .get_mut(1)
@@ -3804,11 +4265,9 @@ mod tests {
                     let (mut scenario, mut orders) =
                         fixture(kind, UnitKind::Infantry, Coordinate::new(4, 3))?;
                     scenario.map = Map::new(9, 9, Terrain::Forest, BTreeMap::new()).fixture()?;
-                    scenario
-                        .units
-                        .get_mut(1)
-                        .fixture()?
-                        .finish_position_reveal(revealed);
+                    if revealed {
+                        scenario.units.get_mut(1).fixture()?.reveal_position();
+                    }
                     if attack_move {
                         let infantry = orders.get_mut(1).fixture()?;
                         infantry.action = CombatAction::AttackMove;
@@ -3868,11 +4327,7 @@ mod tests {
             Coordinate::new(4, 3),
         )?;
         scenario.map = Map::new(9, 9, Terrain::Forest, BTreeMap::new()).fixture()?;
-        scenario
-            .units
-            .get_mut(1)
-            .fixture()?
-            .finish_position_reveal(true);
+        scenario.units.get_mut(1).fixture()?.reveal_position();
         orders
             .get_mut(1)
             .fixture()?
@@ -3909,11 +4364,7 @@ mod tests {
                 BTreeMap::from([(Coordinate::new(5, 3), terrain)]),
             )
             .fixture()?;
-            scenario
-                .units
-                .get_mut(1)
-                .fixture()?
-                .finish_position_reveal(true);
+            scenario.units.get_mut(1).fixture()?.reveal_position();
             let result = resolve_completed_movement(&scenario, &orders, 1)?;
             assert_eq!(shots(&result).len(), 1);
         }
@@ -3940,7 +4391,7 @@ mod tests {
                         )
                         .fixture()?;
                         if spotted {
-                            let mut observer = Scenario::supply_point()
+                            let mut observer = Scenario::combined_arms_fixture()
                                 .fixture()?
                                 .units
                                 .into_iter()
@@ -4008,7 +4459,7 @@ mod tests {
         let (mut scenario, orders) =
             fixture(UnitKind::FieldGun, UnitKind::Truck, Coordinate::new(4, 3))?;
         scenario.units[1].take_damage(4);
-        let mut passenger = Scenario::el_alamein()
+        let mut passenger = Scenario::armored_combat_fixture()
             .fixture()?
             .units
             .into_iter()

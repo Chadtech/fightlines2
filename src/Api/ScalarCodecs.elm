@@ -8,12 +8,17 @@ import Api.Scalar exposing (defaultCodecs)
 import Json.Decode as Decode exposing (Decoder)
 
 
+type alias Id =
+    Api.Scalar.Id
+
+
 type alias MapId =
     Api.Scalar.MapId
 
 
-codecs : Api.Scalar.Codecs MapId
+codecs : Api.Scalar.Codecs Id MapId
 codecs =
     Api.Scalar.defineCodecs
-        { codecMapId = defaultCodecs.codecMapId
+        { codecId = defaultCodecs.codecId
+        , codecMapId = defaultCodecs.codecMapId
         }

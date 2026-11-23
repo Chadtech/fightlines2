@@ -2,6 +2,7 @@ module DevTools.Page.MapEditor exposing
     ( Flags
     , Model
     , Msg
+    , dialog
     , init
     , listeners
     , load
@@ -17,12 +18,14 @@ import Api.Enum.MapReleaseStatus as MapReleaseStatus exposing (MapReleaseStatus)
 import Api.Enum.MapTheme as MapTheme exposing (MapTheme)
 import Api.Enum.PlayerNumber as PlayerNumber exposing (PlayerNumber)
 import Api.Enum.UnitKind as UnitKind exposing (UnitKind)
+import Api.Mutation as Mutation
 import Api.Object.MapCatalog as CatalogApi
 import Api.Query as Query
 import Api.Scalar exposing (MapId(..))
 import ApiRequest
 import Browser.Dom
 import Browser.Events
+import DevTools.Page.MapEditor.PendingDelete as PendingDelete exposing (DeleteRequestId, PendingDelete)
 import Drag exposing (Drag)
 import EditableMap exposing (Definition, NamedMap)
 import Effect as E exposing (Eff)
@@ -57,6 +60,7 @@ import View.Button as Button exposing (Button)
 import View.Card as Card
 import View.CardHeader as CardHeader
 import View.Checkbox as Checkbox
+import View.Dialog as Dialog exposing (Dialog)
 import View.Select as Select
 import View.TextField as TextField
 
@@ -91,7 +95,7 @@ type alias Model =
     , playerNumber : PlayerNumber
     , facing : Direction
     , gesture : CanvasGesture
-    , saveState : SaveState
+    , writeState : WriteState
     , mirror : Bool
     , brushSize : Int
     , canvasView : CanvasView
@@ -165,10 +169,13 @@ type CanvasGesture
     | Panning Drag
 
 
-type SaveState
+type WriteState
     = Idle
     | Saving PendingSave
     | Saved
+    | ConfirmingDelete
+    | Deleting PendingDelete
+    | Deleted MapId
     | Failed String
 
 
@@ -235,6 +242,12 @@ type Msg
     | SaveButtonClicked
     | ThumbnailGenerated ThumbnailResult
     | SaveResponseReceived SaveRequestId (ApiRequest.Response ())
+    | DeleteMapButtonClicked
+    | DeleteDialogOpened
+    | DeleteMapCanceled
+    | DeleteMapConfirmed
+    | DeleteFocusReceived (Result Browser.Dom.Error ())
+    | DeleteResponseReceived DeleteRequestId (ApiRequest.Response MapId)
     | WidthInputChanged String
     | HeightInputChanged String
     | ResizeButtonClicked
@@ -256,7 +269,7 @@ init shared flags =
       , playerNumber = PlayerNumber.Player1
       , facing = Direction.East
       , gesture = Resting
-      , saveState = Idle
+      , writeState = Idle
       , mirror = False
       , brushSize = 1
       , canvasView = FitWorkspace
@@ -323,9 +336,9 @@ setGesture gesture model =
     { model | gesture = gesture }
 
 
-setSaveState : SaveState -> Model -> Model
-setSaveState saveState model =
-    { model | saveState = saveState }
+setWriteState : WriteState -> Model -> Model
+setWriteState writeState model =
+    { model | writeState = writeState }
 
 
 setOthers : List Document -> Model -> Model
@@ -383,6 +396,21 @@ newMapNameHtmlId =
     "map-editor-new-map-name"
 
 
+mapSelectHtmlId : String
+mapSelectHtmlId =
+    "map-editor-map"
+
+
+deleteMapButtonHtmlId : String
+deleteMapButtonHtmlId =
+    "map-editor-delete-map"
+
+
+deleteCancelButtonHtmlId : String
+deleteCancelButtonHtmlId =
+    "map-editor-cancel-delete"
+
+
 thumbnailHtmlId : String
 thumbnailHtmlId =
     "map-thumbnail-source"
@@ -390,7 +418,7 @@ thumbnailHtmlId =
 
 thumbnailSource : Model -> Html Msg
 thumbnailSource model =
-    case model.saveState of
+    case model.writeState of
         Saving pending ->
             H.div
                 [ A.id thumbnailHtmlId
@@ -564,8 +592,8 @@ canvasWheelDecoder =
         (D.field "deltaY" D.float)
 
 
-editingSaveState : SaveState -> SaveState
-editingSaveState state =
+editingWriteState : WriteState -> WriteState
+editingWriteState state =
     case state of
         Saving pending ->
             Saving
@@ -573,11 +601,17 @@ editingSaveState state =
                     |> setPendingSaveFeedback Nothing
                 )
 
+        Deleting pending ->
+            Deleting { pending | feedback = Nothing }
+
+        ConfirmingDelete ->
+            ConfirmingDelete
+
         _ ->
             Idle
 
 
-editFailed : String -> SaveState -> SaveState
+editFailed : String -> WriteState -> WriteState
 editFailed message state =
     case state of
         Saving pending ->
@@ -586,8 +620,39 @@ editFailed message state =
                     |> setPendingSaveFeedback (Just message)
                 )
 
+        Deleting pending ->
+            Deleting { pending | feedback = Just message }
+
         _ ->
             Failed message
+
+
+writePending : WriteState -> Bool
+writePending state =
+    case state of
+        Saving _ ->
+            True
+
+        Deleting _ ->
+            True
+
+        _ ->
+            False
+
+
+isLastSavedMap : Model -> Bool
+isLastSavedMap model =
+    let
+        isSaved : Document -> Bool
+        isSaved item =
+            item.saved /= Nothing
+    in
+    isSaved model.current && not (List.any isSaved model.others)
+
+
+canDelete : Model -> Bool
+canDelete model =
+    not (writePending model.writeState) && not (isLastSavedMap model)
 
 
 newMapId : List MapId -> String -> Result NewMapNameError MapId
@@ -672,7 +737,7 @@ applyEdit draft model =
                     |> setDocumentDraft draft
                 )
             )
-        |> setSaveState (editingSaveState model.saveState)
+        |> setWriteState (editingWriteState model.writeState)
 
 
 paint : Coordinate -> Model -> Model
@@ -756,7 +821,7 @@ paint position model =
             (current
                 |> setDocumentDraft draft
             )
-        |> setSaveState (editingSaveState model.saveState)
+        |> setWriteState (editingWriteState model.writeState)
 
 
 reflectedPlayerNumber : PlayerNumber -> PlayerNumber
@@ -797,15 +862,6 @@ paintTile settings position draft =
             List.maximum (List.map .id draft.units)
                 |> Maybe.withDefault 0
                 |> (+) 1
-
-        unitDirection : UnitKind -> Maybe Direction
-        unitDirection kind =
-            case kind of
-                UnitKind.Truck ->
-                    Nothing
-
-                _ ->
-                    Just settings.facing
 
         existingId : Int
         existingId =
@@ -855,7 +911,7 @@ paintTile settings position draft =
                      , position = position
                      , playerNumber = settings.playerNumber
                      , kind = kind
-                     , direction = unitDirection kind
+                     , direction = Just settings.facing
                      }
                         :: List.filter elsewhere draft.units
                     )
@@ -885,6 +941,93 @@ preloadThemeChange themes =
         E.none
 
 
+showDocument : Document -> Model -> ( Model, Eff Msg )
+showDocument selected model =
+    ( model
+        |> setCurrent selected
+        |> setGesture Resting
+        |> setCanvasView FitWorkspace
+        |> setWidthInput (String.fromInt selected.draft.width)
+        |> setHeightInput (String.fromInt selected.draft.height)
+    , E.batch
+        [ measureViewport
+        , preloadThemeChange
+            { before = model.current.draft.theme
+            , after = selected.draft.theme
+            }
+        ]
+    )
+
+
+removeDocument : MapId -> Model -> ( Model, Eff Msg )
+removeDocument mapType model =
+    let
+        remaining : List Document
+        remaining =
+            List.filter (\item -> item.mapType /= mapType) model.others
+
+        updated : Model
+        updated =
+            { model
+                | others = remaining
+                , mapOptions = List.filter ((/=) mapType) model.mapOptions
+                , writeState = Deleted mapType
+            }
+    in
+    if model.current.mapType /= mapType then
+        ( updated, E.none )
+
+    else
+        case remaining of
+            next :: others ->
+                showDocument next (setOthers others updated)
+
+            [] ->
+                ( setWriteState (Failed "keep at least one saved map") model
+                , E.none
+                )
+
+
+deleteCurrent : Model -> ( Model, Eff Msg )
+deleteCurrent model =
+    let
+        mapType : MapId
+        mapType =
+            model.current.mapType
+
+        returnFocus : Eff Msg
+        returnFocus =
+            E.focus { htmlId = mapSelectHtmlId } DeleteFocusReceived
+    in
+    case model.current.saved of
+        Nothing ->
+            removeDocument mapType model
+                |> E.and returnFocus
+
+        Just _ ->
+            let
+                request : ( PendingDelete, Random.Seed )
+                request =
+                    Random.step
+                        (PendingDelete.generator mapType)
+                        model.shared.seed
+
+                pending : PendingDelete
+                pending =
+                    Tuple.first request
+            in
+            ( model
+                |> setWriteState (Deleting pending)
+                |> setShared (Shared.setSeed (Tuple.second request) model.shared)
+            , E.batch
+                [ returnFocus
+                , Mutation.deleteMap { mapType = mapType }
+                    |> ApiRequest.mutationRequest
+                    |> E.request (DeleteResponseReceived pending.requestId)
+                ]
+            )
+
+
 
 ----------------------------------------------------------------
 -- UPDATE --
@@ -904,7 +1047,7 @@ update msg model =
     in
     case msg of
         ThumbnailGenerated result ->
-            case model.saveState of
+            case model.writeState of
                 Saving pending ->
                     let
                         matchesPending : Bool
@@ -915,13 +1058,13 @@ update msg model =
                         case result.result of
                             Ok png ->
                                 ( model
-                                    |> setSaveState (Saving { pending | phase = SendingMap })
+                                    |> setWriteState (Saving { pending | phase = SendingMap })
                                 , saveEffect pending png
                                 )
 
                             Err error ->
                                 ( model
-                                    |> setSaveState (Failed ("could not generate map thumbnail: " ++ error))
+                                    |> setWriteState (Failed ("could not generate map thumbnail: " ++ error))
                                 , E.none
                                 )
 
@@ -932,7 +1075,7 @@ update msg model =
                     ( model, E.none )
 
         SaveResponseReceived requestId result ->
-            case model.saveState of
+            case model.writeState of
                 Saving pending ->
                     let
                         matchesPendingSave : Bool
@@ -960,8 +1103,8 @@ update msg model =
                                     savedCurrent =
                                         markSaved model.current
 
-                                    nextSaveState : SaveState
-                                    nextSaveState =
+                                    nextWriteState : WriteState
+                                    nextWriteState =
                                         if savedCurrent.mapType == pending.mapType && savedCurrent.draft == pending.definition then
                                             Saved
 
@@ -971,13 +1114,13 @@ update msg model =
                                 ( model
                                     |> setCurrent savedCurrent
                                     |> setOthers (List.map markSaved model.others)
-                                    |> setSaveState nextSaveState
+                                    |> setWriteState nextWriteState
                                 , E.none
                                 )
 
                             Err error ->
                                 ( model
-                                    |> setSaveState
+                                    |> setWriteState
                                         (Failed
                                             ("could not save "
                                                 ++ MapId.label pending.mapType
@@ -992,8 +1135,11 @@ update msg model =
                     ( model, E.none )
 
         SaveButtonClicked ->
-            case model.saveState of
+            case model.writeState of
                 Saving _ ->
+                    ( model, E.none )
+
+                Deleting _ ->
                     ( model, E.none )
 
                 _ ->
@@ -1023,10 +1169,79 @@ update msg model =
                             }
                     in
                     ( finished
-                        |> setSaveState (Saving pending)
+                        |> setWriteState (Saving pending)
                         |> setShared (Shared.setSeed (Tuple.second request) finished.shared)
                     , E.toJs (ToJs.GenerateMapThumbnail { htmlId = thumbnailHtmlId, requestId = saveRequestIdValue pending.requestId })
                     )
+
+        DeleteMapButtonClicked ->
+            if canDelete model then
+                model
+                    |> finishGesture
+                    |> setWriteState ConfirmingDelete
+                    |> E.withOut
+
+            else
+                ( model, E.none )
+
+        DeleteDialogOpened ->
+            ( model
+            , E.focus { htmlId = deleteCancelButtonHtmlId } DeleteFocusReceived
+            )
+
+        DeleteMapCanceled ->
+            if model.writeState == ConfirmingDelete then
+                ( setWriteState Idle model
+                , E.focus { htmlId = deleteMapButtonHtmlId } DeleteFocusReceived
+                )
+
+            else
+                ( model, E.none )
+
+        DeleteMapConfirmed ->
+            if model.writeState == ConfirmingDelete then
+                deleteCurrent model
+
+            else
+                ( model, E.none )
+
+        DeleteFocusReceived result ->
+            case result of
+                Ok () ->
+                    ( model, E.none )
+
+                Err error ->
+                    ( model
+                        |> setShared (Shared.addError (Just (Error.ElementFocusFailed error)) model.shared)
+                    , E.none
+                    )
+
+        DeleteResponseReceived requestId result ->
+            case model.writeState of
+                Deleting pending ->
+                    if requestId /= pending.requestId then
+                        ( model, E.none )
+
+                    else
+                        case result of
+                            Ok _ ->
+                                removeDocument pending.mapType model
+
+                            Err error ->
+                                ( setWriteState
+                                    (Failed
+                                        ("could not delete "
+                                            ++ MapId.label pending.mapType
+                                            ++ ": "
+                                            ++ ApiRequest.errorMessage error
+                                        )
+                                    )
+                                    model
+                                , E.none
+                                )
+
+                _ ->
+                    ( model, E.none )
 
         NewMapButtonClicked ->
             case model.newMapForm of
@@ -1104,7 +1319,7 @@ update msg model =
                                 , canvasView = FitWorkspace
                                 , widthInput = "17"
                                 , heightInput = "17"
-                                , saveState = editingSaveState finished.saveState
+                                , writeState = editingWriteState finished.writeState
                               }
                             , E.batch
                                 [ measureViewport
@@ -1124,17 +1339,10 @@ update msg model =
             in
             case List.filter matches model.others of
                 selected :: _ ->
-                    (finished
-                        |> setCurrent selected
-                        |> setCanvasView FitWorkspace
+                    finished
                         |> setOthers (finished.current :: List.filter (not << matches) model.others)
-                        |> setWidthInput (String.fromInt selected.draft.width)
-                        |> setHeightInput (String.fromInt selected.draft.height)
-                        |> setSaveState (editingSaveState model.saveState)
-                    )
-                        |> E.withOut
-                        |> E.and measureViewport
-                        |> E.and (preloadThemeChange { before = draft.theme, after = selected.draft.theme })
+                        |> setWriteState (editingWriteState model.writeState)
+                        |> showDocument selected
 
                 [] ->
                     ( model, E.none )
@@ -1438,7 +1646,7 @@ update msg model =
                                 |> setDocumentUndo rest
                                 |> setDocumentRedo (draft :: current.redo)
                             )
-                        |> setSaveState (editingSaveState model.saveState)
+                        |> setWriteState (editingWriteState model.writeState)
                         |> setWidthInput (String.fromInt previous.width)
                         |> setHeightInput (String.fromInt previous.height)
                     )
@@ -1458,7 +1666,7 @@ update msg model =
                                 |> setDocumentUndo (draft :: current.undo)
                                 |> setDocumentRedo rest
                             )
-                        |> setSaveState (editingSaveState model.saveState)
+                        |> setWriteState (editingWriteState model.writeState)
                         |> setWidthInput (String.fromInt next.width)
                         |> setHeightInput (String.fromInt next.height)
                     )
@@ -1509,13 +1717,13 @@ update msg model =
 
                     else
                         (model
-                            |> setSaveState (editFailed "dimensions must be between 1 and 64" model.saveState)
+                            |> setWriteState (editFailed "dimensions must be between 1 and 64" model.writeState)
                         )
                             |> E.withOut
 
                 _ ->
                     ( model
-                        |> setSaveState (editFailed "enter whole-number dimensions" model.saveState)
+                        |> setWriteState (editFailed "enter whole-number dimensions" model.writeState)
                     , E.none
                     )
 
@@ -1627,7 +1835,7 @@ toolbarActions model =
             , S.itemsEnd
             ]
         ]
-        [ select "map-editor-map"
+        [ select mapSelectHtmlId
             "map"
             (EditableMap.name model.current.mapType)
             MapInputChanged
@@ -1645,6 +1853,7 @@ toolbarActions model =
             , action "undo" (List.isEmpty model.current.undo) UndoButtonClicked
             , action "redo" (List.isEmpty model.current.redo) RedoButtonClicked
             , saveButton model
+            , deleteButton model
             , H.a
                 [ A.href "/"
                 , A.target "_blank"
@@ -1837,12 +2046,72 @@ workspace model =
 
 saveButton : Model -> Html Msg
 saveButton model =
-    case model.saveState of
+    case model.writeState of
         Saving _ ->
             Button.disabled "saving…" |> Button.toHtml
 
+        Deleting _ ->
+            Button.disabled "save map" |> Button.toHtml
+
         _ ->
             Button.primary "save map" SaveButtonClicked |> Button.toHtml
+
+
+deleteButton : Model -> Html Msg
+deleteButton model =
+    if canDelete model then
+        Button.danger "delete map" DeleteMapButtonClicked
+            |> Button.opensDialog
+            |> Button.withHtmlId deleteMapButtonHtmlId
+            |> Button.toHtml
+
+    else
+        Button.disabled "delete map"
+            |> Button.toHtml
+
+
+dialog : Model -> Maybe (Dialog Msg)
+dialog model =
+    if model.writeState == ConfirmingDelete then
+        let
+            message : String
+            message =
+                case model.current.saved of
+                    Nothing ->
+                        "discard the unsaved draft for "
+                            ++ MapId.label model.current.mapType
+                            ++ "?"
+
+                    Just _ ->
+                        "permanently delete "
+                            ++ MapId.label model.current.mapType
+                            ++ " and its saved file?"
+        in
+        Dialog.make "map-editor-delete-dialog"
+            "delete map?"
+            DeleteMapCanceled
+            [ H.p
+                []
+                [ H.text message ]
+            , H.div
+                [ A.css
+                    [ S.row
+                    , S.flexWrap
+                    , S.g3
+                    ]
+                ]
+                [ Button.secondary "cancel" DeleteMapCanceled
+                    |> Button.withHtmlId deleteCancelButtonHtmlId
+                    |> Button.toHtml
+                , Button.danger "delete map" DeleteMapConfirmed
+                    |> Button.toHtml
+                ]
+            ]
+            |> Dialog.onOpened DeleteDialogOpened
+            |> Just
+
+    else
+        Nothing
 
 
 action : String -> Bool -> Msg -> Html Msg
@@ -1856,29 +2125,47 @@ action label disabled message =
 
 status : Model -> String
 status model =
-    case model.saveState of
+    case model.writeState of
         Saving pending ->
             pending.feedback |> Maybe.withDefault "saving…"
+
+        Deleting pending ->
+            pending.feedback
+                |> Maybe.withDefault ("deleting " ++ MapId.label pending.mapType ++ "…")
 
         Saved ->
             "saved to maps/"
                 ++ EditableMap.name model.current.mapType
                 ++ ".json. new games use this map."
 
+        Deleted mapType ->
+            "deleted " ++ MapId.label mapType
+
         Failed error ->
             error
 
+        ConfirmingDelete ->
+            idleStatus model
+
         Idle ->
-            case model.current.saved of
-                Nothing ->
-                    "new map draft · add starting units for both players, then save map"
+            idleStatus model
 
-                Just saved ->
-                    if model.current.draft /= saved then
-                        "unsaved changes · drafts stay here while switching maps"
 
-                    else
-                        "no unsaved changes · existing games keep their board"
+idleStatus : Model -> String
+idleStatus model =
+    case model.current.saved of
+        Nothing ->
+            "new map draft · add starting units for both players, then save map"
+
+        Just saved ->
+            if model.current.draft /= saved then
+                "unsaved changes · drafts stay here while switching maps"
+
+            else if isLastSavedMap model then
+                "keep at least one saved map"
+
+            else
+                "no unsaved changes · existing games keep their board"
 
 
 select : String -> String -> value -> (value -> Msg) -> List ( value, String ) -> Html Msg

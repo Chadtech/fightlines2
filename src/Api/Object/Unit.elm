@@ -31,6 +31,13 @@ combatState object____ =
     Object.selectionForCompositeField "combatState" [] object____ (Basics.identity >> Decode.nullable)
 
 
+combatFacing :
+    SelectionSet decodesTo Api.Object.CombatFacing
+    -> SelectionSet (Maybe decodesTo) Api.Object.Unit
+combatFacing object____ =
+    Object.selectionForCompositeField "combatFacing" [] object____ (Basics.identity >> Decode.nullable)
+
+
 entrenchment : SelectionSet Api.Enum.Entrenchment.Entrenchment Api.Object.Unit
 entrenchment =
     Object.selectionForField "Enum.Entrenchment.Entrenchment" "entrenchment" [] Api.Enum.Entrenchment.decoder

@@ -3,7 +3,7 @@ use crate::{
     ai::{artillery_spotters, hard, memory::EnemyMemory, very_hard},
     map::{Map, RoadShape},
     map_definition::MapDefinition,
-    map_id::MapId,
+    map_id,
     scenario::{Building, BuildingKind},
     test_support::{FixtureValue, TestResult},
     turns,
@@ -137,7 +137,7 @@ fn private_enemy_resources_do_not_change_plans() -> TestResult {
 
 #[test]
 fn unknown_depot_stock_does_not_change_plans() -> TestResult {
-    let scenario = Scenario::supply_point().fixture()?;
+    let scenario = Scenario::combined_arms_fixture().fixture()?;
     let visible = visibility::visible_tiles(&scenario, PlayerNumber::Player1);
     let mut changed = scenario.clone();
     let mut hidden_count = 0;
@@ -260,7 +260,7 @@ fn guards_beside_supply_point_by_digging_in() -> TestResult {
 
 #[test]
 fn concealed_enemies_do_not_change_plans_and_exhausted_units_hold() -> TestResult {
-    let scenario = Scenario::supply_point().fixture()?;
+    let scenario = Scenario::combined_arms_fixture().fixture()?;
     let mut changed = scenario.clone();
     let visible = visibility::visible_tiles(&scenario, PlayerNumber::Player1);
     changed.units.retain(|unit| {
@@ -460,34 +460,31 @@ fn preserves_artillery_against_an_infantry_rush() -> TestResult {
 #[test]
 #[ignore = "slow AI simulation; run with make check-all"]
 fn plays_valid_turns_on_sample_maps_and_both_sides() -> TestResult {
+    let crossroads = include_str!("../../../tests/fixtures/maps/crossroads.json");
+    let definition = MapDefinition::parse(crossroads).fixture()?;
+    play_valid_turns("crossroads fixture", definition.scenario().fixture()?)?;
+
     // Keep this bounded AI regression sample independent of catalog growth.
-    for name in [
-        "supply-point",
-        "el-alamein",
-        "blood-gulch",
-        "sidewinder",
-        "black-forest",
-        "crossroads",
-        "ridgeway",
-        "three-crossings",
-        "lake-of-pennsylvania",
-        "convoy-country",
-        "bastion-pass",
-    ] {
-        let map = MapId::parse(name.into())?;
-        let mut scenario = map.scenario().fixture()?;
-        let mut turns = Turns::default();
-        for _ in 0..4 {
-            if turns.outcome.is_some() {
-                break;
-            }
-            let number = turns.number;
-            for player in [PlayerNumber::Player1, PlayerNumber::Player2] {
-                let orders = plan(&scenario, player).fixture()?;
-                turns
-                    .submit(&mut scenario, player, number, orders)
-                    .map_err(|error| format!("{map:?}, turn {number}, {player:?}: {error}"))?;
-            }
+    let maps = map_id::options().fixture()?;
+    assert!(!maps.is_empty(), "the released map sample is empty");
+    for map in maps.into_iter().take(10) {
+        play_valid_turns(map.as_str(), map.scenario().fixture()?)?;
+    }
+    Ok(())
+}
+
+fn play_valid_turns(map_name: &str, mut scenario: Scenario) -> TestResult {
+    let mut turns = Turns::default();
+    for _ in 0..4 {
+        if turns.outcome.is_some() {
+            break;
+        }
+        let number = turns.number;
+        for player in [PlayerNumber::Player1, PlayerNumber::Player2] {
+            let orders = plan(&scenario, player).fixture()?;
+            turns
+                .submit(&mut scenario, player, number, orders)
+                .map_err(|error| format!("{map_name}, turn {number}, {player:?}: {error}"))?;
         }
     }
     Ok(())

@@ -1,7 +1,7 @@
 module Game.View.MovementRoute exposing (Purpose(..), planned, preview)
 
 import Api.Enum.Direction exposing (Direction)
-import Game.Coordinate as Coordinate exposing (Coordinate)
+import Game.Coordinate exposing (Coordinate)
 import Game.Direction as Direction
 import Style as S
 import Svg exposing (Svg)
@@ -49,15 +49,6 @@ route purpose lineAttributes path =
 
     else
         let
-            advances : List (Svg msg)
-            advances =
-                case purpose of
-                    Travel ->
-                        []
-
-                    _ ->
-                        diagonalMarkers path
-
             attributes : List (Svg.Attribute msg)
             attributes =
                 [ A.points (String.join " " (List.map point path))
@@ -90,59 +81,7 @@ route purpose lineAttributes path =
                     _ ->
                         []
         in
-        Svg.polyline attributes [] :: (advances ++ endpoint)
-
-
-{-| Match the resolver's staircase rule using the submitted route's geometry.
--}
-diagonalMarkers : List Coordinate -> List (Svg msg)
-diagonalMarkers path =
-    case path of
-        from :: corner :: across :: onward :: _ ->
-            let
-                first : Coordinate
-                first =
-                    delta from corner
-
-                second : Coordinate
-                second =
-                    delta corner across
-
-                perpendicular : Bool
-                perpendicular =
-                    first.x * second.x + first.y * second.y == 0
-            in
-            if perpendicular && first == delta across onward then
-                let
-                    heading : Coordinate
-                    heading =
-                        { x = first.x + second.x, y = first.y + second.y }
-
-                    remaining : List Coordinate
-                    remaining =
-                        afterStaircase first second path
-                in
-                marker Attack (bearing heading) corner :: diagonalMarkers remaining
-
-            else
-                diagonalMarkers (List.drop 1 path)
-
-        _ ->
-            []
-
-
-afterStaircase : Coordinate -> Coordinate -> List Coordinate -> List Coordinate
-afterStaircase next following path =
-    case path of
-        from :: to :: tail ->
-            if delta from to == next then
-                afterStaircase following next (to :: tail)
-
-            else
-                path
-
-        _ ->
-            path
+        Svg.polyline attributes [] :: endpoint
 
 
 delta : Coordinate -> Coordinate -> Coordinate

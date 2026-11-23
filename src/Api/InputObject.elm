@@ -276,6 +276,37 @@ encodeMapDefinitionInput input____ =
         [ ( "description", Encode.string input____.description |> Just ), ( "releaseStatus", Encode.enum Api.Enum.MapReleaseStatus.toString input____.releaseStatus |> Just ), ( "matchMaking", Encode.bool |> Encode.optional input____.matchMaking ), ( "width", Encode.int input____.width |> Just ), ( "height", Encode.int input____.height |> Just ), ( "theme", Encode.enum Api.Enum.MapTheme.toString input____.theme |> Just ), ( "features", (encodeTerrainPlacementInput |> Encode.list) input____.features |> Just ), ( "buildings", (encodeBuildingPlacementInput |> Encode.list) input____.buildings |> Just ), ( "units", (encodeUnitPlacementInput |> Encode.list) input____.units |> Just ) ]
 
 
+buildMatchmakingChatInput :
+    MatchmakingChatInputRequiredFields
+    -> MatchmakingChatInput
+buildMatchmakingChatInput required____ =
+    { ticket = required____.ticket, messageId = required____.messageId, text = required____.text }
+
+
+type alias MatchmakingChatInputRequiredFields =
+    { ticket : String
+    , messageId : String
+    , text : String
+    }
+
+
+{-| Type for the MatchmakingChatInput input object.
+-}
+type alias MatchmakingChatInput =
+    { ticket : String
+    , messageId : String
+    , text : String
+    }
+
+
+{-| Encode a MatchmakingChatInput into a value that can be used as an argument.
+-}
+encodeMatchmakingChatInput : MatchmakingChatInput -> Value
+encodeMatchmakingChatInput input____ =
+    Encode.maybeObject
+        [ ( "ticket", Encode.string input____.ticket |> Just ), ( "messageId", Encode.string input____.messageId |> Just ), ( "text", Encode.string input____.text |> Just ) ]
+
+
 buildPlanningErrorBatchInput :
     PlanningErrorBatchInputRequiredFields
     -> PlanningErrorBatchInput

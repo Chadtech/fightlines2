@@ -1,0 +1,80 @@
+{
+  "description": "starting forces for tests that position units for individual combat engagements",
+  "width": 9,
+  "height": 9,
+  "theme": "GreenForest",
+  "features": [],
+  "depots": [],
+  "units": [
+    {
+      "id": 36,
+      "position": { "x": 8, "y": 0 },
+      "playerNumber": "Player2",
+      "kind": "FieldGun",
+      "direction": "West"
+    },
+    {
+      "id": 35,
+      "position": { "x": 0, "y": 0 },
+      "playerNumber": "Player1",
+      "kind": "FieldGun",
+      "direction": "East"
+    },
+    {
+      "id": 1,
+      "position": { "x": 0, "y": 1 },
+      "playerNumber": "Player1",
+      "kind": "Tank",
+      "direction": "East"
+    },
+    {
+      "id": 2,
+      "position": { "x": 0, "y": 2 },
+      "playerNumber": "Player1",
+      "kind": "Tank",
+      "direction": "East"
+    },
+    {
+      "id": 7,
+      "position": { "x": 0, "y": 3 },
+      "playerNumber": "Player1",
+      "kind": "Infantry",
+      "direction": "East"
+    },
+    {
+      "id": 14,
+      "position": { "x": 0, "y": 4 },
+      "playerNumber": "Player1",
+      "kind": "Truck",
+      "direction": null
+    },
+    {
+      "id": 18,
+      "position": { "x": 8, "y": 1 },
+      "playerNumber": "Player2",
+      "kind": "Tank",
+      "direction": "West"
+    },
+    {
+      "id": 24,
+      "position": { "x": 8, "y": 2 },
+      "playerNumber": "Player2",
+      "kind": "Infantry",
+      "direction": "West"
+    },
+    {
+      "id": 31,
+      "position": { "x": 8, "y": 3 },
+      "playerNumber": "Player2",
+      "kind": "Truck",
+      "direction": null
+    },
+    {
+      "id": 32,
+      "position": { "x": 8, "y": 4 },
+      "playerNumber": "Player2",
+      "kind": "Truck",
+      "direction": null
+    }
+  ]
+}

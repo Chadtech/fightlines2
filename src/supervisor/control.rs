@@ -5,7 +5,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions, Permissions},
     io::{self, Write},
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     thread,
     time::Duration,
@@ -539,8 +539,12 @@ pub(crate) fn lock(root: &Path) -> Result<File> {
     let file = OpenOptions::new()
         .create(true)
         .append(true)
+        .custom_flags(libc::O_NOFOLLOW)
         .open(root.join(".supervisor.lock"))?;
     file.lock()?;
+    // Release workers open the same lock read-only. Repair files created by
+    // a previous supervisor under the retirement service's restrictive umask.
+    file.set_permissions(Permissions::from_mode(0o644))?;
     Ok(file)
 }
 

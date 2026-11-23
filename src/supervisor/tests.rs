@@ -1,6 +1,8 @@
 use super::*;
 use serde_json::json;
 use std::{
+    fs::TryLockError,
+    os::unix::fs::symlink,
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -191,6 +193,42 @@ fn state(registry: &Registry, name: &str) -> Result<ReleaseState> {
         .ok_or("missing release fixture")?
         .state
         .clone())
+}
+
+#[test]
+fn supervisor_repairs_legacy_lock_permissions_and_excludes_shared_readers() -> Result {
+    let fixture = Fixture::new()?;
+    let path = fixture.root.join(".supervisor.lock");
+    File::create(&path)?.set_permissions(Permissions::from_mode(0o600))?;
+
+    let supervisor_lock = lock(&fixture.root)?;
+    assert_eq!(fs::metadata(&path)?.permissions().mode() & 0o777, 0o644);
+    let worker_lock = File::open(&path)?;
+    assert!(matches!(
+        worker_lock.try_lock_shared(),
+        Err(TryLockError::WouldBlock)
+    ));
+    supervisor_lock.unlock()?;
+
+    worker_lock.try_lock_shared()?;
+    let next_supervisor = OpenOptions::new().append(true).open(&path)?;
+    assert!(matches!(
+        next_supervisor.try_lock(),
+        Err(TryLockError::WouldBlock)
+    ));
+    Ok(())
+}
+
+#[test]
+fn supervisor_refuses_to_open_a_lock_symlink() -> Result {
+    let fixture = Fixture::new()?;
+    let target = fixture.root.join("private");
+    File::create(&target)?.set_permissions(Permissions::from_mode(0o600))?;
+    symlink(&target, fixture.root.join(".supervisor.lock"))?;
+
+    assert!(lock(&fixture.root).is_err());
+    assert_eq!(fs::metadata(&target)?.permissions().mode() & 0o777, 0o600);
+    Ok(())
 }
 
 #[test]

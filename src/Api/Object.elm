@@ -85,6 +85,10 @@ type CombatChartHit
     = CombatChartHit
 
 
+type CombatFacing
+    = CombatFacing
+
+
 type CombatHealth
     = CombatHealth
 
@@ -215,6 +219,30 @@ type MatchMakingMatched
 
 type MatchMakingWaiting
     = MatchMakingWaiting
+
+
+type MatchmakingMessage
+    = MatchmakingMessage
+
+
+type MatchmakingModerationHistory
+    = MatchmakingModerationHistory
+
+
+type MatchmakingModerationMessage
+    = MatchmakingModerationMessage
+
+
+type MatchmakingModerationSpeaker
+    = MatchmakingModerationSpeaker
+
+
+type MatchmakingRoom
+    = MatchmakingRoom
+
+
+type MatchmakingTextAlert
+    = MatchmakingTextAlert
 
 
 type MovementCollision

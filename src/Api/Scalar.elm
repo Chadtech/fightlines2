@@ -2,7 +2,7 @@
 -- https://github.com/dillonkearns/elm-graphql
 
 
-module Api.Scalar exposing (Codecs, MapId(..), defaultCodecs, defineCodecs, unwrapCodecs, unwrapEncoder)
+module Api.Scalar exposing (Codecs, Id(..), MapId(..), defaultCodecs, defineCodecs, unwrapCodecs, unwrapEncoder)
 
 import Graphql.Codec exposing (Codec)
 import Graphql.Internal.Builder.Object as Object
@@ -11,44 +11,59 @@ import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
 
 
+type Id
+    = Id String
+
+
 type MapId
     = MapId String
 
 
 defineCodecs :
-    { codecMapId : Codec valueMapId }
-    -> Codecs valueMapId
+    { codecId : Codec valueId
+    , codecMapId : Codec valueMapId
+    }
+    -> Codecs valueId valueMapId
 defineCodecs definitions =
     Codecs definitions
 
 
 unwrapCodecs :
-    Codecs valueMapId
-    -> { codecMapId : Codec valueMapId }
+    Codecs valueId valueMapId
+    ->
+        { codecId : Codec valueId
+        , codecMapId : Codec valueMapId
+        }
 unwrapCodecs (Codecs unwrappedCodecs) =
     unwrappedCodecs
 
 
 unwrapEncoder :
-    (RawCodecs valueMapId -> Codec getterValue)
-    -> Codecs valueMapId
+    (RawCodecs valueId valueMapId -> Codec getterValue)
+    -> Codecs valueId valueMapId
     -> getterValue
     -> Graphql.Internal.Encode.Value
 unwrapEncoder getter (Codecs unwrappedCodecs) =
     (unwrappedCodecs |> getter |> .encoder) >> Graphql.Internal.Encode.fromJson
 
 
-type Codecs valueMapId
-    = Codecs (RawCodecs valueMapId)
+type Codecs valueId valueMapId
+    = Codecs (RawCodecs valueId valueMapId)
 
 
-type alias RawCodecs valueMapId =
-    { codecMapId : Codec valueMapId }
+type alias RawCodecs valueId valueMapId =
+    { codecId : Codec valueId
+    , codecMapId : Codec valueMapId
+    }
 
 
-defaultCodecs : RawCodecs MapId
+defaultCodecs : RawCodecs Id MapId
 defaultCodecs =
-    { codecMapId =
+    { codecId =
+        { encoder = \(Id raw) -> Encode.string raw
+        , decoder = Object.scalarDecoder |> Decode.map Id
+        }
+    , codecMapId =
         { encoder = \(MapId raw) -> Encode.string raw
         , decoder = Object.scalarDecoder |> Decode.map MapId
         }

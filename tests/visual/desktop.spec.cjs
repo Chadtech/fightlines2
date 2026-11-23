@@ -79,6 +79,46 @@ test('battlefield, selected tank, orders, and settings', async ({ page }) => {
   await expect(openDevPanel).toBeVisible();
 });
 
+test('dev panel keeps its size when switching tabs', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: 'create a lobby', exact: true })).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  await page.keyboard.press('Backquote');
+  const devPanel = page.getByRole('dialog', { name: 'dev panel', exact: true });
+  await expect(devPanel.getByText('no errors', { exact: true })).toBeVisible();
+  const bounds = await devPanel.boundingBox();
+
+  await devPanel.getByRole('tab', { name: 'features', exact: true }).click();
+  await expect(devPanel.getByRole('tabpanel', { name: 'features' })).toBeVisible();
+  expect(await devPanel.boundingBox()).toEqual(bounds);
+});
+
+test('closing the order menu keeps the selected unit in the inspector', async ({ page }) => {
+  await openGame(page);
+  const tank = page.getByRole('button', { name: /tank 11$/ });
+  const orders = page.getByRole('region', { name: 'unit orders', exact: true });
+  const panel = page.getByRole('complementary', { name: 'game panel' });
+  const details = panel.getByRole('region', { name: /tank 11$/ });
+  const navigation = page.getByLabel('battlefield navigation', { exact: true });
+
+  const dismiss = [
+    () => orders.getByRole('button', { name: 'close order menu' }).click(),
+    () => orders.getByRole('button', { name: 'cancel (esc)', exact: true }).press('Enter'),
+    () => orders.getByRole('button', { name: /^move \(m\)$/ }).press('Escape'),
+  ];
+  for (const closeOrders of dismiss) {
+    await tank.press('Enter');
+    await expect(orders).toBeVisible();
+    await closeOrders();
+    await expect(orders).toBeHidden();
+    await expect(details).toBeVisible();
+    await expect(navigation).toBeFocused();
+  }
+
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeHidden();
+});
+
 test('units without orders excludes units with a saved order', async ({ page }) => {
   await openGame(page);
   await page.getByRole('button', { name: /tank 11$/ }).click();
@@ -145,6 +185,202 @@ test('placeholder flag leaves desktop battlefield unchanged', async ({ page }) =
   })));
   await openGame(page);
   await snapshot(page, 'battlefield');
+});
+
+test('matchmaking room preference applies on reload and preserves the queue', async ({ page }) => {
+  const traffic = { heartbeats: 0, room: 0, alerts: 0, ai: 0 };
+  page.on('request', request => {
+    if (!new URL(request.url()).pathname.endsWith('/graphql')) return;
+    const query = request.postDataJSON()?.query ?? '';
+    if (/\bpollMatchMaking\s*\(/.test(query)) traffic.heartbeats++;
+    if (/\bmatchmakingRoom\s*\(/.test(query)) traffic.room++;
+    if (/\bmatchmakingTextAlert\b/.test(query)) traffic.alerts++;
+    if (/\bmatchAgainstAi\s*\(/.test(query)) traffic.ai++;
+  });
+
+  await page.clock.install();
+  await page.goto('/match-making');
+  await page.getByLabel('user name', { exact: true }).fill('commander');
+  const findGame = page.getByRole('button', { name: 'find a game', exact: true });
+  const cancel = page.getByRole('button', { name: 'cancel', exact: true });
+  const chat = page.getByRole('heading', { name: 'matchmaking chat', exact: true });
+  const stillWaiting = page.getByRole('heading', { name: 'still waiting?', exact: true });
+  const devPanel = page.getByRole('dialog', { name: 'dev panel', exact: true });
+  const roomFlag = devPanel.getByRole('checkbox', { name: 'matchmaking room', exact: true });
+  const openFeatures = async () => {
+    await page.keyboard.press('Backquote');
+    await devPanel.getByRole('tab', { name: 'features', exact: true }).click();
+  };
+  const closeFeatures = () => devPanel.getByRole('button', { name: 'done', exact: true }).click();
+
+  await findGame.click();
+  await expect(cancel).toBeEnabled();
+  await page.clock.fastForward(31_000);
+  await expect.poll(() => traffic.heartbeats).toBeGreaterThan(0);
+  await expect(chat).toHaveCount(0);
+  await expect(stillWaiting).toHaveCount(0);
+  expect(traffic).toMatchObject({ room: 0, alerts: 0, ai: 0 });
+
+  await openFeatures();
+  await expect(roomFlag).not.toBeChecked();
+  await roomFlag.check();
+  await closeFeatures();
+  const beforeEnable = traffic.heartbeats;
+  await page.clock.fastForward(3_000);
+  await expect.poll(() => traffic.heartbeats).toBeGreaterThan(beforeEnable);
+  await expect(cancel).toBeEnabled();
+  await expect(chat).toHaveCount(0);
+  await expect(stillWaiting).toHaveCount(0);
+  expect(traffic).toMatchObject({ room: 0, alerts: 0, ai: 0 });
+
+  await page.reload();
+  await expect(chat).toBeVisible();
+  await page.clock.fastForward(31_000);
+  await expect(stillWaiting).toBeVisible();
+  await expect(page.getByRole('button', { name: 'play vs. ai', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'text me', exact: true })).toBeEnabled();
+  await expect.poll(() => traffic.room).toBeGreaterThan(0);
+  await expect.poll(() => traffic.alerts).toBeGreaterThan(0);
+
+  await openFeatures();
+  await expect(roomFlag).toBeChecked();
+  await roomFlag.uncheck();
+  await closeFeatures();
+  await expect(chat).toBeVisible();
+  await expect(stillWaiting).toBeVisible();
+
+  await page.reload();
+  await expect(cancel).toBeEnabled();
+  await expect(chat).toHaveCount(0);
+  await expect(stillWaiting).toHaveCount(0);
+  const before = { ...traffic };
+  await page.clock.fastForward(3_000);
+  await expect.poll(() => traffic.heartbeats).toBeGreaterThan(before.heartbeats);
+  expect(traffic).toMatchObject({ room: before.room, alerts: before.alerts, ai: 0 });
+  await cancel.click();
+  await expect(findGame).toBeEnabled();
+});
+
+test('matchmaking entry refreshes text alerts while visible', async ({ page }) => {
+  let alertChecks = 0;
+  let alert = { revision: 1, status: 'AWAITING_VERIFICATION' };
+  const releaseExpiry = Promise.withResolvers();
+  const setTabHidden = hidden => page.evaluate(value => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+  const waitForDeploymentCheck = () => page.waitForResponse(response => {
+    const query = response.request().postDataJSON()?.query ?? '';
+    return /\bdeploymentStatus\b/.test(query);
+  });
+
+  await page.addInitScript(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    const key = 'fightlines.localStorage';
+    const preferences = JSON.parse(localStorage.getItem(key) ?? '{}');
+    localStorage.setItem(key, JSON.stringify({
+      ...preferences,
+      audioMuted: true,
+      features: ['matchmaking-room'],
+    }));
+  });
+  await page.route('**/graphql', async route => {
+    const query = route.request().postDataJSON()?.query ?? '';
+    if (!/\bmatchmakingTextAlert\b/.test(query)) return route.continue();
+    alertChecks++;
+    if (alertChecks === 2) await releaseExpiry.promise;
+    return route.fulfill({ json: { data: { matchmakingTextAlert: alert } } });
+  });
+
+  try {
+    await page.clock.install();
+    await page.goto('/match-making');
+    const finishSetup = page.getByRole('button', { name: 'finish text alert setup', exact: true });
+    const manageAlert = page.getByRole('button', { name: 'manage text alert', exact: true });
+    const dialog = page.getByRole('dialog', { name: 'get a text alert', exact: true });
+    const code = dialog.getByLabel('six-digit verification code', { exact: true });
+    await expect(page.getByRole('button', { name: 'find a game', exact: true })).toBeEnabled();
+    const initialDeploymentCheck = waitForDeploymentCheck();
+    await page.clock.fastForward(10_000);
+    await initialDeploymentCheck;
+    expect(alertChecks).toBe(0);
+
+    await setTabHidden(false);
+    await finishSetup.click();
+    await code.fill('123');
+
+    await page.clock.fastForward(10_000);
+    await expect.poll(() => alertChecks).toBe(2);
+    await expect(code).toBeFocused();
+    await expect(code).toHaveValue('123');
+    alert = { ...alert, status: 'INACTIVE' };
+    releaseExpiry.resolve();
+    await expect(dialog.getByText('your text alert is off.', { exact: true })).toBeVisible();
+    await dialog.getByRole('button', { name: 'close', exact: true }).click();
+    await expect(finishSetup).toHaveCount(0);
+
+    await setTabHidden(true);
+    alert = { revision: 2, status: 'ACTIVE' };
+    const deploymentCheck = waitForDeploymentCheck();
+    await page.clock.fastForward(30_000);
+    await deploymentCheck;
+    expect(alertChecks).toBe(2);
+
+    await setTabHidden(false);
+    await expect(manageAlert).toBeVisible({ timeout: 2_000 });
+    expect(alertChecks).toBe(3);
+
+    alert = { revision: 3, status: 'INACTIVE' };
+    await page.clock.fastForward(10_000);
+    await expect(manageAlert).toHaveCount(0);
+  } finally {
+    releaseExpiry.resolve();
+  }
+});
+
+const alertLookupQuery = /\bmatchmakingTextAlert\b/;
+const alertRetirementTest = test.extend({
+  expectedHttpError: {
+    matches: response =>
+      response.status() === 410
+      && new URL(response.url()).pathname === '/graphql'
+      && alertLookupQuery.test(response.request().postDataJSON()?.query ?? ''),
+  },
+});
+
+alertRetirementTest('matchmaking entry recovers alert controls after its release retires', async ({ page }) => {
+  let alertChecks = 0;
+  await page.addInitScript(() => {
+    const key = 'fightlines.localStorage';
+    const preferences = JSON.parse(localStorage.getItem(key) ?? '{}');
+    localStorage.setItem(key, JSON.stringify({
+      ...preferences,
+      features: ['matchmaking-room'],
+    }));
+  });
+  await page.route('**/graphql', async route => {
+    const query = route.request().postDataJSON()?.query ?? '';
+    if (!alertLookupQuery.test(query)) return route.continue();
+    alertChecks++;
+    if (alertChecks === 2) return route.fulfill({ status: 410 });
+    const status = alertChecks === 1 ? 'ACTIVE' : 'INACTIVE';
+    return route.fulfill({
+      json: { data: { matchmakingTextAlert: { revision: alertChecks, status } } },
+    });
+  });
+
+  await page.clock.install();
+  await page.goto('/match-making');
+  const manageAlert = page.getByRole('button', { name: 'manage text alert', exact: true });
+  await expect(manageAlert).toBeVisible();
+  const reloaded = page.waitForRequest(request =>
+    request.isNavigationRequest() && new URL(request.url()).pathname === '/match-making'
+  );
+  await page.clock.fastForward(10_000);
+  await reloaded;
+  await expect.poll(() => alertChecks).toBe(3);
+  await expect(manageAlert).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'find a game', exact: true })).toBeEnabled();
 });
 
 test('the CRT battlefield flag affects only the board and persists', async ({ page }) => {

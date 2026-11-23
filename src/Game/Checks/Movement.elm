@@ -131,6 +131,7 @@ check rules fixture =
                 unit : Unit.Unit
                 unit =
                     { destroyed = False
+                    , combatFacing = Nothing
                     , combatState = Nothing
                     , combatRules =
                         { range = 1
@@ -305,6 +306,7 @@ traceChecks rules =
                 unit : Unit.Unit
                 unit =
                     { destroyed = False
+                    , combatFacing = Nothing
                     , combatState = Nothing
                     , combatRules =
                         { range = 1
@@ -679,6 +681,7 @@ reservationChecks rules =
                 unit : Unit.Unit
                 unit =
                     { destroyed = False
+                    , combatFacing = Nothing
                     , combatState = Nothing
                     , combatRules =
                         { range = 1
@@ -776,6 +779,7 @@ fuelChecks rules =
                 unit : Unit.Unit
                 unit =
                     { destroyed = False
+                    , combatFacing = Nothing
                     , combatState = Nothing
                     , combatRules =
                         { range = 1
@@ -1017,6 +1021,7 @@ supplyChecks rules =
                 unit : Unit.Unit
                 unit =
                     { destroyed = False
+                    , combatFacing = Nothing
                     , combatState = Nothing
                     , combatRules =
                         { range = 1
@@ -1351,6 +1356,7 @@ transportChecks rules =
                     , kind = UnitKind.Infantry
                     , direction = Just Direction.East
                     , destroyed = False
+                    , combatFacing = Nothing
                     , combatState = Nothing
                     , combatRules =
                         { range = 1

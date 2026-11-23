@@ -20,6 +20,14 @@ struct Release {
     running: bool,
 }
 
+#[derive(Deserialize)]
+struct CurrentRelease {
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    current: Option<DeploymentId>,
+    #[serde(flatten)]
+    registry: Registry,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum Destination {
     Running(u16),
@@ -42,6 +50,20 @@ fn session_id(uri: &str) -> Option<LobbyId> {
         return None;
     }
     Some(LobbyId::from_token(id.into()))
+}
+
+pub(crate) fn is_current(root: &Path, id: &DeploymentId) -> io::Result<bool> {
+    let CurrentRelease { current, registry } =
+        serde_json::from_slice(&fs::read(root.join("registry.json"))?)?;
+    let Some(current) = current else {
+        return Ok(false);
+    };
+    match registry.releases.get(&current) {
+        Some(release) if release.running && release.port >= 1024 => Ok(&current == id),
+        _ => Err(io::Error::other(
+            "current deployment has no valid registered upstream",
+        )),
+    }
 }
 
 fn resolve(root: &Path, id: &LobbyId) -> io::Result<Destination> {

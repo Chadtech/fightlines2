@@ -49,16 +49,19 @@ opponent wins and both players see the game-over card.
 Choose **home** in the menu to return to the home screen. In an ongoing game,
 this surrenders first and navigates only after the request succeeds. Finished games
 return home immediately.
-Games against human or AI opponents end if a human player stops interacting for
-two minutes and then lets a 60-second warning expire. Only the inactive player
-sees the warning. Choose **i’m still here**, press Escape, or interact to reset it.
+
+In production, games against human or AI opponents end if a human player stops
+interacting for two minutes and then lets a 60-second warning expire. Only the
+inactive player sees the warning. Choose **i’m still here**, press Escape, or
+interact to reset it.
 Automatic polling and passive mouse movement do not count. Refreshing preserves
 the server's timer. Submitting protects you while waiting for your opponent. The
 opponent receives a normal victory marked as a win due to inactivity. If both
-human players have exactly the same expired deadline, the result is a draw. The
-development preview has no inactivity timer. Automatic playback receives up to
-five minutes of activity allowance per turn, and the first-game briefing up to
-two minutes. Refreshing does not restart these allowances.
+human players have exactly the same expired deadline, the result is a draw.
+Automatic playback receives up to five minutes of activity allowance per turn,
+and the first-game briefing up to two minutes. Refreshing does not restart these
+allowances. The inactivity timer is disabled in development mode, the default
+for local runs.
 
 Opponent updates use half-second status polling plus network time.
 The combat theater also remembers its **automatically close** checkbox. When
@@ -92,17 +95,31 @@ acknowledgment. Both scenes share the continue, see-map, and automatic-close con
 ## Starting a game
 
 Open the game and choose **match making** to find a human opponent.
-Enter your user name and choose **find a game**. The waiting page shows the
-activity bar and **cancel**. If a match making game has started since the
-server started, the page also shows how long ago that game started.
+Enter your user name and choose **find a game**. The waiting page shows an
+activity bar and **cancel**. If a matchmaking game has started since the
+server started, it shows how long ago.
+
+With the **matchmaking room** feature enabled, the waiting page also shows
+your elapsed time and labels the exit **leave queue**. Matchmaking chat shows
+recent messages from earlier visitors and lets you post while you wait.
+After 30 seconds, **play vs. ai** and **text me** appear together. The AI
+option continues to **get ready** with a Medium AI opponent. Where text alerts
+are enabled, enter a cell phone number with its country code and choose **send
+verification code**. Enter the six-digit code
+from the verification text within 10 minutes, then choose **confirm and set
+alert**. After confirming, you can close the tab and receive one additional
+text if someone else joins within 24 hours. Use **cancel verification** or
+**manage text alert** to cancel.
+
 When another player joins, a **get ready** step shows your opponent and the
 randomly selected map, with a shared 16-second countdown. Both enter the game
 automatically when it ends, with random sides. Refreshing recovers your queue
 visit, resumes the remaining countdown, or opens your active matched game.
 Closing the page stops heartbeats and removes you from the queue after 30 seconds.
-Cancel removes you immediately; if a game has already been created, it shows the
-ready step or opens that game when ready. Match making state resets on server
-restart, along with the live games.
+Choose **cancel** or **leave queue** to exit immediately. If a game has already
+been created, the page shows the ready step or opens that game when ready.
+Matchmaking state resets on server restart, along with the live games. Recent
+chat and pending text alerts are stored separately.
 
 Choose **create a lobby** for an invite game or an AI opponent.
 On `/new`, enter your user name and a lobby name, and choose **Create lobby**.
@@ -263,6 +280,9 @@ operator bending naturally at the rear controls and the carriage staying planted
 neutral material colors and no team-colored outlines.
 Click the selected unit again to deselect it while keeping its saved move.
 Press Escape to clear the current selection and path preview while keeping saved moves.
+When choosing an ordinary order on desktop, the close button, **cancel (esc)**,
+or Escape dismisses the order menu and keeps the unit's details visible. Press
+Escape again to clear the selection.
 Press `.` to select the next of your on-board units without orders, cycling through
 them and opening its orders. Saved orders remain intact; the shortcut is inactive
 while a dialog is open or orders are locked.
@@ -270,7 +290,7 @@ While a unit's order menu is open, press `m` for move, `h` for hold position,
 `a` for attack move, `b` for ambush, `g` for stand ground, `i` for indirect fire,
 `d` for dig in, or `x` for sabotage. Each order shows its key beside its name.
 Keys immediately choose enabled orders; unavailable orders are ignored.
-Up/down arrows or W/S still navigate the menu, and Escape cancels.
+Use Up/Down arrows or W/S to navigate the menu.
 Select one of your units, choose **move** to highlight reachable
 squares. Click a highlighted square to save a move. Hover or drag across
 squares to preview your route, and release on a reachable square to finish a
@@ -285,14 +305,15 @@ or retrace the previewed route; Enter saves it without panning the map. Reachabl
 squares support Tab and Enter/Space. C opens chat and preserves the route preview.
 Press Escape or click the selected unit to leave movement selection. Paths remain visible when
 switching units. Unsubmitted plans are local drafts and disappear on refresh.
-Routes can pass through allied units or enemy starting positions; enemies encountered
-during resolution stop movement. Occupied
-squares can be destinations when an allied occupant has a saved move away, or
-when loading a compatible truck. Plan the departure first. Revoking that departure
-also revokes routes depending on its freed square. A saved move reserves its destination; eligible passengers may share a truck’s
-planned destination while it has cargo room. Otherwise other units cannot choose
-it; changing or clearing the move frees that square. Routes
-can pass through reserved destinations. Depots are passable.
+Routes can pass through allied units and can pass through or end on an enemy's
+starting square. Your unit can enter if the enemy vacates the square in time.
+If the enemy is still there when your unit tries to enter, both units stop.
+Allied squares can be destinations when the occupant has a saved move away
+or when loading a compatible truck. Plan the allied departure first. Revoking
+that departure also revokes routes depending on its freed square. A saved move
+reserves its destination. Eligible passengers may share a truck’s planned
+destination while it has cargo room. Changing or clearing the move frees the
+square. Routes can pass through reserved destinations. Depots are passable.
 The selection panel shows the selected unit's illustration, name, and player,
 with expandable unit and gauge explanations. Every unit starts with 16/16 hit points, supplied by the server. Combat damage uses weapon matchup, health, readiness, facing, cover, and ambush advantage; see [combat_factors.md](../combat_factors.md). Healing is not implemented yet.
 
@@ -398,14 +419,13 @@ normally conceal enemy units inside, even adjacent to an observer or an allied u
 in the same forest. Your own units and their occupied tiles are always visible. Unseen tiles are darker and desaturated, preserving terrain detail;
 the terrain and fixed depot locations remain known. Hidden enemies and their
 paths are withheld from game responses.
-Any unit that fires directly immediately reveals itself and its occupied tile
-to the enemy, remaining visible through the following turn, even in forests or
-beyond normal sight. When an enemy stops your moving unit from entering a forest tile,
-the blocking unit and its tile become visible for the same duration. Another
-blocked forest entry or direct shot renews the reveal. Otherwise it expires
-at the next turn boundary. Ambushes can hit revealed units
-in forests if they remain in the firing area, even through intervening terrain.
-Enemy resources stay concealed.
+Firing directly or destroying an enemy unit with indirect fire immediately
+reveals the firing unit at its current tile, even in forests or beyond normal
+sight. An enemy that blocks your unit's entry into a forest tile is also revealed
+at that tile. Either reveal lasts through the following turn or until the
+revealed unit leaves the tile, whichever comes first. A revealed unit can
+regain concealment by moving directly into another forest tile. Each qualifying
+shot or contact starts a new reveal. Enemy resources stay concealed.
 After the game ends, the fog lifts across the whole battlefield, revealing all
 remaining units, resources, depot stocks, and freight. The final turn plays with
 normal visibility before the reveal; refreshing a finished game keeps the board revealed.
@@ -597,8 +617,8 @@ square is checked after movement and transport, or in the same volley if it
 fires an attack-move shot from that square. Enemies emerging from concealment or
 unloading into the area can also trigger immediate fire. A unit fires at most
 once per turn, choosing the nearest eligible observable enemy in its firing area.
-Shared vision or a firing reveal enables ambush fire through intervening forests,
-hills, and mountains.
+Shared vision or a position reveal enables ambush fire through intervening
+forests, hills, and mountains.
 Terrain still blocks sight normally, and unrevealed enemies in forests remain
 concealed. An ambushed unit with a normal move stops its remaining movement.
 When an adjacent ambusher fires and the attack mover's next step leads onto the
@@ -660,22 +680,31 @@ clicking a destination, or pressing Enter. Then choose final facing around the
 destination: point to preview, and click, press Enter/Space on a focused square,
 or press an arrow/WASD key to save.
 The direction back along the final route segment is unavailable.
-Preview paths are solid red; saved paths are dashed red. The endpoint arrow shows
-the chosen final facing. A staircase of three or more alternating perpendicular
-steps gets a diagonal arrow and uses that combat heading through the stretch.
+Preview paths are solid red, and saved paths are dashed red. Once the route is
+set, the endpoint arrow shows the selected final facing. At a right-angle
+turn, the unit faces diagonally for the last third of the step into the
+corner and the first third of the step out. On two steps east then south
+that take the same time, it faces east, southeast, and south for one third of
+the move each. A staircase of three or more alternating perpendicular steps uses a
+diagonal combat heading through that stretch.
 For example, a northeast advance takes ×1.25 facing damage from its north and
 east edges and ×1.75 from its south and west edges while ready.
 Allies remain passable, but attack move cannot load or unload passengers.
 Enemy squares may be chosen as destinations.
 
 Rust resolves contact on the shared arrival timeline, including concealed enemies,
-opposing swaps, and simultaneous destination claims. The unit stops at the first
-encounter and fires once using its normal damage and shot cost. A resident enemy
-keeps its square; the attacker stops on the preceding square. Completing an
-attack-move route also triggers an attack against an enemy on the adjacent square
-directly ahead, using the final facing chosen after the route. This contact is
-checked after simultaneous arrivals, includes concealed enemies, and interrupts
-the target's remaining movement. Both participants stop their remaining routes.
+opposing swaps, and simultaneous destination claims. An enemy can also trigger
+contact by trying to enter the attack mover's square from any direction while the
+mover still has steps remaining. At the first encounter, the unit stops and fires
+once if the enemy is in its current front. A diagonal front covers both of its
+forward edges. If an attack mover tries to enter an enemy-held square, it stops
+on the preceding square.
+
+At the end of an attack move, your unit checks the adjacent square in its
+chosen final facing. After simultaneous arrivals, the enemy in that square must
+be visible to your side for this encounter to trigger. The encounter interrupts
+the target's remaining movement.
+
 Following allies stop behind a unit halted by contact, preserving the column's
 order and the leading unit's attack. A leader on a normal move stops without firing.
 If allied traffic forces a participant back to a free square, direct fire occurs
@@ -773,11 +802,10 @@ including friendly units. Units that leave before impact escape, and units that
 arrive can be hit. An empty tile wastes the shot. Guns destroyed or loaded before
 impact cannot fire.
 
-Indirect fire does not reveal the gun's location or renew a previous direct-fire
-reveal. Enemy guns remain visible only through normal sight or an existing reveal.
-When no firing gun is visible, a faded field gun and question mark appear
-beside the observable landing. This placeholder gives away neither the firing
-position nor details about the gun.
+An indirect shell that destroys an enemy unit reveals the gun at its firing
+position under the same rules as direct fire. For other indirect shots, the
+enemy can see the gun through normal sight or an existing reveal. When the gun
+is concealed, a faded field gun and question mark appear beside a visible landing.
 
 This uses the existing supply-based ammunition model: normal upkeep plus 8
 readiness supplies and 16 firing supplies, including misses. Damage uses normal

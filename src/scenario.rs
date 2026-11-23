@@ -11,6 +11,9 @@ use juniper::{GraphQLEnum, GraphQLObject, GraphQLUnion, graphql_object};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+#[cfg(test)]
+use crate::test_support::COMBINED_ARMS_MAP;
+
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, GraphQLEnum, Serialize, Deserialize,
 )]
@@ -325,6 +328,9 @@ pub struct Unit {
     /// Response-only replay inspection; never changes saved authoritative state.
     #[serde(skip)]
     pub(crate) combat_state: Option<combat::CombatState>,
+    /// Presentation metadata for playback and the last resolved turn on snapshot copies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) combat_facing: Option<combat::CombatFacing>,
     entrenchment: Entrenchment,
     id: UnitId,
     player_number: PlayerNumber,
@@ -353,6 +359,10 @@ struct MovementCost {
 impl Unit {
     pub fn combat_state(&self) -> Option<combat::CombatState> {
         self.combat_state
+    }
+
+    pub fn combat_facing(&self) -> Option<combat::CombatFacing> {
+        self.combat_facing
     }
     pub fn entrenchment(&self) -> Entrenchment {
         self.entrenchment
@@ -542,14 +552,14 @@ impl Unit {
         self.position_revealed
     }
 
-    /// Direct fire and blocked forest entry reveal the occupied tile immediately.
+    /// Reveal the unit and its occupied tile immediately.
     pub(crate) fn reveal_position(&mut self) {
         self.position_revealed = true;
     }
 
-    /// Carry a new reveal into the following turn or expire the previous one.
+    /// Carry a fresh, still-active reveal into the following turn.
     pub(crate) fn finish_position_reveal(&mut self, renewed: bool) {
-        self.position_revealed = renewed;
+        self.position_revealed &= renewed;
     }
 
     #[cfg(test)]
@@ -611,6 +621,7 @@ impl Unit {
 
     pub fn board(&mut self, carrier: UnitId) {
         self.entrenchment = Entrenchment::Exposed;
+        self.position_revealed = false;
         self.location = Location::Aboard(carrier);
     }
 
@@ -747,6 +758,7 @@ impl Unit {
     pub fn move_to(&mut self, position: Coordinate) {
         if self.board_position() != Some(position) {
             self.entrenchment = Entrenchment::Exposed;
+            self.position_revealed = false;
         }
         self.location = Location::OnMap(position);
     }
@@ -767,6 +779,7 @@ impl Scenario {
             .iter()
             .map(|starting| Unit {
                 combat_state: None,
+                combat_facing: None,
                 entrenchment: Entrenchment::Exposed,
                 id: UnitId(starting.id),
                 player_number: starting.player_number,
@@ -783,7 +796,10 @@ impl Scenario {
                 supplies: Supplies::for_kind(starting.kind),
                 exhaustion: Exhaustion::Supplied,
                 location: Location::OnMap(starting.position),
-                direction: starting.direction,
+                direction: match starting.kind {
+                    UnitKind::Truck => None,
+                    _ => starting.direction,
+                },
             })
             .collect();
         let buildings = definition
@@ -892,13 +908,13 @@ impl Scenario {
     }
 
     #[cfg(test)]
-    pub fn el_alamein() -> Result<Self, MapError> {
-        MapDefinition::parse(include_str!("../maps/el-alamein.json"))?.scenario()
+    pub fn armored_combat_fixture() -> Result<Self, MapError> {
+        MapDefinition::parse(include_str!("../tests/fixtures/maps/armored-combat.json"))?.scenario()
     }
 
     #[cfg(test)]
-    pub fn supply_point() -> Result<Self, MapError> {
-        MapDefinition::parse(include_str!("../maps/supply-point.json"))?.scenario()
+    pub fn combined_arms_fixture() -> Result<Self, MapError> {
+        MapDefinition::parse(COMBINED_ARMS_MAP)?.scenario()
     }
 }
 
@@ -972,7 +988,7 @@ mod tests {
 
     #[test]
     fn entrenchment_survives_holds_and_rotation_but_not_movement_or_boarding() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         let mut infantry = scenario.units.first().fixture()?.clone();
         let origin = infantry.board_position().fixture()?;
         infantry.dig_in();
@@ -1021,7 +1037,7 @@ mod tests {
                 Coordinate::new(1, 0),
                 Coordinate::new(2, 0),
             ];
-            let mut scenario = Scenario::supply_point().fixture()?;
+            let mut scenario = Scenario::combined_arms_fixture().fixture()?;
             let unit = scenario
                 .units
                 .iter_mut()
@@ -1066,7 +1082,7 @@ mod tests {
 
     #[test]
     fn passengers_derive_physical_position_without_board_occupancy() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         let truck_id = UnitId::parse("4").fixture()?;
         let passenger_id = UnitId::parse("1").fixture()?;
         scenario
@@ -1118,7 +1134,7 @@ mod tests {
     #[test]
     fn exhausted_units_get_two_full_turns_and_dead_carriers_leave_no_orphaned_cargo()
     -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         scenario.buildings.clear();
         let truck_id = UnitId::parse("4").fixture()?;
         for unit in &mut scenario.units {
@@ -1172,7 +1188,7 @@ mod tests {
 
     #[test]
     fn exhausted_passengers_die_without_destroying_their_carrier() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         scenario.buildings.clear();
         let passenger = &mut scenario.units[0];
         passenger.board(UnitId::parse("4").fixture()?);
@@ -1356,7 +1372,7 @@ mod tests {
 
     #[test]
     fn units_start_with_full_health_and_resources() -> TestResult<()> {
-        let mut scenario = Scenario::supply_point().fixture()?;
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         for unit in &scenario.units {
             assert_eq!(
                 unit.hit_points(),
@@ -1408,7 +1424,7 @@ mod tests {
 
     #[test]
     fn following_paths_turns_units_and_keeps_facing_on_hold() -> TestResult<()> {
-        let mut unit = Scenario::supply_point().fixture()?.units.remove(0);
+        let mut unit = Scenario::combined_arms_fixture().fixture()?.units.remove(0);
         for (from, to, expected) in [
             ((3, 7), (3, 6), Direction::North),
             ((3, 6), (4, 6), Direction::East),
@@ -1445,7 +1461,7 @@ mod tests {
     fn sprite_facing_retains_last_horizontal_direction_across_vertical_moves() -> TestResult<()> {
         for kind in [UnitKind::Infantry, UnitKind::Tank, UnitKind::FieldGun] {
             for player_number in [PlayerNumber::Player1, PlayerNumber::Player2] {
-                let mut unit = Scenario::supply_point()
+                let mut unit = Scenario::combined_arms_fixture()
                     .fixture()?
                     .units
                     .into_iter()
@@ -1479,7 +1495,7 @@ mod tests {
 
     #[test]
     fn trucks_have_no_direction_after_moves_or_holds() -> TestResult<()> {
-        let mut unit = Scenario::supply_point()
+        let mut unit = Scenario::combined_arms_fixture()
             .fixture()?
             .units
             .into_iter()
@@ -1505,7 +1521,7 @@ mod tests {
     #[test]
     fn trucks_face_horizontal_travel_without_combat_direction() -> TestResult<()> {
         for player_number in [PlayerNumber::Player1, PlayerNumber::Player2] {
-            let mut unit = Scenario::supply_point()
+            let mut unit = Scenario::combined_arms_fixture()
                 .fixture()?
                 .units
                 .into_iter()

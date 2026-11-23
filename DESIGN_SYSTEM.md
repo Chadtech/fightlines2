@@ -80,9 +80,18 @@ reloads and synchronize across tabs.
   backing blocks screenshots from showing through it. The About dialog uses
   a scrollable reading pane with a portrait and caption, and fixed close
   controls. Its privacy policy is a subsection.
-- Use one headerless card for matchmaking. The waiting step shows activity,
-  recent match activity, and **cancel**. The ready step shows the opponent,
-  selected map, and shared countdown. Avoid a predicted wait.
+- Keep standard matchmaking in a centered card with the activity bar, recent
+  match activity, and **cancel**. With **matchmaking room** enabled, keep the
+  queue status, elapsed time, and recent match activity in a headerless
+  card. Align the muted red **leave queue** button to the right of the activity
+  bar. Place matchmaking chat beside it on wider screens and below it on
+  narrow screens. At 30 seconds, fade in both wait options together over four
+  seconds in reserved space. Honor reduced motion.
+  Use tall, full-width **play vs. ai** and **text me** buttons in a
+  **still waiting?** card. Put a short title and a quieter description inside
+  each button, aligned left at one text size. Open text alert signup in a
+  dialog. Human and AI matches share the **get ready** step with the opponent,
+  map, and countdown.
 - Keep the joined lobby's title and action bar visible around a bounded
   workspace. Put the map in its own card and show its name, dimensions, and
   host's map action below the preview. On short landscape screens, put the
@@ -188,6 +197,8 @@ reloads and synchronize across tabs.
   saved pan and zoom after playback. Keep unseen origins, positions, and future
   sightings out of framing.
 - Freeze and spotlight the observable combatants before opening the theater.
+  Play a short metallic sting when both combatants light up, or when an
+  indirect-fire landing lights up. Hold indirect-fire spotlights for 500ms.
   Use beveled cards with terrain-specific backdrops and formations facing one
   another. Combine reciprocal shots in one display and preserve the firing
   and impact order. Use **flank bonus** and **ambush** chips on the firing

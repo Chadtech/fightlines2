@@ -1267,7 +1267,7 @@
       },
       "playerNumber": "Player1",
       "kind": "Truck",
-      "direction": null
+      "direction": "East"
     },
     {
       "id": 3,
@@ -1317,7 +1317,7 @@
       },
       "playerNumber": "Player1",
       "kind": "Truck",
-      "direction": null
+      "direction": "East"
     },
     {
       "id": 8,
@@ -1357,7 +1357,7 @@
       },
       "playerNumber": "Player2",
       "kind": "Truck",
-      "direction": null
+      "direction": "West"
     },
     {
       "id": 12,
@@ -1407,7 +1407,7 @@
       },
       "playerNumber": "Player2",
       "kind": "Truck",
-      "direction": null
+      "direction": "West"
     },
     {
       "id": 17,

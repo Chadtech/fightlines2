@@ -15,6 +15,7 @@ generate-api:
 
 sprites:
 	npm run build-sprites
+	node tools/build-army-truck-atlases.cjs
 
 combat-theater-calibrations:
 	node tools/build-combat-theater-calibrations.cjs

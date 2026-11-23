@@ -14,7 +14,12 @@ use crate::{
     map_definition::NamedMap,
     map_editor,
     map_id::MapId,
-    match_making, matchmaking_sms,
+    match_making,
+    matchmaking_data::{
+        MatchmakingChatInput, MatchmakingModerationAction, MatchmakingModerationHistory,
+        MatchmakingRoom, MatchmakingTextAlert,
+    },
+    matchmaking_sms,
     planning_error::{self, PlanningErrorBatchInput, PlanningErrorPage},
     player::Controller,
     player_number::PlayerNumber,
@@ -169,6 +174,19 @@ impl Query {
         match_making::get(context)
     }
 
+    fn matchmaking_room(context: &Context, ticket: String) -> FieldResult<MatchmakingRoom> {
+        match_making::room(context, ticket)
+    }
+
+    fn matchmaking_text_alert(context: &Context) -> FieldResult<MatchmakingTextAlert> {
+        match_making::text_alert(context)
+    }
+
+    fn admin_matchmaking_chat(context: &Context) -> FieldResult<MatchmakingModerationHistory> {
+        context.require_admin()?;
+        context.store.matchmaking_data.moderation()
+    }
+
     fn admin_planning_errors(
         context: &Context,
         #[graphql(default = 0)] offset: i32,
@@ -315,6 +333,50 @@ impl Mutation {
         match_making::leave(context, ticket)
     }
 
+    fn match_against_ai(context: &Context, ticket: String) -> FieldResult<match_making::Snapshot> {
+        context.admit(Operation::JoinMatchMaking)?;
+        match_making::match_ai(context, ticket)
+    }
+
+    fn send_matchmaking_chat(
+        context: &Context,
+        input: MatchmakingChatInput,
+    ) -> FieldResult<MatchmakingRoom> {
+        context.admit(Operation::SendChat)?;
+        match_making::send_chat(context, input)
+    }
+
+    fn request_matchmaking_text_alert_code(
+        context: &Context,
+        ticket: String,
+        phone: String,
+    ) -> FieldResult<MatchmakingTextAlert> {
+        context.admit(Operation::MatchmakingTextAlert)?;
+        match_making::request_text_alert_code(context, ticket, phone)
+    }
+
+    fn confirm_matchmaking_text_alert(
+        context: &Context,
+        code: String,
+    ) -> FieldResult<MatchmakingTextAlert> {
+        context.admit(Operation::ConfirmMatchmakingTextAlert)?;
+        match_making::confirm_text_alert(context, code)
+    }
+
+    fn clear_matchmaking_text_alert(context: &Context) -> FieldResult<MatchmakingTextAlert> {
+        // Players can cancel even after exhausting their signup budget.
+        match_making::clear_text_alert(context)
+    }
+
+    fn admin_moderate_matchmaking_chat(
+        context: &Context,
+        id: String,
+        action: MatchmakingModerationAction,
+    ) -> FieldResult<MatchmakingModerationHistory> {
+        context.require_admin()?;
+        context.store.matchmaking_data.moderate(&id, action)
+    }
+
     fn submit_feedback(context: &Context, text: String) -> FieldResult<bool> {
         context.admit(Operation::SubmitFeedback)?;
         feedback::submit(context, &text)
@@ -375,6 +437,10 @@ impl Mutation {
         thumbnail: Option<String>,
     ) -> FieldResult<NamedMap> {
         map_editor::save_map(context, map_type, definition, thumbnail)
+    }
+
+    fn delete_map(context: &Context, map_type: MapId) -> FieldResult<MapId> {
+        map_editor::delete_map(context, map_type)
     }
 
     fn create_lobby(context: &Context, name: String, lobby_name: String) -> FieldResult<Snapshot> {
@@ -675,7 +741,7 @@ mod tests {
     use super::*;
     use crate::{
         map::MapTheme,
-        map_definition::{MapDefinition, MapReleaseStatus},
+        map_definition::MapReleaseStatus,
         map_id,
         player_number::PlayerNumber,
         test_support::{FixtureValue, TestResult},
@@ -685,6 +751,58 @@ mod tests {
     use serde_json::{Value, json};
 
     const FIELDS: &str = "id name mapType players { name isHost } isHost isMember gameUrl";
+
+    #[actix_web::test]
+    async fn exhausted_text_alert_signup_budget_still_allows_cancellation() -> TestResult<()> {
+        let environment = Environment::Production;
+        let session = SessionToken::from_token("text-alert-test".into());
+        let store = Store::new(crate::seed::Seed::new([52; 32]));
+        let data = &store.matchmaking_data;
+        let phone = matchmaking_sms::PhoneNumber::parse("+12025550100").fixture()?;
+        let code = matchmaking_sms::VerificationCode::parse("123456").fixture()?;
+        data.request_code(
+            &session.matchmaking_key(),
+            &phone,
+            &code.digest(&session).fixture()?,
+        )
+        .fixture()?;
+        data.confirm_code(&session, &code).fixture()?;
+
+        let app = test::init_service(
+            App::new()
+                .app_data(web::Data::new(store))
+                .app_data(web::Data::new(endpoint(environment)))
+                .route("/graphql", web::post().to(handle)),
+        )
+        .await;
+        let request = |query: &str| {
+            test::TestRequest::post()
+                .uri("/graphql")
+                .cookie(session.cookie(environment))
+                .set_json(json!({ "query": query }))
+                .to_request()
+        };
+        let signup = "mutation {
+            requestMatchmakingTextAlertCode(ticket: \"unused\", phone: \"\") { status }
+        }";
+        for _ in 0..4 {
+            let body: Value = test::call_and_read_body_json(&app, request(signup)).await;
+            assert_eq!(body["errors"][0]["message"], "text alerts are unavailable.");
+        }
+        let body: Value = test::call_and_read_body_json(&app, request(signup)).await;
+        assert_eq!(body["errors"][0]["extensions"]["code"], "RATE_LIMITED");
+
+        let body: Value = test::call_and_read_body_json(
+            &app,
+            request("mutation { clearMatchmakingTextAlert { status } }"),
+        )
+        .await;
+        assert_eq!(
+            body["data"]["clearMatchmakingTextAlert"]["status"], "UNAVAILABLE",
+            "{body}"
+        );
+        Ok(())
+    }
 
     #[actix_web::test]
     async fn public_write_limits_count_aliases_and_requests_without_cookies() -> TestResult<()> {
@@ -1067,7 +1185,6 @@ mod tests {
         let options: Vec<MapId> = map_id::options().fixture()?;
         let expected: juniper::InputValue = juniper::ToInputValue::to_input_value(&options);
         assert_eq!(body["data"]["mapOptions"], serde_json::to_value(expected)?);
-        assert!(options.contains(&MapId::default()));
         let values = body["data"]["mapOptions"].as_array().fixture()?;
         assert_eq!(body["data"]["__type"]["kind"], "SCALAR");
         for value in values {
@@ -1266,7 +1383,7 @@ mod tests {
                 }};
             }
             let (created, host) = execute!(
-                "mutation { createLobby(name: \"Archive host\", lobbyName: \"Archive test\") { id } }",
+                "mutation { createLobby(name: \"Archive host\", lobbyName: \"Archive test\") { id mapType } }",
                 None
             );
             let id = created["data"]["createLobby"]["id"].as_str().fixture()?;
@@ -1309,7 +1426,10 @@ mod tests {
                 initial["event"]["data"]["players"][0]["name"],
                 "Archive host"
             );
-            let source = MapId::default().scenario().fixture()?;
+            let map_type = created["data"]["createLobby"]["mapType"]
+                .as_str()
+                .fixture()?;
+            let source = MapId::parse(map_type.into())?.scenario().fixture()?;
             let orders = |player| -> TestResult<String> {
                 source
                     .units
@@ -1437,7 +1557,7 @@ mod tests {
                         }};
                     }
                     let (created, host) = execute!(
-                        "mutation { createLobby(name: \"Host\", lobbyName: \"Resign test\") { id } }",
+                        "mutation { createLobby(name: \"Host\", lobbyName: \"Resign test\") { id mapType } }",
                         None
                     );
                     let id = created["data"]["createLobby"]["id"].as_str().fixture()?;
@@ -1480,7 +1600,10 @@ mod tests {
                         } else {
                             PlayerNumber::Player1
                         };
-                        let orders = MapId::default()
+                        let map_type = created["data"]["createLobby"]["mapType"]
+                            .as_str()
+                            .fixture()?;
+                        let orders = MapId::parse(map_type.into())?
                             .scenario()
                             .fixture()?
                             .units
@@ -1696,6 +1819,11 @@ mod tests {
     #[actix_web::test]
     async fn ai_very_hard_lobby_authorization_and_turns_over_graphql() -> TestResult<()> {
         assert_ai_lobby_authorization_and_turns("AI_VERY_HARD", "ArtillerySpotters").await
+    }
+
+    #[actix_web::test]
+    async fn learned_ai_lobby_authorization_and_turns_over_graphql() -> TestResult<()> {
+        assert_ai_lobby_authorization_and_turns("AI_LEARNED", "Learned").await
     }
 
     async fn assert_ai_lobby_authorization_and_turns(
@@ -1930,10 +2058,13 @@ mod tests {
                     PlayerNumber::Player2 => "PLAYER1",
                 };
                 let (created, host) = execute!(
-                    "mutation { createLobby(name: \"Host\", lobbyName: \"Choose sides\") { id } }",
+                    "mutation { createLobby(name: \"Host\", lobbyName: \"Choose sides\") { id mapType } }",
                     None
                 );
                 let id = created["data"]["createLobby"]["id"].as_str().fixture()?;
+                let map_type = created["data"]["createLobby"]["mapType"]
+                    .as_str()
+                    .fixture()?;
                 let choose = format!(
                     "mutation {{ setLobbySide(id: \"{id}\", playerNumber: {side}) {{ {roster} }} }}"
                 );
@@ -2034,7 +2165,7 @@ mod tests {
                     for query in [
                         format!("mutation {{ startGame(id: \"{id}\") {{ id }} }}"),
                         format!(
-                            "mutation {{ setLobbyMap(id: \"{id}\", mapType: \"supply-point\") {{ id }} }}"
+                            "mutation {{ setLobbyMap(id: \"{id}\", mapType: \"{map_type}\") {{ id }} }}"
                         ),
                         format!(
                             "mutation {{ setLobbyController(id: \"{id}\", controller: {controller}) {{ id }} }}"
@@ -2073,7 +2204,7 @@ mod tests {
                 let game_query = format!(
                     "{{ game(id: \"{id}\") {{ turnNumber submitted opponentSubmitted {roster} visibleTiles {{ x y }} scenario {{ units {{ id playerNumber }} }} lastResolution {{ reports {{ playerNumber }} }} }} }}"
                 );
-                let expected = MapId::default().scenario().fixture()?;
+                let expected = MapId::parse(map_type.into())?.scenario().fixture()?;
                 let (game, _) = execute!(&game_query, host.clone());
                 assert!(game.get("errors").is_none(), "{game}");
                 assert_eq!(game["data"]["game"]["players"][0]["playerNumber"], side);
@@ -2155,6 +2286,11 @@ mod tests {
 
     #[actix_web::test]
     async fn development_game_is_opt_in_and_does_not_replace_identity() -> TestResult<()> {
+        let maps = map_id::options().fixture()?;
+        let scenario = maps.first().fixture()?.scenario().fixture()?;
+        let visible = visibility::visible_tiles(&scenario, PlayerNumber::Player1);
+        let expected = visibility::observed_scenario(&scenario, PlayerNumber::Player1, &visible);
+        let expected_units: Vec<_> = expected.units.iter().map(|unit| unit.id()).collect();
         let query = "{ game(id: \"00000000000000000000000000000000\") { id name isHost players { playerNumber isYou } movementRules { kind budget terrainCosts { terrain cost } } visibleTiles { x y } scenario { units { id playerNumber } buildings { position { x y } } } } }";
         for development in [false, true] {
             let seed = crate::seed::Seed::new([7; 32]);
@@ -2193,16 +2329,18 @@ mod tests {
                     assert_eq!(game["players"][0]["isYou"], true);
                     assert_eq!(game["players"][1]["playerNumber"], "PLAYER2");
                     assert_eq!(game["players"][1]["isYou"], false);
-                    assert_eq!(game["scenario"]["units"].as_array().fixture()?.len(), 8);
-                    assert!(
-                        game["scenario"]["units"]
-                            .as_array()
-                            .fixture()?
-                            .iter()
-                            .all(|unit| unit["playerNumber"] == "PLAYER1")
-                    );
+                    let unit_ids: Vec<_> = game["scenario"]["units"]
+                        .as_array()
+                        .fixture()?
+                        .iter()
+                        .map(|unit| unit["id"].as_str().fixture())
+                        .collect::<TestResult<_>>()?;
+                    assert_eq!(unit_ids, expected_units);
                     assert!(!game["visibleTiles"].as_array().fixture()?.is_empty());
-                    assert_eq!(game["scenario"]["buildings"].as_array().fixture()?.len(), 3);
+                    assert_eq!(
+                        game["scenario"]["buildings"].as_array().fixture()?.len(),
+                        expected.buildings.len()
+                    );
                 } else {
                     assert!(body["errors"].is_array());
                 }
@@ -2338,10 +2476,13 @@ mod tests {
                 .contains("full")
         );
         assert!(cookie.is_none());
+        let maps = map_id::options().fixture()?;
+        let map = maps.first().fixture()?;
+        let map_type = map.as_str();
+        assert_eq!(created["data"]["createLobby"]["mapType"], map_type);
         let set_map = format!(
-            "mutation {{ setLobbyMap(id: \"{id}\", mapType: \"supply-point\") {{ {FIELDS} }} }}"
+            "mutation {{ setLobbyMap(id: \"{id}\", mapType: \"{map_type}\") {{ {FIELDS} }} }}"
         );
-        assert_eq!(created["data"]["createLobby"]["mapType"], "supply-point");
         for identity in [None, Some(guest.clone())] {
             let (denied, _) = execute!(&set_map, identity);
             assert!(
@@ -2352,12 +2493,12 @@ mod tests {
             );
         }
         let (configured, _) = execute!(&set_map, Some(host.clone()));
-        assert_eq!(configured["data"]["setLobbyMap"]["mapType"], "supply-point");
+        assert_eq!(configured["data"]["setLobbyMap"]["mapType"], map_type);
         let (observed, _) = execute!(
             format!("{{ lobby(id: \"{id}\") {{ mapType }} }}"),
             Some(guest.clone())
         );
-        assert_eq!(observed["data"]["lobby"]["mapType"], "supply-point");
+        assert_eq!(observed["data"]["lobby"]["mapType"], map_type);
         let (invalid_map, _) = execute!(
             format!("mutation {{ setLobbyMap(id: \"{id}\", mapType: \"unknown\") {{ id }} }}"),
             Some(host.clone())
@@ -2367,9 +2508,11 @@ mod tests {
             format!("{{ lobby(id: \"{id}\") {{ mapType }} }}"),
             Some(host.clone())
         );
-        assert_eq!(unchanged["data"]["lobby"]["mapType"], "supply-point");
+        assert_eq!(unchanged["data"]["lobby"]["mapType"], map_type);
         let (missing_map, _) = execute!(
-            "mutation { setLobbyMap(id: \"missing\", mapType: \"supply-point\") { id } }",
+            format!(
+                "mutation {{ setLobbyMap(id: \"missing\", mapType: \"{map_type}\") {{ id }} }}"
+            ),
             Some(host.clone())
         );
         assert!(missing_map["errors"].is_array());
@@ -2409,11 +2552,10 @@ mod tests {
         );
         let (member, _) = execute!(&game, Some(guest.clone()));
         assert_eq!(member["data"]["game"]["name"], "Friday Night");
-        assert_eq!(member["data"]["game"]["mapType"], "supply-point");
+        assert_eq!(member["data"]["game"]["mapType"], map_type);
         assert_eq!(member["data"]["game"]["isMember"], true);
         let scenario = &member["data"]["game"]["scenario"];
-        let definition =
-            MapDefinition::parse(include_str!("../maps/supply-point.json")).fixture()?;
+        let definition = map.definition().fixture()?;
         let expected = definition.scenario().fixture()?;
         let expected_theme = match definition.theme {
             MapTheme::GreenForest => "GREEN_FOREST",
@@ -2557,27 +2699,45 @@ mod tests {
         assert_eq!(report["unitsLost"], 0);
         assert_eq!(report["enemyUnitsDestroyed"], 0);
         assert_eq!(report["damageInflicted"], 0);
-        assert_eq!(report["suppliesConsumed"], 32);
+        let own_units: Vec<_> = expected
+            .units
+            .iter()
+            .filter(|unit| unit.player_number() == PlayerNumber::Player2)
+            .collect();
+        let upkeep: i32 = own_units
+            .iter()
+            .map(|unit| unit.supplies().upkeep_per_turn())
+            .sum();
+        assert_eq!(report["suppliesConsumed"], upkeep);
         let frames = resolved["data"]["submitTurn"]["lastResolution"]["frames"]
             .as_array()
             .fixture()?;
         assert_eq!(frames.len(), 2);
         assert!(!frames[0]["visibleTiles"].as_array().fixture()?.is_empty());
-        assert!(
-            frames[0]["units"]
-                .as_array()
-                .fixture()?
-                .iter()
-                .all(|unit| unit["playerNumber"] == "PLAYER2")
-        );
+        let initial_units = scenario["units"].as_array().fixture()?;
+        let frame_units = frames.first().fixture()?["units"].as_array().fixture()?;
+        let unit_ids = |units: &[Value]| -> Vec<Value> {
+            units.iter().map(|unit| unit["id"].clone()).collect()
+        };
+        assert_eq!(unit_ids(frame_units), unit_ids(initial_units));
 
-        assert_eq!(
-            resolved["data"]["submitTurn"]["lastResolution"]["events"]
-                .as_array()
-                .fixture()?
-                .len(),
-            8
-        );
+        let events = resolved["data"]["submitTurn"]["lastResolution"]["events"]
+            .as_array()
+            .fixture()?;
+        for unit in own_units {
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|event| event["unitId"] == unit.id())
+                    .count(),
+                1
+            );
+        }
+        assert!(events.iter().all(|event| {
+            initial_units
+                .iter()
+                .any(|unit| unit["id"] == event["unitId"])
+        }));
         let (stale, _) = execute!(submit("PLAYER1")?, Some(host));
         assert!(stale["errors"].is_array());
         let old = test::TestRequest::get().uri("/api/health").to_request();

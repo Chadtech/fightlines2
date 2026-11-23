@@ -6,6 +6,7 @@ module Api.Mutation exposing (..)
 
 import Api.Enum.Controller
 import Api.Enum.InactivityRenewalReason
+import Api.Enum.MatchmakingModerationAction
 import Api.Enum.PlayerNumber
 import Api.Enum.SessionStatus
 import Api.Enum.UnitKind
@@ -79,6 +80,77 @@ leaveMatchMaking :
     -> SelectionSet decodesTo RootMutation
 leaveMatchMaking requiredArgs____ object____ =
     Object.selectionForCompositeField "leaveMatchMaking" [ Argument.required "ticket" requiredArgs____.ticket Encode.string ] object____ Basics.identity
+
+
+type alias MatchAgainstAiRequiredArguments =
+    { ticket : String }
+
+
+matchAgainstAi :
+    MatchAgainstAiRequiredArguments
+    -> SelectionSet decodesTo Api.Union.MatchMakingSnapshot
+    -> SelectionSet decodesTo RootMutation
+matchAgainstAi requiredArgs____ object____ =
+    Object.selectionForCompositeField "matchAgainstAi" [ Argument.required "ticket" requiredArgs____.ticket Encode.string ] object____ Basics.identity
+
+
+type alias SendMatchmakingChatRequiredArguments =
+    { input : Api.InputObject.MatchmakingChatInput }
+
+
+sendMatchmakingChat :
+    SendMatchmakingChatRequiredArguments
+    -> SelectionSet decodesTo Api.Object.MatchmakingRoom
+    -> SelectionSet decodesTo RootMutation
+sendMatchmakingChat requiredArgs____ object____ =
+    Object.selectionForCompositeField "sendMatchmakingChat" [ Argument.required "input" requiredArgs____.input Api.InputObject.encodeMatchmakingChatInput ] object____ Basics.identity
+
+
+type alias RequestMatchmakingTextAlertCodeRequiredArguments =
+    { ticket : String
+    , phone : String
+    }
+
+
+requestMatchmakingTextAlertCode :
+    RequestMatchmakingTextAlertCodeRequiredArguments
+    -> SelectionSet decodesTo Api.Object.MatchmakingTextAlert
+    -> SelectionSet decodesTo RootMutation
+requestMatchmakingTextAlertCode requiredArgs____ object____ =
+    Object.selectionForCompositeField "requestMatchmakingTextAlertCode" [ Argument.required "ticket" requiredArgs____.ticket Encode.string, Argument.required "phone" requiredArgs____.phone Encode.string ] object____ Basics.identity
+
+
+type alias ConfirmMatchmakingTextAlertRequiredArguments =
+    { code : String }
+
+
+confirmMatchmakingTextAlert :
+    ConfirmMatchmakingTextAlertRequiredArguments
+    -> SelectionSet decodesTo Api.Object.MatchmakingTextAlert
+    -> SelectionSet decodesTo RootMutation
+confirmMatchmakingTextAlert requiredArgs____ object____ =
+    Object.selectionForCompositeField "confirmMatchmakingTextAlert" [ Argument.required "code" requiredArgs____.code Encode.string ] object____ Basics.identity
+
+
+clearMatchmakingTextAlert :
+    SelectionSet decodesTo Api.Object.MatchmakingTextAlert
+    -> SelectionSet decodesTo RootMutation
+clearMatchmakingTextAlert object____ =
+    Object.selectionForCompositeField "clearMatchmakingTextAlert" [] object____ Basics.identity
+
+
+type alias AdminModerateMatchmakingChatRequiredArguments =
+    { id : String
+    , action : Api.Enum.MatchmakingModerationAction.MatchmakingModerationAction
+    }
+
+
+adminModerateMatchmakingChat :
+    AdminModerateMatchmakingChatRequiredArguments
+    -> SelectionSet decodesTo Api.Object.MatchmakingModerationHistory
+    -> SelectionSet decodesTo RootMutation
+adminModerateMatchmakingChat requiredArgs____ object____ =
+    Object.selectionForCompositeField "adminModerateMatchmakingChat" [ Argument.required "id" requiredArgs____.id Encode.string, Argument.required "action" requiredArgs____.action (Encode.enum Api.Enum.MatchmakingModerationAction.toString) ] object____ Basics.identity
 
 
 type alias SubmitFeedbackRequiredArguments =
@@ -220,6 +292,17 @@ saveMap fillInOptionals____ requiredArgs____ object____ =
                 |> List.filterMap Basics.identity
     in
     Object.selectionForCompositeField "saveMap" (optionalArgs____ ++ [ Argument.required "mapType" requiredArgs____.mapType (Api.ScalarCodecs.codecs |> Api.Scalar.unwrapEncoder .codecMapId), Argument.required "definition" requiredArgs____.definition Api.InputObject.encodeMapDefinitionInput ]) object____ Basics.identity
+
+
+type alias DeleteMapRequiredArguments =
+    { mapType : Api.ScalarCodecs.MapId }
+
+
+deleteMap :
+    DeleteMapRequiredArguments
+    -> SelectionSet Api.ScalarCodecs.MapId RootMutation
+deleteMap requiredArgs____ =
+    Object.selectionForField "ScalarCodecs.MapId" "deleteMap" [ Argument.required "mapType" requiredArgs____.mapType (Api.ScalarCodecs.codecs |> Api.Scalar.unwrapEncoder .codecMapId) ] (Api.ScalarCodecs.codecs |> Api.Scalar.unwrapCodecs |> .codecMapId |> .decoder)
 
 
 type alias CreateLobbyRequiredArguments =

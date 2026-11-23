@@ -70,6 +70,8 @@
 !/public/assets/army-infantry-v1/*.png
 !/public/assets/army-tanks-v1/
 !/public/assets/army-tanks-v1/*.png
+!/public/assets/army-trucks-v1/
+!/public/assets/army-trucks-v1/*.png
 !/public/assets/army-tank-firing-v1/
 !/public/assets/army-tank-firing-v1/*.png
 !/public/assets/field-gun-portraits-anime-v1/
@@ -141,6 +143,9 @@
 
 # Private player feedback.
 /feedback/
+
+# Private matchmaking chat and one-time alert state.
+/matchmaking-data/
 
 # Local deployment tools and host configuration.
 /deploy/

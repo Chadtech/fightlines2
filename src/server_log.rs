@@ -1,5 +1,5 @@
 //! Private operational diagnostics, separate from authoritative game archives.
-use crate::app_version;
+use crate::{app_version, match_making::ROOM_CLOSED_CODE};
 use actix_web::{
     Error, HttpMessage, HttpRequest,
     body::MessageBody,
@@ -199,14 +199,13 @@ pub fn graphql_errors(
         Ok((_, errors)) => {
             for error in errors {
                 let field_error = error.error();
-                let internal = field_error
+                let code = field_error
                     .extensions()
                     .as_object_value()
                     .and_then(|object| object.get_field_value("code"))
                     .and_then(Value::as_scalar)
-                    .and_then(ScalarValue::try_as_str)
-                    .is_some_and(|code| code == INTERNAL_ERROR);
-                if internal {
+                    .and_then(ScalarValue::try_as_str);
+                if code == Some(INTERNAL_ERROR) || code == Some(ROOM_CLOSED_CODE) {
                     continue;
                 }
                 // Response paths contain client-chosen aliases. Only log the

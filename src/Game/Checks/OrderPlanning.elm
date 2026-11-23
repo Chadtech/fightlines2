@@ -5496,6 +5496,7 @@ unit id kind location =
     , kind = kind
     , direction = direction
     , destroyed = False
+    , combatFacing = Nothing
     , combatState = Nothing
     , combatRules =
         { range = 1

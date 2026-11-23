@@ -12,6 +12,7 @@ type Msg
     = CopyLink { url : String }
     | GenerateMapThumbnail { htmlId : String, requestId : Int }
     | OpenDialog { htmlId : String }
+    | ReadMatchmakingVisibility { visitId : Int }
     | Audio Audio.Event
     | PreloadImages (List String)
     | SetLocalStorage { key : String, value : Je.Value }
@@ -36,6 +37,11 @@ encode msg =
 
         OpenDialog dialog ->
             Encode.openDialog dialog
+
+        ReadMatchmakingVisibility { visitId } ->
+            Encode.message "readMatchmakingVisibility"
+                [ ( "visitId", Je.int visitId )
+                ]
 
         Audio audio ->
             Encode.message "audio"

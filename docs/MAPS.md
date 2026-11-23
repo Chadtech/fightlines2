@@ -19,14 +19,14 @@ identified by their filename stems. Add a valid `lowercase-hyphenated-id.json`
 file to add a map without rebuilding the server or frontend.
 Each definition has `"releaseStatus": "Draft"` or `"Released"`; an omitted status
 defaults to `Draft`. Public map lists and new games accept only released maps.
-Crossroads and Winter Front are drafts. Localhost requests with
-`--map-editor` can list, select, and playtest all maps. Remote requests remain
-limited to released maps even when the editor is enabled.
+Localhost requests with `--map-editor` can list, select, and playtest all maps.
+Remote requests remain limited to released maps even when the editor is enabled.
 Released maps with `"matchMaking": true` form the public match making pool.
 The field defaults to false. Match making always excludes drafts, including for
 local editor users, and chooses uniformly from the eligible maps. The current
 pool is Supply Point, Ridgeway, Three Crossings, Convoy Country, Bastion Pass,
-and Frostbend.
+Frostbend, Crescent Bay, Long Meadows, Cedar Clearing, The Millstone,
+The Seam, and Stillevatn.
 In the editor, toggle
 **match making** and save to change a map's eligibility without a rebuild.
 An empty pool prevents new queue entries and games, with an explicit error;
@@ -49,11 +49,12 @@ Broken ridges separate the approaches, with a southern road for flanking and
 supply caches behind the defensive positions. It uses the normal elimination
 victory rules. The layout and forces remain editable in the map editor.
 
-The default supply point scenario is a 17 x 17 map with mirrored starting forces,
-forests, hills, and mountains,
-three neutral supply depots (one near each starting area and one at the exact center), and three infantry,
-one tank, two field guns, and two trucks per player. Player 1 has red units;
-player 2 has blue units. Either participant can control either starting army.
+The default Supply Point scenario is a 17 × 17 map with mirrored starting
+forces, forests, hills, and mountains. Both sides start with a tank behind
+their home supply depot, trucks beside it, and two field guns covering the
+flanks. Three infantry per side face the contested supply depot in the center.
+Player 1 has red units and player 2 has blue units. Either participant can
+control either starting army.
 
 ## Edit maps locally
 
@@ -70,7 +71,8 @@ Choose a map and paint terrain by clicking or dragging. Place starting units for
 either player, choose their facing, and place supply depots, fuel depots, or
 fortresses. Larger brushes, horizontal mirroring, themes, tile sizes, resizing,
 and undo/redo speed up authoring. Mirroring units swaps players and reflects
-east/west facing.
+east/west facing. East and west set a truck's initial sprite orientation.
+North and south use the team's default truck sprite orientation.
 Shrinking a map crops terrain and objects outside the new bounds; undo restores
 them. Drafts survive switching maps within the page, but refresh discards unsaved edits.
 
@@ -107,10 +109,15 @@ choose **draft** or **released**, then **save map** to apply it. New maps start
 as drafts. Unreleasing a map also prevents waiting public lobbies from starting
 it; active games and archived layouts are unaffected.
 
-The `maps`, `createMap`, and `saveMap` operations on `/graphql` are
-disabled unless the server starts with `--map-editor`. Editor requests require
-localhost; saves require a matching Origin. Ordinary `make run` leaves editing
-disabled. See [DEPLOYMENT.md](../DEPLOYMENT.md).
+Choose **delete map** and confirm. For a saved map, this permanently deletes
+its JSON file. For an unsaved new map, it discards the local draft. The editor
+selects another map and requires at least one saved map to remain. Active games
+and replays use their own boards.
+
+The `maps`, `createMap`, `saveMap`, and `deleteMap` operations on `/graphql`
+require the `--map-editor` flag and a localhost connection. Mutations also
+require a matching Origin. Ordinary `make run` leaves editing disabled. See
+[DEPLOYMENT.md](../DEPLOYMENT.md).
 
 ## Editor navigation and fixtures
 
@@ -122,8 +129,13 @@ zoom around the pointer. The controls beneath the canvas zoom out/in, restore
 zoom, arrow keys pan, and Home fits the map outside form fields. Tab and Enter
 activate tiles. Navigation preserves the brush and stays out of undo history.
 All servers read saved map files when starting new games; no rebuild is required.
-Test fixtures also support ASCII
-sketches: `#` is forest, `%` hills, `^` mountains, `~` water, `:` beach,
+
+Rust rule tests use stable layouts in
+[`tests/fixtures/maps/`](../tests/fixtures/maps/), outside the runtime catalog.
+The combined-arms fixture preserves the terrain, unit IDs, and starting order
+that the rule tests expect. Crossroads is a compact fixture for simulating
+AI turns from both sides. Tests with small custom boards can use ASCII
+sketches where `#` is forest, `%` hills, `^` mountains, `~` water, `:` beach,
 and spaces or `.` plain.
 Buildings and units are placed separately. Map files store building placements
 under the `depots` key. The map editor’s GraphQL API uses `buildings`.
@@ -136,9 +148,10 @@ when a map is edited. The files in [`maps/`](../maps/) are the source of truth.
 The released catalog includes **supply point**, **el alamein**, **blood gulch**,
 **sidewinder**, **black forest**, **ridgeway**,
 **three crossings**, **lake of pennsylvania**, **convoy country**, **bastion pass**,
-**frostbend**, and **tobruk**. Crossroads and Winter Front remain available for local
-authoring and playtesting. Each map has its own starting force, with full
-starting resources.
+**frostbend**, **tobruk**, **crescent bay**, **long meadows**, **cedar clearing**,
+**the millstone**, **the seam**, and **stillevatn**. T Island and Winter Front are
+drafts available for local authoring and playtesting. Each map has its own starting
+force, with full starting resources.
 Each `maps/*.json` definition includes a `description` shown with its preview in
 the map library. The editor API preserves this text when saving battlefield edits.
 The catalog below reflects the current map files. Counts are per player;
@@ -151,15 +164,21 @@ asymmetric forces use **red / blue**. All layouts remain editable.
 | Blood Gulch | 25 × 21 | 6 | 1 | 1 | 2 | 10 |
 | Sidewinder | 33 × 29 | 7 | 1 | 3 | 3 | 14 |
 | Black Forest | 33 × 25 | 10 | 1 | 6 | 2 | 19 |
-| Crossroads | 11 × 9 | 2 | 1 | 0 | 1 | 4 |
-| Ridgeway | 15 × 13 | 3 | 1 | 1 | 1 | 6 |
+| Ridgeway | 15 × 13 | 3 | 1 | 2 | 1 | 7 |
 | Three Crossings | 21 × 17 | 3 | 2 | 1 | 2 | 8 |
 | Lake Of Pennsylvania | 40 × 29 | 4 / 6 | 2 / 3 | 2 / 3 | 4 / 3 | 12 / 15 |
 | Convoy Country | 25 × 19 | 3 | 2 | 1 | 2 | 8 |
 | Bastion Pass | 25 × 21 | 5 | 2 | 2 | 2 | 11 |
 | Frostbend | 27 × 21 | 5 | 2 | 3 | 2 | 12 |
 | Tobruk | 29 × 21 | 6 | 5 / 2 | 2 / 3 | 3 / 2 | 16 / 13 |
-| Winter Front | 64 × 64 | 64 | 24 | 16 | 24 | 128 |
+| Crescent Bay | 33 × 25 | 3 | 2 | 3 | 2 | 10 |
+| Long Meadows | 25 × 13 | 3 | 1 | 2 | 2 | 8 |
+| Cedar Clearing | 21 × 15 | 4 | 1 | 2 | 2 | 9 |
+| The Millstone | 23 × 23 | 4 | 1 | 2 | 2 | 9 |
+| The Seam | 21 × 15 | 4 | 1 | 2 | 2 | 9 |
+| Stillevatn | 27 × 19 | 3 | 2 | 2 | 2 | 9 |
+| T Island (draft) | 23 × 21 | 3 | 1 | 1 | 2 | 7 |
+| Winter Front (draft) | 64 × 64 | 64 | 24 | 16 | 24 | 128 |
 
 Opposing formations face toward the battlefield. El Alamein staggers the eastern
 base three tiles south of the western base; several maps use mirrored formations,
@@ -169,6 +188,38 @@ approaches, screened by infantry with guns and trucks behind them. Blood Gulch
 places infantry on the forward flanks, a tank on the central approach, and its
 gun and trucks near the base. Depot squares stay clear.
 
+- **Cedar Clearing** has one supply depot and one fuel depot, both in the
+  central clearing. Trucks approach along an exposed road, while infantry can
+  advance through the woods on either side.
+- **The Millstone** is an alpine ring road with four alternating outposts.
+  Red starts north and south, and blue starts east and west. Each army's tank
+  and supply depot sit opposite its fuel depot. Both posts start with a field
+  gun beside a truck. Fuel convoys pass an opposing post on either road route,
+  while infantry can cross the central massif through four mountain passes.
+- **The Seam** splits two desert valleys with a mountain ridge. Red's tank
+  starts in the north and blue's in the south. Each battery starts across the
+  ridge from its own tank, with a truck beside both field guns. A supply depot
+  sits behind each battery, and a fuel depot sits near each tank. The guns can
+  shell either valley. Infantry can climb the ridge to spot or switch fronts,
+  and vehicles can follow the road around either end.
+- **Long Meadows** is a wide battlefield mirrored left to right. A clear crest
+  in the northern hills gives infantry and field guns good sight, with scattered
+  peaks that leave gaps for vehicles. A dense forest belt in the south breaks
+  sightlines and conceals units. The hills and woods each have a central supply
+  depot, and two fuel depots sit along the open meadow between them. Red starts
+  in the southwest and blue in the southeast, each in a compact formation with
+  two trucks by its rear supply depot.
+- **Crescent Bay**: a green coastline curls around a large bay. The armies
+  start on opposing headlands across a three-tile channel. Infantry lookouts
+  can spot the opposing shore gun at the start. The shore guns are six tiles
+  apart, while vehicles follow the coast around the western bend, with supply
+  and fuel depots along the road.
+- **Stillevatn** has a glacial lake between two snowy shore roads. Staggered
+  supply depots draw convoys along the banks. Pines provide cover for infantry,
+  and a mountain rises from an island in the lake.
+- **T Island** starts the armies at opposite ends of a T-shaped island. A
+  coastal road branches south at the center toward a supply depot, with woods
+  and hills along the approach.
 - **Winter Front**: a vast snowy battlefield with the maximum 256 starting units,
   organized into four combined-arms groups per side. Four broad causeways cross
   a winding river; alpine lakes have both sandy beaches and rocky cliff banks.
@@ -191,11 +242,13 @@ gun and trucks near the base. Depot squares stay clear.
   exposed roads and concealed woodland approaches. A direct east–west highway,
   two road loops, and a central connecting road offer flexible convoy routes.
   Hills overlook the approaches, and forest pockets beside the highway offer
-  ambush positions. The central crossroads has the only forward fuel depot;
-  home supply/fuel depots support both armies, while two supply caches sit in
-  the northern and southern woods. Infantry can infiltrate the woods; tanks and
-  loaded trucks trade fuel, time, and provisions for concealment. Two trucks per
-  side allow fuel deliveries, supply runs, passenger transport, and escorts.
+  ambush positions. The central crossroads has the only forward fuel depot.
+  Home supply depots sit near the highway bends in the northwest and
+  southeast. Each army has a home fuel depot, and two contested supply caches
+  sit in the northern and southern woods. Infantry can infiltrate the woods.
+  Tanks and loaded trucks trade fuel, time, and provisions for concealment.
+  Two trucks per side allow fuel deliveries, supply runs, passenger transport,
+  and escorts.
   Between the northern loop's two corner junctions, the 14 road steps cost a tank
   280 fuel, an empty truck 56, and a full truck 84. Detouring two tiles north,
   across the forest belt, and back south takes 18 steps. The 17 non-road entries
@@ -215,16 +268,12 @@ gun and trucks near the base. Depot squares stay clear.
   conceal the bank approaches, and hills overlook the crossings. Rocky banks
   surround the river, with mirrored beach coves and sandy island corners. Each player
   commands three infantry, two tanks, a field gun, and two trucks.
-- **Ridgeway**: a mirrored green map with three infantry, a tank, a field gun,
-  and a truck per player. Three open east–west approaches pass between wooded
-  ridges, with connecting routes for flanking and hills for scouting and gun
-  positions. Each approach has a neutral supply depot on the center line. Home
-  supply and fuel depots support both armies, for seven neutral depots total.
-- **Crossroads**: a compact, mirrored green map for short introductory matches.
-  Each player commands two infantry, a tank, and a truck. An open central approach
-  leads to a shared supply depot, while small woods offer concealed flank routes
-  and hills offer scouting positions. Each starting area has a supply depot and a
-  fuel depot; all five depots are neutral. There are no field guns.
+- **Ridgeway** is a compact desert map with one S-shaped mountain valley. A
+  continuous road follows the valley between the northeastern and southwestern
+  starting areas. Terrain, depots, and starting forces have 180° rotational
+  symmetry. A neutral supply depot sits at each bend, and each starting area
+  has a supply depot and a fuel depot. Each player has three infantry, one tank,
+  two field guns, and one truck.
 - **El Alamein**: large armored forces face off across open desert divided by a
   broken mountain ridge. Gaps funnel vehicles into exposed approaches, while
   scattered supply and fuel depots reward control of the passes.
@@ -232,8 +281,9 @@ gun and trucks near the base. Depot squares stay clear.
   uneven walls, winding flank shelves, and exaggerated central hill spurs.
   Broad clearings surround both bases, connected by an open middle route.
   Forest patches along the walls provide concealed hiding spots. Two additional
-  neutral depots sit on the northern and southern flanks of the middle field,
-  roughly where the original map's teleporter exits are, for four depots total.
+  supply depots sit on the northern and southern flanks of the middle field,
+  roughly where the original map's teleporter exits are. Each base has supply,
+  fuel, and a fortress.
 - **Sidewinder**: a snowy horseshoe inspired by Halo, hemmed in by mountains.
   A long road follows the southern bend, with a shorter route through the central
   woods. Exposed vehicle routes compete with slower concealed approaches;
@@ -244,12 +294,12 @@ gun and trucks near the base. Depot squares stay clear.
   in the saddle and at the bend, with a fuel depot at the southern tip.
 - **Black Forest**: two irregular clearings separated by thick forest, inspired
   by Age of Empires. Scattered trees and small grass pockets soften sections of the
-  tree line, offering concealed infiltration positions. A single narrow, winding
-  open passage joins them. Four neutral
-  depots per side make eight total; one on each side lies in a separate supply
-  glade reached through a thin woodland neck. Each player has ten infantry, six
-  field guns, two trucks, and one tank. Forest remains traversable for slow
-  concealed flanking; the winding passage is the only continuous open-ground route.
+  tree line, offering concealed infiltration positions. A narrow, winding
+  open passage leads to the central fuel depot. Five supply depots support each
+  side, including one in a separate glade reached through a thin woodland neck.
+  Each player has ten infantry, six field guns, two trucks, and one tank. Forest
+  remains traversable for slow concealed flanking. The winding passage is the
+  only continuous open-ground route.
 
 Map themes (green forest, desert, and snow) change the appearance of ground,
 hills, and forests without changing terrain types, movement costs, or sight.
@@ -257,4 +307,4 @@ El Alamein uses the desert theme; Supply Point and Blood Gulch use
 green forest, as does Black Forest. Sidewinder uses dedicated textured snow ground
 and snowy hill artwork, with brightened, desaturated forests. Ridges use the
 existing traversable hill rules. Supply depots provide finite provision stocks for automatic
-replenishment and explicit crate loading; Crossroads and Ridgeway also have fuel depots.
+replenishment and explicit crate loading; Ridgeway also has fuel depots.

@@ -2,6 +2,7 @@ module ApiRequest exposing
     ( Response
     , errorDetails
     , errorMessage
+    , isMatchmakingRoomClosed
     , mutationRequest
     , queryRequest
     , requiresAdminLogin
@@ -37,21 +38,31 @@ requiresAdminLogin =
 
 hasErrorCode : String -> Graphql.Http.Error response -> Bool
 hasErrorCode code error =
-    let
-        matches : GraphqlError -> Bool
-        matches item =
-            item.details
-                |> Dict.get "extensions"
-                |> Maybe.map (Decode.decodeValue (Decode.field "code" Decode.string))
-                |> Maybe.andThen Result.toMaybe
-                |> (==) (Just code)
-    in
     case error of
         Graphql.Http.GraphqlError _ errors ->
-            List.any matches errors
+            List.any (matchesErrorCode code) errors
 
         _ ->
             False
+
+
+isMatchmakingRoomClosed : Graphql.Http.Error response -> Bool
+isMatchmakingRoomClosed error =
+    case error of
+        Graphql.Http.GraphqlError _ [ roomError ] ->
+            matchesErrorCode "MATCHMAKING_ROOM_CLOSED" roomError
+
+        _ ->
+            False
+
+
+matchesErrorCode : String -> GraphqlError -> Bool
+matchesErrorCode code item =
+    item.details
+        |> Dict.get "extensions"
+        |> Maybe.map (Decode.decodeValue (Decode.field "code" Decode.string))
+        |> Maybe.andThen Result.toMaybe
+        |> (==) (Just code)
 
 
 request : (String -> SelectionSet response scope -> Graphql.Http.Request response) -> SelectionSet response scope -> Graphql.Http.Request response

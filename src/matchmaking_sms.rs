@@ -1,6 +1,8 @@
-//! Operator-only SMS alerts for a newly waiting player.
-use juniper::FieldError;
-use serde::Deserialize;
+//! Server-side Textbelt delivery for operator and one-time player alerts.
+use crate::{server_log, session_token::SessionToken};
+use blake2::{Blake2s256, Blake2sMac256, Digest, digest::Mac};
+use juniper::{FieldError, FieldResult};
+use serde::{Deserialize, Serialize};
 use std::{
     env,
     io::{self, Write},
@@ -12,12 +14,119 @@ use std::{
 
 const RECIPIENT: &str = "FIGHTLINES_MATCHMAKING_SMS_PHONE";
 const API_KEY: &str = "FIGHTLINES_TEXTBELT_KEY";
+const PLAYER_API_KEY: &str = "FIGHTLINES_MATCHMAKING_PLAYER_SMS_KEY";
 const COOLDOWN: Duration = Duration::from_secs(10);
 
 pub struct Alerts {
     phone: String,
     key: String,
     last_attempt: Mutex<Option<Instant>>,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct PhoneNumber(String);
+
+impl PhoneNumber {
+    pub(crate) fn parse(input: &str) -> FieldResult<Self> {
+        let number: String = input
+            .trim()
+            .chars()
+            .filter(|character| !matches!(character, ' ' | '-' | '(' | ')' | '.'))
+            .collect();
+        let digits = number.strip_prefix('+').unwrap_or("");
+        if !(7..=15).contains(&digits.len())
+            || digits.starts_with('0')
+            || !digits.bytes().all(|digit| digit.is_ascii_digit())
+        {
+            return Err("enter a cell phone number with + and its country code.".into());
+        }
+        Ok(Self(number))
+    }
+
+    pub(crate) fn key(&self) -> String {
+        format!("{:x}", Blake2s256::digest(self.0.as_bytes()))
+    }
+}
+
+pub(crate) struct VerificationCode(String);
+
+// The code is authenticated with a key derived from the private session
+// credential. The state file alone cannot be used to recover a six-digit code.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct CodeDigest([u8; 32]);
+
+impl VerificationCode {
+    pub(crate) fn generate() -> Self {
+        Self(format!("{:06}", rand::random_range(0..1_000_000)))
+    }
+
+    pub(crate) fn parse(input: &str) -> FieldResult<Self> {
+        let code = input.trim();
+        if code.len() != 6 || !code.bytes().all(|digit| digit.is_ascii_digit()) {
+            return Err("enter the six-digit code from your text.".into());
+        }
+        Ok(Self(code.into()))
+    }
+
+    pub(crate) fn digest(&self, session: &SessionToken) -> FieldResult<CodeDigest> {
+        Ok(CodeDigest(
+            self.mac(session)?.finalize().into_bytes().into(),
+        ))
+    }
+
+    pub(crate) fn matches(&self, session: &SessionToken, digest: &CodeDigest) -> FieldResult<bool> {
+        Ok(self.mac(session)?.verify_slice(&digest.0).is_ok())
+    }
+
+    fn mac(&self, session: &SessionToken) -> FieldResult<Blake2sMac256> {
+        let mut mac = Blake2sMac256::new_from_slice(&session.matchmaking_code_key())
+            .map_err(|_| server_log::internal_error("could not verify the matchmaking code."))?;
+        mac.update(self.0.as_bytes());
+        Ok(mac)
+    }
+}
+
+pub(crate) struct PlayerAlerts {
+    key: String,
+}
+
+impl PlayerAlerts {
+    pub(crate) fn load() -> io::Result<Option<Self>> {
+        match env::var(PLAYER_API_KEY) {
+            Ok(key) if !key.trim().is_empty() => Ok(Some(Self { key })),
+            Err(env::VarError::NotPresent) => Ok(None),
+            _ => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "FIGHTLINES_MATCHMAKING_PLAYER_SMS_KEY must be nonempty UTF-8",
+            )),
+        }
+    }
+
+    pub(crate) fn deliver(&self, phone: &PhoneNumber) {
+        if let Err(error) = send(
+            &phone.0,
+            &self.key,
+            "FightLines: someone joined matchmaking. Open FightLines and choose match making to look for a game.",
+        ) {
+            log_failure(error);
+        }
+    }
+
+    pub(crate) fn send_code(
+        &self,
+        phone: &PhoneNumber,
+        code: &VerificationCode,
+    ) -> Result<(), Error> {
+        let message = format!(
+            "FightLines: your matchmaking verification code is {}. It expires in 10 minutes. Ignore this text if you did not request it.",
+            code.0,
+        );
+        let result = send(&phone.0, &self.key, &message);
+        if let Err(error) = result {
+            log_failure(error);
+        }
+        result
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,45 +220,49 @@ impl Alerts {
     }
 
     fn send(&self, message: &str) -> Result<(), Error> {
-        let body = serde_json::to_vec(&serde_json::json!({
-            "phone": self.phone,
-            "key": self.key,
-            "sender": "FightLines",
-            "message": message,
-        }))
-        .map_err(|_| Error::Transport)?;
-        // curl is already installed on the deployment host. Pass the private
-        // fields through stdin so they never appear in the process arguments.
-        let mut child = Command::new("curl")
-            .args([
-                "--disable",
-                "--silent",
-                "--fail",
-                "--max-time",
-                "5",
-                "--header",
-                "Content-Type: application/json",
-                "--data-binary",
-                "@-",
-                "https://textbelt.com/text",
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| Error::Transport)?;
-        let written = child
-            .stdin
-            .take()
-            .ok_or(Error::Transport)
-            .and_then(|mut stdin| stdin.write_all(&body).map_err(|_| Error::Transport));
-        let output = child.wait_with_output().map_err(|_| Error::Transport)?;
-        written?;
-        if !output.status.success() {
-            return Err(Error::Transport);
-        }
-        textbelt_result(&output.stdout)
+        send(&self.phone, &self.key, message)
     }
+}
+
+fn send(phone: &str, key: &str, message: &str) -> Result<(), Error> {
+    let body = serde_json::to_vec(&serde_json::json!({
+        "phone": phone,
+        "key": key,
+        "sender": "FightLines",
+        "message": message,
+    }))
+    .map_err(|_| Error::Transport)?;
+    // curl is already installed on the deployment host. Pass the private
+    // fields through stdin so they never appear in the process arguments.
+    let mut child = Command::new("curl")
+        .args([
+            "--disable",
+            "--silent",
+            "--fail",
+            "--max-time",
+            "5",
+            "--header",
+            "Content-Type: application/json",
+            "--data-binary",
+            "@-",
+            "https://textbelt.com/text",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| Error::Transport)?;
+    let written = child
+        .stdin
+        .take()
+        .ok_or(Error::Transport)
+        .and_then(|mut stdin| stdin.write_all(&body).map_err(|_| Error::Transport));
+    let output = child.wait_with_output().map_err(|_| Error::Transport)?;
+    written?;
+    if !output.status.success() {
+        return Err(Error::Transport);
+    }
+    textbelt_result(&output.stdout)
 }
 
 fn invalid_phone() -> io::Error {

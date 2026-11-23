@@ -1,6 +1,8 @@
 //! Fallible fixture extraction for tests; errors include the source location.
 use std::{error::Error, fmt::Debug, panic::Location};
 
+pub const COMBINED_ARMS_MAP: &str = include_str!("../tests/fixtures/maps/combined-arms.json");
+
 pub type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
 pub trait FixtureValue<T> {

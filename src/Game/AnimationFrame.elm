@@ -1,4 +1,11 @@
-module Game.AnimationFrame exposing (Frame, first, next, unitColumn)
+module Game.AnimationFrame exposing
+    ( Frame
+    , columnAt
+    , first
+    , intervalMs
+    , next
+    , unitColumn
+    )
 
 import Game.UnitId as UnitId exposing (UnitId)
 
@@ -13,6 +20,16 @@ type Frame
 first : Frame
 first =
     First
+
+
+intervalMs : Float
+intervalMs =
+    400
+
+
+columnAt : Float -> Int
+columnAt elapsedMs =
+    modBy 4 (floor (elapsedMs / intervalMs))
 
 
 next : Frame -> Frame

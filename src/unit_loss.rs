@@ -198,9 +198,7 @@ fn with_passengers(direct: Vec<DirectUnitLoss>, units: &[Unit]) -> Vec<UnitLoss>
 
 pub fn combat(shots: &[Shot], units: &[Unit]) -> Vec<UnitLoss> {
     let mut direct = Vec::new();
-    for shot in shots.iter().filter(|shot| {
-        shot.target_health.before.current() > 0 && shot.target_health.after.current() == 0
-    }) {
+    for shot in shots.iter().filter(|shot| shot.target_health.is_lethal()) {
         if direct
             .iter()
             .any(|loss: &DirectUnitLoss| loss.unit().unit_id() == shot.target.unit_id())

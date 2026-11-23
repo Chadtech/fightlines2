@@ -60,6 +60,8 @@ pub struct UnitPlacement {
     #[serde(rename = "playerNumber")]
     pub player_number: PlayerNumber,
     pub kind: UnitKind,
+    /// Starting facing. For trucks this sets sprite orientation only, and
+    /// older maps can omit it to use the team's default.
     pub direction: Option<Direction>,
 }
 
@@ -201,9 +203,7 @@ impl MapDefinition {
                 return Err(invalid("units cannot start on water"));
             }
             match (unit.kind, unit.direction) {
-                (UnitKind::Truck, None) => {}
-                (UnitKind::Truck, Some(_)) => return Err(invalid("trucks have no facing")),
-                (_, Some(_)) => {}
+                (UnitKind::Truck, _) | (_, Some(_)) => {}
                 (_, None) => return Err(invalid("combat units require a facing")),
             }
         }
@@ -229,7 +229,8 @@ mod tests {
     use super::*;
     use crate::{
         map::RoadShape,
-        test_support::{FixtureValue, TestResult},
+        scenario::SpriteFacing,
+        test_support::{COMBINED_ARMS_MAP, FixtureValue, TestResult},
     };
 
     #[test]
@@ -295,8 +296,42 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn starting_trucks_use_authored_facing_for_their_sprites() -> TestResult<()> {
+        let definition = MapDefinition::parse(
+            r#"{
+                "width": 4, "height": 1, "theme": "GreenForest",
+                "features": [], "depots": [],
+                "units": [
+                    {"id": 1, "position": {"x": 0, "y": 0}, "playerNumber": "Player1", "kind": "Truck", "direction": "West"},
+                    {"id": 2, "position": {"x": 1, "y": 0}, "playerNumber": "Player2", "kind": "Truck", "direction": "East"},
+                    {"id": 3, "position": {"x": 2, "y": 0}, "playerNumber": "Player1", "kind": "Truck", "direction": null},
+                    {"id": 4, "position": {"x": 3, "y": 0}, "playerNumber": "Player2", "kind": "Truck"}
+                ]
+            }"#,
+        )
+        .fixture()?;
+        let scenario = definition.scenario().fixture()?;
+        let sprite_facings: Vec<_> = scenario
+            .units
+            .iter()
+            .map(|unit| unit.sprite_facing())
+            .collect();
+        assert_eq!(
+            sprite_facings,
+            [
+                SpriteFacing::Left,
+                SpriteFacing::Right,
+                SpriteFacing::Right,
+                SpriteFacing::Left,
+            ]
+        );
+        assert!(scenario.units.iter().all(|unit| unit.direction().is_none()));
+        Ok(())
+    }
+
     fn definition() -> TestResult<MapDefinition> {
-        MapDefinition::parse(include_str!("../maps/supply-point.json")).fixture()
+        MapDefinition::parse(COMBINED_ARMS_MAP).fixture()
     }
 
     #[test]

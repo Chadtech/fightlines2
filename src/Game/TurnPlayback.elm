@@ -17,8 +17,10 @@ module Game.TurnPlayback exposing
     , cameraPositions
     , collisionInProgress
     , combat
+    , combatFacing
     , continueCombat
     , focusPositions
+    , hasCombatSpotlightCue
     , init
     , initial
     , lossEvent
@@ -58,6 +60,7 @@ import Api.Union
 import Api.Union.DirectUnitLoss as DirectLossApi
 import Api.Union.UnitLoss as LossApi
 import Game.Building as Building exposing (Building)
+import Game.CombatFacing exposing (CombatFacing)
 import Game.CombatHealth as CombatHealth exposing (CombatHealth)
 import Game.Coordinate as Coordinate exposing (Coordinate)
 import Game.Direction as Direction
@@ -122,11 +125,14 @@ type Encounter
 
 {-| One landing scene combines target and building damage while retaining every
 observed firing participant. Concealed origins have no entry in attackers.
+The target retains the full health change, and targetHits retains each shell's
+transition in presentation order.
 -}
 type alias ImpactEncounter =
     { destination : Coordinate
     , attackers : List IndirectImpact.Attacker
     , target : Maybe IndirectImpact.Target
+    , targetHits : List CombatHealth
     , building : Maybe IndirectImpact.BuildingImpact
     }
 
@@ -444,6 +450,38 @@ spotlight playback =
             Nothing
 
 
+hasCombatSpotlightCue : Playback -> Bool
+hasCombatSpotlightCue playback =
+    case playback.presentation of
+        Combat { before, stage } ->
+            case stage of
+                Spotlighting { encounter } ->
+                    isIndirectFire encounter
+                        || (List.length (encounterPositions before encounter) == 2)
+
+                ShowingPanels _ ->
+                    False
+
+        _ ->
+            False
+
+
+isIndirectFire : Encounter -> Bool
+isIndirectFire encounter =
+    case encounter of
+        Exchange exchange ->
+            exchange.kind == CombatKind.IndirectFire
+
+        Impact _ ->
+            True
+
+        Sabotage _ ->
+            False
+
+        Exhaustion _ ->
+            False
+
+
 panels : Playback -> Maybe Panel
 panels playback =
     case playback.presentation of
@@ -591,8 +629,8 @@ displayExchange exchange =
     bothAlive || healthChanged exchange.attackerHealth || healthChanged exchange.targetHealth
 
 
-{-| Impact scenes retain observable targets independently of firing origins.
-Confirmed indirect shots already have their own exchange at the same landing.
+{-| A volley shares one landing scene when its target takes multiple shells or
+the shell also hits a building. A single confirmed hit uses its normal exchange.
 -}
 encounters : FrameTransition -> List Encounter
 encounters frames =
@@ -601,85 +639,173 @@ encounters frames =
         frame =
             frames.next
 
+        indirectShots : List Shot
+        indirectShots =
+            List.filter (\shot -> shot.kind == CombatKind.IndirectFire) frame.shots
+
+        groupedLanding : ImpactEncounter -> Bool
+        groupedLanding impact =
+            (impact.building /= Nothing) || (List.length impact.targetHits > 1)
+
+        coversLanding : Coordinate -> CombatExchange -> Bool
+        coversLanding destination exchange =
+            (Unit.mapPosition exchange.target == Just destination)
+                || (exchange.targetFired && (Unit.mapPosition exchange.attacker == Just destination))
+
         needsImpactScene : ImpactEncounter -> Bool
         needsImpactScene impact =
-            let
-                confirmsLanding : Shot -> Bool
-                confirmsLanding shot =
-                    (shot.kind == CombatKind.IndirectFire)
-                        && (shot.destination == impact.destination)
-            in
-            (impact.building /= Nothing) || not (List.any confirmsLanding frame.shots)
+            groupedLanding impact
+                || not (List.any (\shot -> shot.destination == impact.destination) indirectShots)
+                || List.any (coversLanding impact.destination) groupedExchanges
 
         needsExchange : CombatExchange -> Bool
         needsExchange exchange =
             let
-                sharesBuildingImpact : IndirectImpact -> Bool
-                sharesBuildingImpact impact =
-                    (impact.building /= Nothing) && (Unit.mapPosition exchange.target == Just impact.destination)
-
-                includesBuildingDamage : Bool
-                includesBuildingDamage =
-                    (exchange.kind == CombatKind.IndirectFire) && List.any sharesBuildingImpact frame.indirectImpacts
+                replacesExchange : ImpactEncounter -> Bool
+                replacesExchange impact =
+                    groupedLanding impact && coversLanding impact.destination exchange
             in
-            not includesBuildingDamage
+            (exchange.kind /= CombatKind.IndirectFire) || not (List.any replacesExchange landings)
 
-        unique : IndirectImpact -> List ImpactEncounter -> List ImpactEncounter
-        unique impact impacts =
-            let
-                attackers : List IndirectImpact.Attacker
-                attackers =
-                    impact.attacker |> Maybe.map List.singleton |> Maybe.withDefault []
+        landings : List ImpactEncounter
+        landings =
+            List.foldl recordConfirmedImpact frame.indirectImpacts indirectShots
+                |> List.foldl mergeLanding []
 
-                merge : ImpactEncounter -> ImpactEncounter
-                merge existing =
-                    if existing.destination == impact.destination then
-                        { existing
-                            | attackers = existing.attackers ++ attackers
-                            , target = combineImpactTargets existing.target impact.target
-                            , building =
-                                case ( existing.building, impact.building ) of
-                                    ( Just earlier, Just later ) ->
-                                        Just { earlier | after = later.after }
+        partitioned : ( List CombatExchange, List CombatExchange )
+        partitioned =
+            List.partition needsExchange (exchanges frame)
 
-                                    ( Nothing, later ) ->
-                                        later
-
-                                    ( earlier, Nothing ) ->
-                                        earlier
-                        }
-
-                    else
-                        existing
-            in
-            if List.any (\existing -> existing.destination == impact.destination) impacts then
-                List.map merge impacts
-
-            else
-                impacts
-                    ++ [ { destination = impact.destination
-                         , attackers = attackers
-                         , target = impact.target
-                         , building = impact.building
-                         }
-                       ]
+        ( singleExchanges, groupedExchanges ) =
+            partitioned
 
         combatEncounters : List Encounter
         combatEncounters =
-            exchanges frame
-                |> List.filter needsExchange
-                |> List.map Exchange
+            List.map Exchange singleExchanges
 
         impactEncounters : List Encounter
         impactEncounters =
-            frame.indirectImpacts
-                |> List.foldl unique []
+            landings
                 |> List.filter needsImpactScene
                 |> List.map Impact
     in
     orderEncounters frame (combatEncounters ++ impactEncounters)
         ++ sabotageEncounters frames
         ++ exhaustionEncounters frames.next
+
+
+{-| A projected shell and its confirmed shot describe the same hit. Some
+recordings only carry the confirmed health transition on the shot itself.
+-}
+recordConfirmedImpact : Shot -> List IndirectImpact -> List IndirectImpact
+recordConfirmedImpact shot impacts =
+    let
+        target : IndirectImpact.Target
+        target =
+            { unit = shot.target, health = shot.targetHealth }
+
+        sameTile : IndirectImpact -> Bool
+        sameTile impact =
+            impact.destination == shot.destination
+
+        sameShooter : IndirectImpact -> Bool
+        sameShooter impact =
+            sameTile impact && (Maybe.map (.unit >> .id) impact.attacker == Just shot.attacker.id)
+
+        restoreTarget : IndirectImpact -> IndirectImpact
+        restoreTarget impact =
+            if sameShooter impact && (impact.target == Nothing) then
+                { impact | target = Just target }
+
+            else
+                impact
+    in
+    if List.any sameShooter impacts then
+        List.map restoreTarget impacts
+
+    else
+        impacts
+            ++ [ { destination = shot.destination
+                 , attacker = Just { unit = shot.attacker, health = shot.attackerHealth.before }
+                 , target = Just target
+                 , building = Nothing
+                 }
+               ]
+
+
+mergeLanding : IndirectImpact -> List ImpactEncounter -> List ImpactEncounter
+mergeLanding impact landings =
+    let
+        attackers : List IndirectImpact.Attacker
+        attackers =
+            impact.attacker |> Maybe.map List.singleton |> Maybe.withDefault []
+
+        targetHits : List CombatHealth
+        targetHits =
+            impact.target |> Maybe.map (.health >> List.singleton) |> Maybe.withDefault []
+
+        sameTile : ImpactEncounter -> Bool
+        sameTile existing =
+            existing.destination == impact.destination
+
+        hitOrder : CombatHealth -> ( Int, Int )
+        hitOrder health =
+            -- Impact records arrive in gun order. Follow the recorded damage
+            -- chain and put a no-damage hit before a drop from the same HP.
+            ( -health.before.current
+            , -health.after.current
+            )
+
+        mergedTargetHits : ImpactEncounter -> List CombatHealth
+        mergedTargetHits existing =
+            case ( existing.target, impact.target ) of
+                ( Just earlier, Just later ) ->
+                    if earlier.unit.id == later.unit.id then
+                        List.sortBy hitOrder (existing.targetHits ++ targetHits)
+
+                    else
+                        existing.targetHits
+
+                ( Nothing, _ ) ->
+                    targetHits
+
+                ( _, Nothing ) ->
+                    existing.targetHits
+
+        merge : ImpactEncounter -> ImpactEncounter
+        merge existing =
+            if sameTile existing then
+                { existing
+                    | attackers = existing.attackers ++ attackers
+                    , target = combineImpactTargets existing.target impact.target
+                    , targetHits = mergedTargetHits existing
+                    , building =
+                        case ( existing.building, impact.building ) of
+                            ( Just earlier, Just later ) ->
+                                Just { earlier | after = later.after }
+
+                            ( Nothing, later ) ->
+                                later
+
+                            ( earlier, Nothing ) ->
+                                earlier
+                }
+
+            else
+                existing
+    in
+    if List.any sameTile landings then
+        List.map merge landings
+
+    else
+        landings
+            ++ [ { destination = impact.destination
+                 , attackers = attackers
+                 , target = impact.target
+                 , targetHits = targetHits
+                 , building = impact.building
+                 }
+               ]
 
 
 sabotageEncounters : FrameTransition -> List Encounter
@@ -837,7 +963,7 @@ beginFrame before prepared =
     let
         revealed : Frame
         revealed =
-            revealDirectShooters before prepared.current.frame
+            revealShooters before prepared.current.frame
 
         frames : FrameTransition
         frames =
@@ -877,19 +1003,29 @@ beginFrame before prepared =
 Only promote shooters present in the server-projected battlefield. Other portraits
 and newly sighted units cannot disclose their positions through an encounter.
 -}
-revealDirectShooters : Frame -> Frame -> Frame
-revealDirectShooters before volley =
+revealShooters : Frame -> Frame -> Frame
+revealShooters before volley =
     let
         reveal : Shot -> Frame -> Frame
         reveal shot frame =
             let
-                projected : Bool
+                projected : Maybe Unit
                 projected =
-                    List.any (\unit -> unit.id == shot.attacker.id) volley.units
+                    ListUtil.find (\unit -> unit.id == shot.attacker.id) volley.units
 
                 alreadyVisible : Bool
                 alreadyVisible =
                     List.any (\unit -> unit.id == shot.attacker.id) frame.units
+
+                lethalEnemyHit : Bool
+                lethalEnemyHit =
+                    (shot.attacker.playerNumber /= shot.target.playerNumber)
+                        && (shot.targetHealth.before.current > 0)
+                        && (shot.targetHealth.after.current == 0)
+
+                firingReveals : Bool
+                firingReveals =
+                    (shot.kind /= CombatKind.IndirectFire) || lethalEnemyHit
 
                 visibleTiles : List Coordinate
                 visibleTiles =
@@ -899,14 +1035,24 @@ revealDirectShooters before volley =
                     else
                         shot.origin :: frame.visibleTiles
             in
-            if (shot.kind == CombatKind.IndirectFire) || not projected || alreadyVisible then
+            if not firingReveals || alreadyVisible then
                 frame
 
             else
-                { frame
-                    | units = frame.units ++ [ shot.attacker ]
-                    , visibleTiles = visibleTiles
-                }
+                case projected of
+                    Just observed ->
+                        let
+                            attacker : Unit
+                            attacker =
+                                shot.attacker
+                        in
+                        { frame
+                            | units = frame.units ++ [ { attacker | combatFacing = observed.combatFacing } ]
+                            , visibleTiles = visibleTiles
+                        }
+
+                    Nothing ->
+                        frame
     in
     List.foldl reveal before volley.shots
 
@@ -1414,7 +1560,16 @@ tickCombat delta focus playback =
         stage =
             case focus.stage of
                 Spotlighting spotlightState ->
-                    if spotlightState.elapsed + delta >= 300 then
+                    let
+                        durationMs : Float
+                        durationMs =
+                            if isIndirectFire spotlightState.encounter then
+                                500
+
+                            else
+                                300
+                    in
+                    if spotlightState.elapsed + delta >= durationMs then
                         ShowingPanels
                             { encounter = spotlightState.encounter
                             , elapsed = 0
@@ -1429,10 +1584,19 @@ tickCombat delta focus playback =
 
                 ShowingPanels panel ->
                     let
+                        extraHitTimeMs : Float
+                        extraHitTimeMs =
+                            case panel.encounter of
+                                Impact impact ->
+                                    2000 * toFloat (max 0 (List.length impact.targetHits - 1))
+
+                                _ ->
+                                    0
+
                         -- Allow staggered unit casualties followed by a building strike and automatic-close pause.
                         elapsed : Float
                         elapsed =
-                            min 6000 (panel.elapsed + delta)
+                            min (6000 + extraHitTimeMs) (panel.elapsed + delta)
                     in
                     if elapsed == panel.elapsed then
                         focus.stage
@@ -1920,6 +2084,51 @@ prepareMovementSegment frames elapsed frame unit =
         findArrival frame frames (elapsedMovement unit.id elapsed)
 
 
+activeMovementSegments : Playback -> List MovementSegment
+activeMovementSegments playback =
+    case playback.presentation of
+        Combat _ ->
+            []
+
+        Deaths _ ->
+            []
+
+        _ ->
+            playback.movement.segments
+
+
+{-| Use the recorded combat front, including changes between tile arrivals.
+Align older recordings that captured the heading from the previous step.
+-}
+combatFacing : Playback -> Unit -> Maybe CombatFacing
+combatFacing playing unit =
+    let
+        segmentDirection : MovementSegment -> Maybe Direction
+        segmentDirection { edge } =
+            Direction.between edge.origin edge.destination
+
+        movementDirection : Maybe Direction
+        movementDirection =
+            activeMovementSegments playing
+                |> ListUtil.find (\segment -> segment.unitId == unit.id)
+                |> Maybe.andThen segmentDirection
+
+        faceMovement : Direction -> CombatFacing -> CombatFacing
+        faceMovement direction facing =
+            if facing.attackMove && not (List.member direction facing.directions) then
+                { facing | directions = [ direction ] }
+
+            else
+                facing
+    in
+    case movementDirection of
+        Just direction ->
+            Maybe.map (faceMovement direction) unit.combatFacing
+
+        Nothing ->
+            unit.combatFacing
+
+
 {-| Each unit uses the whole interval between its own arrivals, including
 intervening arrivals by other units. Exits stop at the visible square's edge.
 -}
@@ -1966,15 +2175,7 @@ movingPositions playback =
                         }
                     }
             in
-            case playing.presentation of
-                Combat _ ->
-                    []
-
-                Deaths _ ->
-                    []
-
-                _ ->
-                    List.map moving playing.movement.segments
+            List.map moving (activeMovementSegments playing)
     in
     Maybe.map positions playback |> Maybe.withDefault []
 

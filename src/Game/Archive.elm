@@ -176,3 +176,6 @@ controllerLabel controller =
 
         RecordedController.ArtillerySpotters ->
             "artillery spotters"
+
+        RecordedController.Learned ->
+            "learned ai"
