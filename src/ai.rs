@@ -6,7 +6,7 @@ use crate::{
     movement,
     player_number::PlayerNumber,
     scenario::{Direction, ResourceKind, Scenario, Unit, UnitKind},
-    turns::{CoordinateInput, UnitOrderInput},
+    turns::{CoordinateInput, Turns, UnitOrderInput},
     visibility,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,14 +14,70 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) mod artillery_spotters;
 mod board;
 pub(crate) mod easy;
-pub(crate) mod hard;
 pub(crate) mod learned;
 mod logistics;
 mod memory;
 pub(crate) use memory::EnemyMemory;
 mod tactics;
 mod transport;
-pub(crate) mod very_hard;
+
+#[derive(Clone, Copy)]
+struct ForecastTurn {
+    number: i32,
+    collision_seed: u64,
+}
+
+impl ForecastTurn {
+    fn simulate(
+        self,
+        scenario: &Scenario,
+        player: PlayerNumber,
+        own_orders: &[UnitOrderInput],
+        enemy_orders: &[UnitOrderInput],
+    ) -> Result<Scenario, &'static str> {
+        let mut board = scenario.clone();
+        let mut turns = Turns::new(self.number, self.collision_seed);
+        turns.submit(&mut board, player, self.number, own_orders.to_vec())?;
+        turns.submit(
+            &mut board,
+            player.opponent(),
+            self.number,
+            enemy_orders.to_vec(),
+        )?;
+        Ok(board)
+    }
+}
+
+fn defensive_orders(
+    scenario: &Scenario,
+    player: PlayerNumber,
+) -> Result<Vec<UnitOrderInput>, &'static str> {
+    scenario
+        .units
+        .iter()
+        .filter(|unit| unit.player_number() != player)
+        .map(|unit| {
+            let origin = scenario
+                .physical_position(unit)
+                .ok_or("the observed enemy has no position.")?;
+            let mut order = hold(unit, origin);
+            if unit.kind() != UnitKind::Truck && unit.carrier_id().is_none() {
+                order.ambush = Some(true);
+                let target = scenario
+                    .units
+                    .iter()
+                    .filter(|other| other.player_number() == player)
+                    .filter_map(Unit::board_position)
+                    .min_by_key(|position| (distance(origin, *position), *position));
+                order.direction = target.map(|position| facing(origin, position));
+                if order.direction.is_none() {
+                    order.direction = unit.direction();
+                }
+            }
+            Ok(order)
+        })
+        .collect()
+}
 
 // A simple advancing response for the tactical search to evaluate against.
 fn advancing_orders(
@@ -138,6 +194,18 @@ fn facing(origin: Coordinate, target: Coordinate) -> Direction {
     }
 }
 
+fn neighbors(position: Coordinate) -> impl Iterator<Item = Coordinate> {
+    [
+        (position.x() - 1, position.y()),
+        (position.x() + 1, position.y()),
+        (position.x(), position.y() - 1),
+        (position.x(), position.y() + 1),
+    ]
+    .into_iter()
+    .filter(|(x, y)| *x >= 0 && *y >= 0)
+    .map(|(x, y)| Coordinate::new(x as u16, y as u16))
+}
+
 fn resource_target(scenario: &Scenario, unit: &Unit, origin: Coordinate) -> Option<Coordinate> {
     let kind = if unit.supplies().current() < unit.supplies().maximum() / 2 {
         ResourceKind::Supply
@@ -184,6 +252,121 @@ fn objective(scenario: &Scenario, origin: Coordinate) -> Coordinate {
         .unwrap_or(center)
 }
 
+fn non_supply_target(scenario: &Scenario, unit: &Unit, origin: Coordinate) -> Coordinate {
+    if unit.kind() != UnitKind::Truck
+        && let Some(target) = scenario
+            .units
+            .iter()
+            .filter(|other| other.player_number() != unit.player_number())
+            .filter_map(Unit::board_position)
+            .min_by_key(|position| (distance(origin, *position), *position))
+    {
+        return target;
+    }
+    let center = objective(scenario, origin);
+    // Keep one infantry guarding the central supply point; other combat units
+    // scout the opposing half instead of all camping there. Goals depend on the
+    // public map geometry and assigned side, never hidden starting positions.
+    let guard = scenario.units.iter().find(|other| {
+        other.player_number() == unit.player_number() && other.kind() == UnitKind::Infantry
+    });
+    if guard.is_none_or(|guard| guard.unit_id() != unit.unit_id()) && unit.kind() != UnitKind::Truck
+    {
+        Coordinate::new(
+            match unit.player_number() {
+                PlayerNumber::Player1 => (scenario.map.width() * 3 / 4) as u16,
+                PlayerNumber::Player2 => (scenario.map.width() / 4) as u16,
+            },
+            (scenario.map.height() / 2) as u16,
+        )
+    } else {
+        center
+    }
+}
+
+/// Remaining terrain movement cost in half-points. Occupancy is handled by
+/// route generation and the resolver, so a temporary ally cannot erase a goal.
+struct StrategicGoal {
+    target: Coordinate,
+    costs: BTreeMap<Coordinate, i32>,
+}
+
+impl StrategicGoal {
+    fn new(
+        scenario: &Scenario,
+        unit: &Unit,
+        target: Coordinate,
+        desired_distance: i32,
+    ) -> Result<Self, &'static str> {
+        let origin = unit
+            .board_position()
+            .ok_or("the AI mover is not on the map.")?;
+        let rule = movement::rules()
+            .into_iter()
+            .find(|rule| rule.kind == unit.kind())
+            .ok_or("the AI unit has no movement rule.")?;
+        let entry_cost = |position| {
+            scenario.map.tile_at(position).and_then(|terrain| {
+                rule.terrain_costs
+                    .iter()
+                    .find(|entry| entry.terrain == terrain && entry.cost > 0)
+                    .map(|entry| entry.cost)
+            })
+        };
+        let mut reachable = BTreeSet::from([origin]);
+        let mut pending = vec![origin];
+        while let Some(position) = pending.pop() {
+            for next in neighbors(position) {
+                if entry_cost(next).is_some() && reachable.insert(next) {
+                    pending.push(next);
+                }
+            }
+        }
+        // Authored scout coordinates (or enemies) can lie on impassable terrain
+        // or another island. Aim for the closest tiles in our terrain component.
+        let closest = reachable
+            .iter()
+            .map(|position| distance(*position, target))
+            .min()
+            .ok_or("the AI goal has no reachable terrain.")?;
+        // Depot adjacency and artillery standoff are geometric ranges. Search
+        // to that region, rather than subtracting a range from terrain costs.
+        let arrival_distance = desired_distance.max(closest);
+        let mut costs: BTreeMap<_, _> = reachable
+            .iter()
+            .filter(|position| distance(**position, target) <= arrival_distance)
+            .map(|position| (*position, 0))
+            .collect();
+        let mut pending: BTreeSet<_> = costs.keys().map(|position| (0, *position)).collect();
+        while let Some((cost, position)) = pending.pop_first() {
+            if costs.get(&position) != Some(&cost) {
+                continue;
+            }
+            // Reverse search pays entry into the current tile, not the tile
+            // preceding it. This matters at forest and mountain boundaries.
+            let step = entry_cost(position).ok_or("the AI goal is on impassable terrain.")?;
+            for previous in neighbors(position) {
+                if !reachable.contains(&previous) {
+                    continue;
+                }
+                let total = cost + step;
+                if costs.get(&previous).is_none_or(|known| total < *known) {
+                    costs.insert(previous, total);
+                    pending.insert((total, previous));
+                }
+            }
+        }
+        Ok(Self { target, costs })
+    }
+
+    fn cost(&self, position: Coordinate) -> Result<i32, &'static str> {
+        self.costs
+            .get(&position)
+            .copied()
+            .ok_or("the AI position is outside its goal's terrain component.")
+    }
+}
+
 /// Search beyond this turn's budget so routes can go around forests, mountains
 /// and friendly formations. Take only an affordable prefix of the chosen route.
 fn route(
@@ -202,8 +385,14 @@ struct RouteSearch<'a> {
     unit: &'a Unit,
     attack: bool,
     origin: Coordinate,
-    costs: BTreeMap<Coordinate, i32>,
+    costs: BTreeMap<Coordinate, RouteCost>,
     parents: BTreeMap<Coordinate, Coordinate>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+struct RouteCost {
+    movement: i32,
+    supplies: i32,
 }
 
 impl<'a> RouteSearch<'a> {
@@ -212,6 +401,26 @@ impl<'a> RouteSearch<'a> {
         unit: &'a Unit,
         reserved: &BTreeSet<Coordinate>,
         attack: bool,
+    ) -> Result<Self, &'static str> {
+        Self::search(scenario, unit, reserved, attack, |_, _| 0)
+    }
+
+    fn for_resupply(
+        scenario: &'a Scenario,
+        unit: &'a Unit,
+        reserved: &BTreeSet<Coordinate>,
+    ) -> Result<Self, &'static str> {
+        Self::search(scenario, unit, reserved, false, |from, to| {
+            unit.supplies().movement_cost(&scenario.map, &[from, to])
+        })
+    }
+
+    fn search(
+        scenario: &'a Scenario,
+        unit: &'a Unit,
+        reserved: &BTreeSet<Coordinate>,
+        attack: bool,
+        supply_cost: impl Fn(Coordinate, Coordinate) -> i32,
     ) -> Result<Self, &'static str> {
         let origin = unit
             .board_position()
@@ -227,9 +436,9 @@ impl<'a> RouteSearch<'a> {
             .filter(|other| other.player_number() == unit.player_number() || !attack)
             .filter_map(Unit::board_position)
             .collect();
-        let mut costs = BTreeMap::from([(origin, 0)]);
+        let mut costs = BTreeMap::from([(origin, RouteCost::default())]);
         let mut parents = BTreeMap::new();
-        let mut pending = BTreeSet::from([(0, origin)]);
+        let mut pending = BTreeSet::from([(RouteCost::default(), origin)]);
         while let Some((cost, position)) = pending.pop_first() {
             if costs.get(&position) != Some(&cost) {
                 continue;
@@ -257,7 +466,10 @@ impl<'a> RouteSearch<'a> {
                 else {
                     continue;
                 };
-                let total = cost + entry.cost;
+                let total = RouteCost {
+                    movement: cost.movement + entry.cost,
+                    supplies: cost.supplies + supply_cost(position, next),
+                };
                 if costs.get(&next).is_none_or(|previous| total < *previous) {
                     costs.insert(next, total);
                     parents.insert(next, position);
@@ -282,6 +494,21 @@ impl<'a> RouteSearch<'a> {
             .min_by_key(|(position, cost)| (distance(**position, target), **cost, **position))
             .map(|(position, _)| *position)
             .ok_or("the AI route has no origin.")?;
+        self.affordable_route(destination)
+    }
+
+    fn path_ending_at(
+        &self,
+        destination: Coordinate,
+    ) -> Result<Option<Vec<Coordinate>>, &'static str> {
+        if !self.costs.contains_key(&destination) {
+            return Ok(None);
+        }
+        let path = self.affordable_route(destination)?;
+        Ok((path.last() == Some(&destination)).then_some(path))
+    }
+
+    fn affordable_route(&self, destination: Coordinate) -> Result<Vec<Coordinate>, &'static str> {
         let mut path = vec![destination];
         let mut cursor = destination;
         while cursor != self.origin {
@@ -352,9 +579,91 @@ mod tests {
     use super::*;
     use crate::{
         map::Map,
+        map_definition::MapDefinition,
         test_support::{FixtureValue, TestResult},
-        turns::{self, Turns},
+        turns,
     };
+
+    #[test]
+    fn forecast_uses_live_turn_and_collision_seed() -> TestResult {
+        let scenario = MapDefinition::parse(
+            r#"{
+                "width": 3, "height": 2, "theme": "GreenForest",
+                "features": [], "depots": [],
+                "units": [
+                    {"id": 1, "position": {"x": 0, "y": 0}, "playerNumber": "Player1",
+                        "kind": "Infantry", "direction": "East"},
+                    {"id": 2, "position": {"x": 2, "y": 0}, "playerNumber": "Player2",
+                        "kind": "Infantry", "direction": "West"}
+                ]
+            }"#,
+        )
+        .fixture()?
+        .scenario()
+        .fixture()?;
+        let contested = Coordinate::new(1, 0);
+        let order = |player| -> TestResult<UnitOrderInput> {
+            let unit = scenario
+                .units
+                .iter()
+                .find(|unit| unit.player_number() == player)
+                .fixture()?;
+            let mut order = hold(unit, unit.board_position().fixture()?);
+            order.path.push(coordinate_input(contested));
+            Ok(order)
+        };
+        let player = PlayerNumber::Player1;
+        let own = [order(player)?];
+        let enemy = [order(player.opponent())?];
+        // With this arrival, changing either the turn or the seed changes the winner.
+        for (number, collision_seed, winner) in [
+            (2, 0, PlayerNumber::Player2),
+            (1, 6, PlayerNumber::Player2),
+            (2, 6, PlayerNumber::Player1),
+        ] {
+            let forecast_turn = ForecastTurn {
+                number,
+                collision_seed,
+            };
+            let forecast = forecast_turn.simulate(&scenario, player, &own, &enemy)?;
+            assert_eq!(
+                forecast
+                    .units
+                    .iter()
+                    .find(|unit| unit.board_position() == Some(contested))
+                    .map(Unit::player_number),
+                Some(winner),
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn resupply_route_breaks_movement_cost_ties_by_supplies() -> TestResult {
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
+        let mut infantry = scenario
+            .units
+            .iter()
+            .find(|unit| unit.kind() == UnitKind::Infantry)
+            .fixture()?
+            .clone();
+        let origin = Coordinate::new(1, 1);
+        let destination = Coordinate::new(2, 2);
+        infantry.move_to(origin);
+        infantry.set_supplies_for_test(22);
+        scenario.map = Map::from_ascii("....\n....\n.#..\n.~..").fixture()?;
+        scenario.buildings.clear();
+        scenario.units = vec![infantry];
+
+        let infantry = scenario.units.first().fixture()?;
+        let routes = RouteSearch::for_resupply(&scenario, infantry, &BTreeSet::new())?;
+        // The forest approach takes the same movement points but costs more supplies.
+        assert_eq!(
+            routes.path_ending_at(destination)?,
+            Some(vec![origin, Coordinate::new(2, 1), destination]),
+        );
+        Ok(())
+    }
 
     #[test]
     fn keeps_every_unit_on_its_water_island() -> TestResult {
@@ -389,7 +698,7 @@ mod tests {
                 };
                 unit.move_to(Coordinate::new(x, 0));
             }
-            let inputs = easy::plan(&scenario, PlayerNumber::Player1).fixture()?;
+            let inputs = easy::plan(&scenario, PlayerNumber::Player1, 1, 0).fixture()?;
             let orders = turns::validate(&scenario, PlayerNumber::Player1, inputs).fixture()?;
             assert!(
                 orders
@@ -417,13 +726,13 @@ mod tests {
         let original = turns::validate(
             &scenario,
             PlayerNumber::Player2,
-            easy::plan(&scenario, PlayerNumber::Player2).fixture()?,
+            easy::plan(&scenario, PlayerNumber::Player2, 1, 0).fixture()?,
         )
         .fixture()?;
         let other = turns::validate(
             &changed,
             PlayerNumber::Player2,
-            easy::plan(&changed, PlayerNumber::Player2).fixture()?,
+            easy::plan(&changed, PlayerNumber::Player2, 1, 0).fixture()?,
         )
         .fixture()?;
         assert_eq!(format!("{original:?}"), format!("{other:?}"));
@@ -500,7 +809,7 @@ mod tests {
         let orders = turns::validate(
             &scenario,
             PlayerNumber::Player2,
-            easy::plan(&scenario, PlayerNumber::Player2).fixture()?,
+            easy::plan(&scenario, PlayerNumber::Player2, 1, 0).fixture()?,
         )
         .fixture()?;
         assert!(orders.iter().all(|order| order.path().len() == 1));

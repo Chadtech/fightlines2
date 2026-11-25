@@ -80,11 +80,9 @@ reloads and synchronize across tabs.
   backing blocks screenshots from showing through it. The About dialog uses
   a scrollable reading pane with a portrait and caption, and fixed close
   controls. Its privacy policy is a subsection.
-- Keep standard matchmaking in a centered card with the activity bar, recent
-  match activity, and **cancel**. With **matchmaking room** enabled, keep the
-  queue status, elapsed time, and recent match activity in a headerless
-  card. Align the muted red **leave queue** button to the right of the activity
-  bar. Place matchmaking chat beside it on wider screens and below it on
+- Keep matchmaking queue status, elapsed time, and recent match activity in a
+  headerless card. Align the muted red **leave queue** button to the right of the
+  activity bar. Place matchmaking chat beside it on wider screens and below it on
   narrow screens. At 30 seconds, fade in both wait options together over four
   seconds in reserved space. Honor reduced motion.
   Use tall, full-width **play vs. ai** and **text me** buttons in a

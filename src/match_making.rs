@@ -2,7 +2,7 @@
 //! so a delayed poll or cancellation cannot alter a later visit.
 use crate::{
     deployment::{self, CurrentReleaseLock},
-    game::Game,
+    game::{Game, generate_collision_seed},
     graphql::Context,
     lobby_id::LobbyId,
     lobby_name::LobbyName,
@@ -368,7 +368,7 @@ impl Queue {
             store,
             maps,
             player,
-            PlayerController::Ai(AiOpponent::ScreenedBattery),
+            PlayerController::Ai(AiOpponent::ArtillerySpotters),
             name,
         )?;
         self.matches.insert(session.clone(), found);
@@ -449,6 +449,7 @@ fn create_match(
         map.definition
             .scenario()
             .map_err(|error| error.to_string())?,
+        generate_collision_seed()?,
     );
     store.insert_match(id.clone(), game)?;
     let started = Instant::now();

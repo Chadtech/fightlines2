@@ -122,6 +122,26 @@ Run it before committing and pushing through the workflow below.
 See [the November 2026 AI tournament](AI_TOURNAMENT.md) for the method and
 results behind Artillery Spotters.
 
+### Hard AI training
+
+Hard embeds [the active checkpoint](../src/ai/learned/coordinated-resupply.json)
+and scores the shared planner's forecasts with
+[the learned evaluator](../src/ai/learned.rs). The checkpoint's feature names
+and order must match [the runtime feature extractor](../src/ai/learned/features.rs).
+The evaluator checks the feature layout, neural layer dimensions, and finite
+parameters. After installing a candidate, update the reference scores in the
+evaluator test and run `cargo test --bin fightlines-server ai::learned::`.
+
+The local archive at `output/fightlines-ml/iterative-tournament-2026-11-24/`
+contains the last tournament's frozen engine, `tournament_game.rs` for collecting
+training positions, `warm_start.py` for fitting, and the checkpoints and results.
+These files live outside Git. To start a new campaign, freeze the current engine
+and maps in a separate run directory. The archived `prepare.py` patches an older
+planner revision, so adapt it to the current source and use the active checkpoint
+as the incumbent. Pair games with sides swapped on identical starts and evaluate
+on maps or starting formations held out from fitting. Keep the seeds,
+checkpoints, and per-game results so candidates can be compared again later.
+
 ### Check in workflow
 
 Ask the agent to **check in all changes** to invoke the workflow in
@@ -174,17 +194,11 @@ starts with no enabled features; malformed values also record a diagnostic.
 Open the dev panel with backtick and select **features** to toggle local features.
 Changes persist on this device, including across reloads and other open tabs.
 The **placeholder** flag exercises the switch and storage flow. The retired
-`"mobileLandscape"`, `"ai-difficulty"`, and
-`"tournament-very-hard"` values are ignored when reading preferences.
+`"mobileLandscape"`, `"ai-difficulty"`, `"tournament-very-hard"`, `"learned-ai"`,
+and `"matchmaking-room"` values are ignored when reading preferences.
 
 The **crt battlefield** flag adds stationary scanlines, RGB phosphor stripes,
 and a vignette to the battlefield viewport in live games and archive replays.
-
-The **matchmaking room** flag starts off. It enables the redesigned queue,
-matchmaking chat, the AI fallback, and player text alerts in this browser.
-Matchmaking reads the flag when you open or reload the page. Reloading applies
-the new setting and recovers your current queue visit. Existing text alerts run
-until delivery, expiry, or cancellation.
 
 Army style switches change the current player's tank, truck, and unentrenched
 infantry sprites on the live board, including turn playback. Trucks also use
@@ -196,8 +210,8 @@ The **board tilt** switch pitches the battlefield by 10 degrees in live games
 and replays. It starts off.
 
 The **combat facing** switch starts off. It shows a chevron for a cardinal
-attack move, a triangle from the tile corner to the midpoints of its two sides
-for a diagonal attack move, and a straight edge for a ready unit standing
+attack move, two lines from the tile corner to the midpoints of its forward
+edges for a diagonal attack move, and a straight edge for a ready unit standing
 ground. The markers draw above fog shading, which dims the terrain tint ahead
 of attack movers. While planning or waiting for the opponent, saved friendly
 orders show their opening facing. Other visible units with a facing from the

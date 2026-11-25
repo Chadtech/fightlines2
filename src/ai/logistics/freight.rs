@@ -267,7 +267,7 @@ mod tests {
         logistics::support(&scenario, player, &mut orders)?;
         assert!(orders.first().fixture()?.crate_unloads.is_none());
 
-        logistics::support_with_freight(&scenario, player, &mut orders, true)?;
+        logistics::support_with_freight(&scenario, player, &mut orders, true, None)?;
         let order = orders.first().fixture()?;
         assert_eq!(order.path.len(), 1);
         let unload = order.crate_unloads.as_ref().fixture()?.first().fixture()?;

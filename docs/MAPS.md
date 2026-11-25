@@ -26,7 +26,7 @@ The field defaults to false. Match making always excludes drafts, including for
 local editor users, and chooses uniformly from the eligible maps. The current
 pool is Supply Point, Ridgeway, Three Crossings, Convoy Country, Bastion Pass,
 Frostbend, Crescent Bay, Long Meadows, Cedar Clearing, The Millstone,
-The Seam, and Stillevatn.
+The Seam, Stillevatn, and T Island.
 In the editor, toggle
 **match making** and save to change a map's eligibility without a rebuild.
 An empty pool prevents new queue entries and games, with an explicit error;
@@ -149,9 +149,9 @@ The released catalog includes **supply point**, **el alamein**, **blood gulch**,
 **sidewinder**, **black forest**, **ridgeway**,
 **three crossings**, **lake of pennsylvania**, **convoy country**, **bastion pass**,
 **frostbend**, **tobruk**, **crescent bay**, **long meadows**, **cedar clearing**,
-**the millstone**, **the seam**, and **stillevatn**. T Island and Winter Front are
-drafts available for local authoring and playtesting. Each map has its own starting
-force, with full starting resources.
+**the millstone**, **the seam**, **stillevatn**, and **t island**. Winter Front is
+a draft available for local authoring and playtesting. Each map has its own
+starting force, with full starting resources.
 Each `maps/*.json` definition includes a `description` shown with its preview in
 the map library. The editor API preserves this text when saving battlefield edits.
 The catalog below reflects the current map files. Counts are per player;
@@ -177,7 +177,7 @@ asymmetric forces use **red / blue**. All layouts remain editable.
 | The Millstone | 23 × 23 | 4 | 1 | 2 | 2 | 9 |
 | The Seam | 21 × 15 | 4 | 1 | 2 | 2 | 9 |
 | Stillevatn | 27 × 19 | 3 | 2 | 2 | 2 | 9 |
-| T Island (draft) | 23 × 21 | 3 | 1 | 1 | 2 | 7 |
+| T Island | 23 × 21 | 3 | 1 | 2 | 2 | 8 |
 | Winter Front (draft) | 64 × 64 | 64 | 24 | 16 | 24 | 128 |
 
 Opposing formations face toward the battlefield. El Alamein staggers the eastern
@@ -218,8 +218,8 @@ gun and trucks near the base. Depot squares stay clear.
   supply depots draw convoys along the banks. Pines provide cover for infantry,
   and a mountain rises from an island in the lake.
 - **T Island** starts the armies at opposite ends of a T-shaped island. A
-  coastal road branches south at the center toward a supply depot, with woods
-  and hills along the approach.
+  mountain ridge cuts across the coastal road. A separate road runs south
+  through woods and hills to supply and fuel depots.
 - **Winter Front**: a vast snowy battlefield with the maximum 256 starting units,
   organized into four combined-arms groups per side. Four broad causeways cross
   a winding river; alpine lakes have both sandy beaches and rocky cliff banks.

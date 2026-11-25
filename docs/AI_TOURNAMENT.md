@@ -1,9 +1,10 @@
 # November 2026 AI tournament
 
 The tournament selected Artillery Spotters (`s20261120-g14-c08`) as the new
-Very Hard opponent. The former Very Hard, Find the Blind Side, moved to Hard.
-The former Hard, Screened Battery, moved to Medium. The live planner uses the
-source exported by the final playoff. [Artillery Spotters](../src/ai/artillery_spotters.rs)
+Very Hard opponent at the time. It is now the Medium planner, and Hard uses its
+search with a trained position evaluator. Find the Blind Side and Screened
+Battery were the Hard and Medium opponents at the end of the tournament.
+[Artillery Spotters](../src/ai/artillery_spotters.rs)
 
 ## Method
 

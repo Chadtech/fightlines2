@@ -1,14 +1,19 @@
 //! Position evaluation fitted to simulated games.
 mod features;
+#[cfg(test)]
+mod resupply_tests;
 
-use super::{EnemyMemory, artillery_spotters};
+use super::{
+    EnemyMemory,
+    artillery_spotters::{self, ForecastPurpose},
+};
 use crate::{player_number::PlayerNumber, scenario::Scenario, turns::UnitOrderInput, visibility};
 use serde::Deserialize;
 use std::sync::OnceLock;
 
-// The round-28 model and score scale were frozen before the side-swapped
-// matches against Very Hard on Tobruk and Lake of Pennsylvania.
-const MODEL_JSON: &str = include_str!("learned/round-28-neural.json");
+// Checkpoint r049-fit-01, paired with the withdrawal reply in the November 24
+// tournament follow-up.
+const MODEL_JSON: &str = include_str!("learned/coordinated-resupply.json");
 const SCORE_SCALE: f64 = 1400.0;
 static MODEL: OnceLock<Result<NeuralModel, &'static str>> = OnceLock::new();
 
@@ -85,13 +90,14 @@ pub(crate) fn plan(
     player: PlayerNumber,
     enemy: &EnemyMemory,
     turn: i32,
+    collision_seed: u64,
 ) -> Result<Vec<UnitOrderInput>, &'static str> {
     let model = MODEL
         .get_or_init(NeuralModel::load)
         .as_ref()
         .map_err(|error| *error)?;
     let forecast_turn = turn.saturating_add(1);
-    let score_forecast = |board: &Scenario, contacts| {
+    let score_forecast = |board: &Scenario, contacts, purpose| {
         let visible = visibility::visible_tiles(board, player);
         model.score(features::values(
             board,
@@ -99,9 +105,18 @@ pub(crate) fn plan(
             &visible,
             contacts,
             forecast_turn,
+            purpose,
         ))
     };
-    artillery_spotters::plan_with_forecast_score(scenario, player, enemy, turn, score_forecast)
+    artillery_spotters::plan_with_forecast_score(
+        scenario,
+        player,
+        enemy,
+        turn,
+        collision_seed,
+        artillery_spotters::PlanningMode::Learned,
+        score_forecast,
+    )
 }
 
 #[cfg(test)]
@@ -114,12 +129,17 @@ mod tests {
     };
 
     #[test]
-    fn finalist_uses_the_tournament_score() -> TestResult {
+    fn checkpoint_matches_reference_scores() -> TestResult {
         let model = NeuralModel::load()?;
-        // Reference scores from the frozen checkpoint's neural evaluator.
-        assert_eq!(model.score([0.0; features::COUNT]), -1180);
-        let features = std::array::from_fn(|index| index as f64 / 100.0);
-        assert_eq!(model.score(features), -1112);
+        // Reference scores from the tournament checkpoint.
+        assert_eq!(model.score([0.0; features::COUNT]), -1322);
+        let mut input = [0.0; features::COUNT];
+        let (base, resupply) = input.split_last_chunk_mut::<5>().fixture()?;
+        for (index, feature) in base.iter_mut().enumerate() {
+            *feature = index as f64 / 100.0;
+        }
+        *resupply = [1.0, 0.0, 1.0, 0.0, 1.0 / 192.0];
+        assert_eq!(model.score(input), -1309);
         Ok(())
     }
 
@@ -153,7 +173,7 @@ mod tests {
         let extract = |board: &Scenario| {
             let player = PlayerNumber::Player1;
             let visible = visibility::visible_tiles(board, player);
-            features::values(board, player, &visible, 0, 1)
+            features::values(board, player, &visible, 0, 1, ForecastPurpose::Resupply)
         };
         let before = extract(&board);
         let visible_enemy = board.units.get_mut(1).fixture()?;

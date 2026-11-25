@@ -1,11 +1,16 @@
+use super::ForecastPurpose;
 use crate::{
     ai::distance,
     map::{Coordinate, Terrain},
+    movement,
     player_number::PlayerNumber,
     scenario::{Entrenchment, ResourceKind, Scenario, Unit, UnitKind},
     visibility,
 };
-use std::collections::BTreeSet;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::OnceLock,
+};
 
 pub(super) const NAMES: &[&str] = &[
     "turn",
@@ -46,6 +51,11 @@ pub(super) const NAMES: &[&str] = &[
     "visible_supply_depots_with_stock",
     "visible_fuel_depots_with_stock",
     "visible_ground_freight",
+    "friendly_low_supply_with_reachable_refill",
+    "friendly_low_supply_without_reachable_refill",
+    "friendly_last_chance_refill",
+    "friendly_exhausting_without_reachable_refill",
+    "friendly_min_reachable_refill_supply_margin",
 ];
 
 pub(super) const COUNT: usize = NAMES.len();
@@ -214,6 +224,225 @@ fn nearest(from: Coordinate, destinations: &[Coordinate]) -> i32 {
         .unwrap_or(NO_CONTACT_DISTANCE)
 }
 
+#[derive(Default)]
+struct Resupply {
+    reachable: f64,
+    unreachable: f64,
+    last_chance: f64,
+    exhausting: f64,
+    min_margin: Option<f64>,
+}
+
+struct ReachableRefill {
+    margin: f64,
+    last_chance: bool,
+}
+
+fn neighbors(position: Coordinate) -> impl Iterator<Item = Coordinate> {
+    [(0, -1), (-1, 0), (1, 0), (0, 1)]
+        .into_iter()
+        .filter_map(move |(dx, dy)| {
+            let x = u16::try_from(position.x() + dx).ok()?;
+            let y = u16::try_from(position.y() + dy).ok()?;
+            Some(Coordinate::new(x, y))
+        })
+}
+
+impl Resupply {
+    fn observe(
+        board: &Scenario,
+        player: PlayerNumber,
+        visible: &BTreeSet<Coordinate>,
+        own: &[&Unit],
+    ) -> Self {
+        let mut low = own
+            .iter()
+            .copied()
+            .filter(|unit| {
+                let supplies = unit.supplies();
+                unit.kind() != UnitKind::Truck && supplies.current() * 2 < supplies.maximum()
+            })
+            .peekable();
+        let mut result = Self::default();
+        if low.peek().is_none() {
+            return result;
+        }
+
+        let mut refill_stock = BTreeMap::new();
+        let mut add_stock = |source, stock| {
+            for position in neighbors(source).chain([source]) {
+                *refill_stock.entry(position).or_default() += stock;
+            }
+        };
+        for depot in &board.buildings {
+            if visible.contains(&depot.position)
+                && depot.kind.resource_kind() == Some(ResourceKind::Supply)
+                && depot.stock.current > 0
+                && !depot.is_destroyed()
+            {
+                add_stock(depot.position, depot.stock.current);
+            }
+        }
+        for crate_ in &board.supply_crates {
+            if visible.contains(&crate_.position)
+                && crate_.stock.kind == ResourceKind::Supply
+                && crate_.stock.current > 0
+            {
+                add_stock(crate_.position, crate_.stock.current);
+            }
+        }
+        for truck in own.iter().filter(|unit| unit.kind() == UnitKind::Truck) {
+            let stock = truck
+                .supply_cargo
+                .iter()
+                .filter(|cargo| cargo.kind == ResourceKind::Supply)
+                .map(|cargo| cargo.current)
+                .sum();
+            if stock > 0
+                && let Some(position) = truck.board_position()
+            {
+                add_stock(position, stock);
+            }
+        }
+        let occupied = board
+            .units
+            .iter()
+            .filter(|unit| {
+                unit.is_alive()
+                    && (unit.player_number() == player
+                        || visibility::unit_observable(&board.map, visible, unit))
+            })
+            .filter_map(Unit::board_position)
+            .collect();
+        for unit in low {
+            if let Some(refill) = reachable_refill(board, unit, &refill_stock, &occupied) {
+                result.reachable += 1.0;
+                result.last_chance += flag(refill.last_chance);
+                result.min_margin = Some(
+                    result
+                        .min_margin
+                        .map_or(refill.margin, |min| min.min(refill.margin)),
+                );
+            } else {
+                result.unreachable += 1.0;
+                let supplies = unit.supplies();
+                result.exhausting += flag(supplies.current() <= supplies.upkeep_per_turn());
+            }
+        }
+        result
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct RefillStep {
+    provisions: i32,
+    movement: i32,
+    fuel: i32,
+    position: Coordinate,
+}
+
+/// Estimate one-turn reach with the other units in place and uncontested stock.
+/// Search only affordable steps so cost is bounded by a single movement budget.
+fn reachable_refill(
+    board: &Scenario,
+    unit: &Unit,
+    refill_stock: &BTreeMap<Coordinate, i32>,
+    occupied: &BTreeSet<Coordinate>,
+) -> Option<ReachableRefill> {
+    static RULES: OnceLock<Vec<movement::MovementRule>> = OnceLock::new();
+    let rule = RULES
+        .get_or_init(movement::rules)
+        .iter()
+        .find(|rule| rule.kind == unit.kind())?;
+    let origin = board.physical_position(unit)?;
+    let movement_budget = if unit.board_position().is_some() {
+        rule.budget
+    } else {
+        0
+    };
+    let min_step = rule
+        .terrain_costs
+        .iter()
+        .filter(|entry| entry.cost > 0)
+        .map(|entry| entry.cost)
+        .min();
+    let max_distance = min_step.map_or(0, |step| movement_budget / step);
+    if !refill_stock
+        .keys()
+        .any(|position| distance(origin, *position) <= max_distance)
+    {
+        return None;
+    }
+
+    let supplies = unit.supplies();
+    let upkeep = supplies.upkeep_per_turn();
+    let after_waiting = (supplies.current() - upkeep).max(0);
+    let survives_waiting = unit.survives_upkeep_without_replenishment();
+    let fuel_budget = unit.fuel().map_or(0, |fuel| fuel.current);
+    let passengers = board.passenger_count(unit.unit_id());
+    let start = RefillStep {
+        provisions: 0,
+        movement: 0,
+        fuel: 0,
+        position: origin,
+    };
+    let mut pending = BTreeSet::from([start]);
+    let mut best_margin = None;
+    while let Some(step) = pending.pop_first() {
+        if let Some(stock) = refill_stock.get(&step.position)
+            && supplies.current() - step.provisions + stock > upkeep
+        {
+            // Provisions lead the queue, so the first refill has the greatest margin.
+            let margin = *best_margin
+                .get_or_insert_with(|| ratio(after_waiting - step.provisions, supplies.maximum()));
+            // Holding at a refill already in range takes supplies before upkeep.
+            let can_wait = step.movement == 0
+                || (survives_waiting
+                    && step.provisions <= (after_waiting - upkeep).max(0)
+                    && after_waiting - step.provisions + stock > upkeep);
+            if can_wait {
+                return Some(ReachableRefill {
+                    margin,
+                    last_chance: false,
+                });
+            }
+        }
+        if step.movement >= movement_budget {
+            continue;
+        }
+        for next in neighbors(step.position) {
+            if occupied.contains(&next) {
+                continue;
+            }
+            let entry = board.map.tile_at(next).and_then(|terrain| {
+                rule.terrain_costs
+                    .iter()
+                    .find(|entry| entry.terrain == terrain && entry.cost > 0)
+            });
+            let Some(entry) = entry else {
+                continue;
+            };
+            let path = [step.position, next];
+            let next_step = RefillStep {
+                provisions: step.provisions + supplies.movement_cost(&board.map, &path),
+                movement: step.movement + entry.cost,
+                fuel: step.fuel + unit.fuel_movement_cost(&board.map, &path, passengers),
+                position: next,
+            };
+            if next_step.movement <= movement_budget
+                && next_step.provisions <= after_waiting
+                && next_step.fuel <= fuel_budget
+            {
+                pending.insert(next_step);
+            }
+        }
+    }
+    best_margin.map(|margin| ReachableRefill {
+        margin,
+        last_chance: true,
+    })
+}
+
 /// Encode a forecast in the feature order used to fit the model.
 /// Enemy health, fuel and supplies are private.
 pub(super) fn values(
@@ -222,6 +451,7 @@ pub(super) fn values(
     visible: &BTreeSet<Coordinate>,
     recent_contacts: usize,
     turn: i32,
+    purpose: ForecastPurpose,
 ) -> [f64; COUNT] {
     let mut friendly = Force::default();
     let mut enemy = Force::default();
@@ -258,6 +488,10 @@ pub(super) fn values(
     }
     situation.observe_buildings(visible);
     let positions = situation.positioning(&own);
+    let resupply = match purpose {
+        ForecastPurpose::Orders => Resupply::default(),
+        ForecastPurpose::Resupply => Resupply::observe(board, player, visible, &own),
+    };
     let [infantry_hp, tank_hp, gun_hp, truck_hp] = friendly.health;
     let [infantry, tanks, guns, trucks] = friendly.units;
     let [enemy_infantry, enemy_tanks, enemy_guns, enemy_trucks] = enemy.units;
@@ -306,5 +540,160 @@ pub(super) fn values(
         situation.visible_supply,
         situation.visible_fuel,
         freight as f64,
+        resupply.reachable,
+        resupply.unreachable,
+        resupply.last_chance,
+        resupply.exhausting,
+        resupply.min_margin.unwrap_or(0.0),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        map_definition::MapDefinition,
+        supplies::{CargoStock, GroundSupplyCrate},
+        test_support::{FixtureValue, TestResult},
+    };
+
+    #[test]
+    fn refill_features_detect_the_last_affordable_turn() -> TestResult {
+        let mut board = MapDefinition::parse(
+            r#"{
+                "width": 7, "height": 3, "theme": "GreenForest",
+                "features": [
+                    {"position": {"x": 2, "y": 1}, "terrain": "Forest"},
+                    {"position": {"x": 3, "y": 1}, "terrain": "Forest"}
+                ],
+                "depots": [],
+                "units": [
+                    {"id": 1, "position": {"x": 1, "y": 1}, "playerNumber": "Player1",
+                        "kind": "Infantry", "direction": "East"},
+                    {"id": 2, "position": {"x": 2, "y": 1}, "playerNumber": "Player2",
+                        "kind": "Infantry", "direction": "West"}
+                ]
+            }"#,
+        )
+        .fixture()?
+        .scenario()
+        .fixture()?;
+        let player = PlayerNumber::Player1;
+        let source = Coordinate::new(4, 1);
+        board.supply_crates.push(GroundSupplyCrate {
+            position: source,
+            stock: CargoStock::new(ResourceKind::Supply, 43),
+        });
+        let source_seen = BTreeSet::from([source]);
+        let source_hidden = BTreeSet::new();
+        let extract = |board: &Scenario, visible, turn| {
+            values(board, player, visible, 0, turn, ForecastPurpose::Resupply)
+        };
+        let infantry = board.units.first_mut().fixture()?;
+        infantry.set_supplies_for_test(31);
+        let maximum = infantry.supplies().maximum();
+        let values_with_refill = extract(&board, &source_seen, 1);
+        let (base, refill) = values_with_refill.split_last_chunk::<5>().fixture()?;
+        // Two forest steps cost 26 provisions plus 4 upkeep. The enemy on
+        // the first forest step is hidden and cannot affect the estimate.
+        assert_eq!(*refill, [1.0, 0.0, 1.0, 0.0, ratio(1, maximum)]);
+        let ordinary = values(&board, player, &source_seen, 0, 1, ForecastPurpose::Orders);
+        let (ordinary_base, ordinary_refill) = ordinary.split_last_chunk::<5>().fixture()?;
+        assert_eq!(ordinary_base, base);
+        assert_eq!(*ordinary_refill, [0.0; 5]);
+
+        let values_without_refill = extract(&board, &source_hidden, 1);
+        let (_, refill) = values_without_refill.split_last_chunk::<5>().fixture()?;
+        assert_eq!(*refill, [0.0, 1.0, 0.0, 0.0, 0.0]);
+
+        let infantry = board.units.first_mut().fixture()?;
+        infantry.set_supplies_for_test(27);
+        let waited = extract(&board, &source_seen, 2);
+        let (_, refill) = waited.split_last_chunk::<5>().fixture()?;
+        assert_eq!(*refill, [0.0, 1.0, 0.0, 0.0, 0.0]);
+
+        let infantry = board.units.first_mut().fixture()?;
+        infantry.set_supplies_for_test(infantry.supplies().upkeep_per_turn());
+        let exhausting = extract(&board, &source_seen, 2);
+        let (_, refill) = exhausting.split_last_chunk::<5>().fixture()?;
+        assert_eq!(*refill, [0.0, 1.0, 0.0, 1.0, 0.0]);
+
+        let adjacent = Coordinate::new(0, 1);
+        *board.supply_crates.first_mut().fixture()? = GroundSupplyCrate {
+            position: adjacent,
+            stock: CargoStock::new(ResourceKind::Supply, 3),
+        };
+        board.units.first_mut().fixture()?.set_supplies_for_test(5);
+        let holding = extract(&board, &BTreeSet::from([adjacent]), 2);
+        let (_, refill) = holding.split_last_chunk::<5>().fixture()?;
+        assert_eq!(*refill, [1.0, 0.0, 0.0, 0.0, ratio(1, maximum)]);
+        Ok(())
+    }
+
+    #[test]
+    fn fueled_tank_needs_refill_on_its_final_exhaustion_turn() -> TestResult {
+        let mut board = MapDefinition::parse(
+            r#"{
+                "width": 5, "height": 1, "theme": "GreenForest",
+                "features": [], "depots": [],
+                "units": [
+                    {"id": 1, "position": {"x": 0, "y": 0}, "playerNumber": "Player1",
+                        "kind": "Tank", "direction": "East"},
+                    {"id": 2, "position": {"x": 4, "y": 0}, "playerNumber": "Player2",
+                        "kind": "Infantry", "direction": "West"}
+                ]
+            }"#,
+        )
+        .fixture()?
+        .scenario()
+        .fixture()?;
+        let tank = board.units.first_mut().fixture()?;
+        tank.set_supplies_for_test(0);
+        let stock = tank.supplies().upkeep_per_turn() + 1;
+        let source = Coordinate::new(2, 0);
+        board.supply_crates.push(GroundSupplyCrate {
+            position: source,
+            stock: CargoStock::new(ResourceKind::Supply, stock),
+        });
+        let visible = BTreeSet::from([source]);
+        let extract = |board: &Scenario, turn| {
+            values(
+                board,
+                PlayerNumber::Player1,
+                &visible,
+                0,
+                turn,
+                ForecastPurpose::Resupply,
+            )
+        };
+
+        board.finish_turn_resources(1);
+        let early = extract(&board, 2);
+        let (_, refill) = early.split_last_chunk::<5>().fixture()?;
+        assert_eq!(*refill, [1.0, 0.0, 0.0, 0.0, 0.0]);
+
+        board.finish_turn_resources(2);
+        let final_chance = extract(&board, 3);
+        let (_, refill) = final_chance.split_last_chunk::<5>().fixture()?;
+        assert_eq!(*refill, [1.0, 0.0, 1.0, 0.0, 0.0]);
+
+        let mut holding = board.clone();
+        holding.finish_turn_resources(3);
+        assert!(
+            !holding
+                .units
+                .iter()
+                .any(|unit| unit.kind() == UnitKind::Tank)
+        );
+
+        let tank = board.units.first_mut().fixture()?;
+        let path = [tank.board_position().fixture()?, Coordinate::new(1, 0)];
+        tank.follow_terrain_path(&board.map, &path, 0);
+        let in_range = extract(&board, 3);
+        let (_, refill) = in_range.split_last_chunk::<5>().fixture()?;
+        assert_eq!(*refill, [1.0, 0.0, 0.0, 0.0, 0.0]);
+        board.finish_turn_resources(3);
+        assert_eq!(board.units.first().fixture()?.supplies().current(), 1);
+        Ok(())
+    }
 }

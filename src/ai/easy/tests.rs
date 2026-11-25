@@ -1,12 +1,12 @@
 use super::*;
 use crate::{
-    ai::{artillery_spotters, hard, memory::EnemyMemory, very_hard},
+    ai::{EnemyMemory, artillery_spotters, learned},
     map::{Map, RoadShape},
     map_definition::MapDefinition,
     map_id,
     scenario::{Building, BuildingKind},
     test_support::{FixtureValue, TestResult},
-    turns,
+    turns::{self, Turns},
 };
 
 fn artillery_fixture() -> TestResult<Scenario> {
@@ -25,7 +25,7 @@ fn artillery_fixture() -> TestResult<Scenario> {
 
 #[test]
 fn only_higher_difficulties_prepare_for_contact_before_an_enemy_is_visible() -> TestResult {
-    let mut scenario = MapDefinition::parse(r#"{
+    let scenario = MapDefinition::parse(r#"{
         "width": 8, "height": 3, "theme": "GreenForest",
         "features": [], "depots": [],
         "units": [
@@ -39,7 +39,7 @@ fn only_higher_difficulties_prepare_for_contact_before_an_enemy_is_visible() -> 
     let enemy_position = enemy.board_position().fixture()?;
     assert!(!visible.contains(&enemy_position));
 
-    let easy_orders = plan(&scenario, player).fixture()?;
+    let easy_orders = plan(&scenario, player, 1, 0).fixture()?;
     let scout = easy_orders.first().fixture()?;
     assert!(scout.path.len() > 1);
     assert_ne!(scout.attack_move, Some(true));
@@ -47,39 +47,41 @@ fn only_higher_difficulties_prepare_for_contact_before_an_enemy_is_visible() -> 
     let mut empty = scenario.clone();
     empty.units.retain(|unit| unit.player_number() == player);
     let memory = EnemyMemory::default();
-    for planner in [hard::plan, very_hard::plan, artillery_spotters::plan] {
-        let orders = planner(&scenario, player, &memory, 1).fixture()?;
+    for planner in [artillery_spotters::plan, learned::plan] {
+        let orders = planner(&scenario, player, &memory, 1, 0).fixture()?;
         let attack = orders.first().fixture()?;
         assert_eq!(attack.attack_move, Some(true));
-        assert!(hard::approaches_fog(&scenario, &visible, attack));
+        assert!(artillery_spotters::approaches_fog(
+            &scenario, &visible, attack
+        ));
         assert_eq!(
             serde_json::to_value(&orders)?,
-            serde_json::to_value(planner(&empty, player, &memory, 1).fixture()?)?
+            serde_json::to_value(planner(&empty, player, &memory, 1, 0).fixture()?)?
+        );
+
+        let mut resolved = scenario.clone();
+        let initial_health = enemy.hit_points().current();
+        let enemy_order = hold(enemy, enemy_position);
+        let mut turns = Turns::default();
+        turns.submit(&mut resolved, player, 1, orders).fixture()?;
+        turns
+            .submit(&mut resolved, player.opponent(), 1, vec![enemy_order])
+            .fixture()?;
+        assert!(
+            resolved
+                .units
+                .iter()
+                .find(|unit| unit.player_number() == player.opponent())
+                .is_none_or(|unit| unit.hit_points().current() < initial_health)
         );
     }
-
-    let orders = hard::plan(&scenario, player, &memory, 1).fixture()?;
-    let initial_health = enemy.hit_points().current();
-    let enemy_order = hold(enemy, enemy_position);
-    let mut turns = Turns::default();
-    turns.submit(&mut scenario, player, 1, orders).fixture()?;
-    turns
-        .submit(&mut scenario, player.opponent(), 1, vec![enemy_order])
-        .fixture()?;
-    assert!(
-        scenario
-            .units
-            .iter()
-            .find(|unit| unit.player_number() == player.opponent())
-            .is_none_or(|unit| unit.hit_points().current() < initial_health)
-    );
     Ok(())
 }
 
 fn resolved_enemy_count(scenario: &Scenario) -> TestResult<usize> {
     let mut board = scenario.clone();
     let mut turns = Turns::default();
-    let orders = plan(scenario, PlayerNumber::Player1).fixture()?;
+    let orders = plan(scenario, PlayerNumber::Player1, 1, 0).fixture()?;
     turns
         .submit(&mut board, PlayerNumber::Player1, 1, orders)
         .fixture()?;
@@ -122,13 +124,13 @@ fn private_enemy_resources_do_not_change_plans() -> TestResult {
     let original = turns::validate(
         &scenario,
         PlayerNumber::Player1,
-        plan(&scenario, PlayerNumber::Player1).fixture()?,
+        plan(&scenario, PlayerNumber::Player1, 1, 0).fixture()?,
     )
     .fixture()?;
     let other = turns::validate(
         &changed,
         PlayerNumber::Player1,
-        plan(&changed, PlayerNumber::Player1).fixture()?,
+        plan(&changed, PlayerNumber::Player1, 1, 0).fixture()?,
     )
     .fixture()?;
     assert_eq!(format!("{original:?}"), format!("{other:?}"));
@@ -151,13 +153,13 @@ fn unknown_depot_stock_does_not_change_plans() -> TestResult {
     let original = turns::validate(
         &scenario,
         PlayerNumber::Player1,
-        plan(&scenario, PlayerNumber::Player1).fixture()?,
+        plan(&scenario, PlayerNumber::Player1, 1, 0).fixture()?,
     )
     .fixture()?;
     let other = turns::validate(
         &changed,
         PlayerNumber::Player1,
-        plan(&changed, PlayerNumber::Player1).fixture()?,
+        plan(&changed, PlayerNumber::Player1, 1, 0).fixture()?,
     )
     .fixture()?;
     assert_eq!(format!("{original:?}"), format!("{other:?}"));
@@ -183,10 +185,10 @@ fn road_candidates_exclude_digging_and_planners_still_submit_legal_orders() -> T
         let mut scenario = initial.clone();
         scenario.map = Map::new(5, 3, Terrain::Road(shape), BTreeMap::new()).fixture()?;
         let unit = scenario.units.first().fixture()?;
-        let goal = StrategicGoal::new(&scenario, unit).fixture()?;
+        let goal = strategic_goal(&scenario, unit).fixture()?;
         let orders = candidates(&scenario, unit, &BTreeSet::new(), &goal).fixture()?;
         assert!(orders.iter().all(|order| order.dig_in != Some(true)));
-        let orders = plan(&scenario, PlayerNumber::Player1).fixture()?;
+        let orders = plan(&scenario, PlayerNumber::Player1, 1, 0).fixture()?;
         assert!(orders.iter().all(|order| order.dig_in != Some(true)));
         turns::validate(&scenario, PlayerNumber::Player1, orders).fixture()?;
     }
@@ -215,10 +217,10 @@ fn building_candidates_exclude_digging_and_plans_remain_legal() -> TestResult {
             }
             scenario.buildings = vec![depot];
             let unit = scenario.units.first().fixture()?;
-            let goal = StrategicGoal::new(&scenario, unit).fixture()?;
+            let goal = strategic_goal(&scenario, unit).fixture()?;
             let orders = candidates(&scenario, unit, &BTreeSet::new(), &goal).fixture()?;
             assert!(orders.iter().all(|order| order.dig_in != Some(true)));
-            let orders = plan(&scenario, PlayerNumber::Player1).fixture()?;
+            let orders = plan(&scenario, PlayerNumber::Player1, 1, 0).fixture()?;
             assert!(orders.iter().all(|order| order.dig_in != Some(true)));
             turns::validate(&scenario, PlayerNumber::Player1, orders).fixture()?;
         }
@@ -236,7 +238,7 @@ fn guards_beside_supply_point_by_digging_in() -> TestResult {
         {"id": 2, "position": {"x": 11, "y": 4}, "playerNumber": "Player2", "kind": "Infantry", "direction": "West"}
     ]
     }"#).fixture()?.scenario().fixture()?;
-    let orders = plan(&scenario, PlayerNumber::Player1).fixture()?;
+    let orders = plan(&scenario, PlayerNumber::Player1, 1, 0).fixture()?;
     assert_eq!(orders.first().fixture()?.dig_in, Some(true));
     let mut turns = Turns::default();
     turns
@@ -273,13 +275,13 @@ fn concealed_enemies_do_not_change_plans_and_exhausted_units_hold() -> TestResul
     let original = turns::validate(
         &scenario,
         PlayerNumber::Player1,
-        plan(&scenario, PlayerNumber::Player1).fixture()?,
+        plan(&scenario, PlayerNumber::Player1, 1, 0).fixture()?,
     )
     .fixture()?;
     let other = turns::validate(
         &changed,
         PlayerNumber::Player1,
-        plan(&changed, PlayerNumber::Player1).fixture()?,
+        plan(&changed, PlayerNumber::Player1, 1, 0).fixture()?,
     )
     .fixture()?;
     assert_eq!(format!("{original:?}"), format!("{other:?}"));
@@ -290,7 +292,7 @@ fn concealed_enemies_do_not_change_plans_and_exhausted_units_hold() -> TestResul
     let orders = turns::validate(
         &changed,
         PlayerNumber::Player1,
-        plan(&changed, PlayerNumber::Player1).fixture()?,
+        plan(&changed, PlayerNumber::Player1, 1, 0).fixture()?,
     )
     .fixture()?;
     assert!(orders.iter().all(|order| order.path().len() == 1));
@@ -309,7 +311,7 @@ fn low_supply_unit_stays_beside_stock_instead_of_spending_to_enter_depot() -> Te
     }"#).fixture()?.scenario().fixture()?;
     let infantry = scenario.units.first_mut().fixture()?;
     infantry.set_supplies_for_test(19);
-    let orders = plan(&scenario, PlayerNumber::Player1).fixture()?;
+    let orders = plan(&scenario, PlayerNumber::Player1, 1, 0).fixture()?;
     let order = orders.first().fixture()?;
     assert_eq!(order.path.len(), 1);
     assert_ne!(order.dig_in, Some(true));
@@ -342,7 +344,7 @@ fn strategic_costs_pay_for_entered_terrain_and_stop_at_depot_adjacency() -> Test
     scenario.map = crate::map::Map::from_ascii("^^^^^\n.#...\n^^^^^").fixture()?;
     let unit = scenario.units.first_mut().fixture()?;
     unit.set_supplies_for_test(unit.supplies().maximum() / 2 - 1);
-    let goal = StrategicGoal::new(&scenario, scenario.units.first().fixture()?).fixture()?;
+    let goal = strategic_goal(&scenario, scenario.units.first().fixture()?).fixture()?;
     assert_eq!(goal.cost(Coordinate::new(0, 1)).fixture()?, 10);
     assert_eq!(goal.cost(Coordinate::new(1, 1)).fixture()?, 4);
     assert_eq!(goal.cost(Coordinate::new(3, 1)).fixture()?, 0);
@@ -371,7 +373,7 @@ fn resupply_detour_can_start_by_moving_away_from_the_depot() -> TestResult {
     ).fixture()?;
         let unit = scenario.units.first_mut().fixture()?;
         unit.set_supplies_for_test(unit.supplies().maximum() / 2 - 1);
-        let orders = plan(&scenario, PlayerNumber::Player1).fixture()?;
+        let orders = plan(&scenario, PlayerNumber::Player1, 1, 0).fixture()?;
         let order = orders.first().fixture()?;
         assert!(order.path.len() > 1, "{kind:?} refused the mountain detour");
         assert!(
@@ -381,7 +383,7 @@ fn resupply_detour_can_start_by_moving_away_from_the_depot() -> TestResult {
         let mut turns = Turns::default();
         for _ in 0..12 {
             let number = turns.number;
-            let orders = plan(&scenario, PlayerNumber::Player1).fixture()?;
+            let orders = plan(&scenario, PlayerNumber::Player1, number, 0).fixture()?;
             let enemy = scenario
                 .units
                 .iter()
@@ -440,7 +442,7 @@ fn preserves_artillery_against_an_infantry_rush() -> TestResult {
     .collect();
     rush.attack_move = Some(true);
     rush.direction = Some(Direction::West);
-    let orders = plan(&scenario, PlayerNumber::Player1).fixture()?;
+    let orders = plan(&scenario, PlayerNumber::Player1, 1, 0).fixture()?;
     let mut board = scenario.clone();
     let mut turns = Turns::default();
     turns
@@ -481,7 +483,7 @@ fn play_valid_turns(map_name: &str, mut scenario: Scenario) -> TestResult {
         }
         let number = turns.number;
         for player in [PlayerNumber::Player1, PlayerNumber::Player2] {
-            let orders = plan(&scenario, player).fixture()?;
+            let orders = plan(&scenario, player, number, turns.collision_seed).fixture()?;
             turns
                 .submit(&mut scenario, player, number, orders)
                 .map_err(|error| format!("{map_name}, turn {number}, {player:?}: {error}"))?;

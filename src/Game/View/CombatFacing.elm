@@ -132,11 +132,9 @@ edgeCue cue =
         markers =
             case diagonalCorner facing of
                 Just direction ->
-                    [ Svg.polygon
+                    [ Svg.polyline
                         [ SA.transform (rotation direction)
                         , SA.points "8,0 16,0 16,8"
-                        , SA.fill color
-                        , SA.fillOpacity ".24"
                         ]
                         []
                     ]

@@ -1,13 +1,118 @@
 {
-  "description": "two armies start at opposite ends of a t-shaped island. a coastal road meets at the center and branches south to a supply depot, with woods and hills on either side.",
-  "releaseStatus": "Draft",
-  "matchMaking": false,
+  "description": "two armies start at opposite ends of a t-shaped island. a mountain ridge cuts across the coastal road, separating it from the road south to supply and fuel depots.",
+  "releaseStatus": "Released",
+  "matchMaking": true,
   "width": 23,
   "height": 21,
   "theme": "GreenForest",
   "features": [
     {
       "position": {
+        "x": 14,
+        "y": 8
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 8,
+        "y": 8
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 11,
+        "y": 2
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 11,
+        "y": 3
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 12,
+        "y": 17
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 11,
+        "y": 17
+      },
+      "terrain": "RoadNorthEastWest"
+    },
+    {
+      "position": {
+        "x": 10,
+        "y": 17
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 11,
+        "y": 4
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 12,
+        "y": 4
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 12,
+        "y": 5
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 12,
+        "y": 6
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 11,
+        "y": 6
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 10,
+        "y": 6
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 10,
+        "y": 5
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 10,
+        "y": 4
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
         "x": 0,
         "y": 0
       },
@@ -659,27 +764,6 @@
     },
     {
       "position": {
-        "x": 10,
-        "y": 5
-      },
-      "terrain": "RoadEastWest"
-    },
-    {
-      "position": {
-        "x": 11,
-        "y": 5
-      },
-      "terrain": "RoadEastSouthWest"
-    },
-    {
-      "position": {
-        "x": 12,
-        "y": 5
-      },
-      "terrain": "RoadEastWest"
-    },
-    {
-      "position": {
         "x": 13,
         "y": 5
       },
@@ -768,13 +852,6 @@
         "y": 6
       },
       "terrain": "Hills"
-    },
-    {
-      "position": {
-        "x": 11,
-        "y": 6
-      },
-      "terrain": "RoadNorthSouth"
     },
     {
       "position": {
@@ -946,13 +1023,6 @@
     },
     {
       "position": {
-        "x": 8,
-        "y": 8
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
         "x": 9,
         "y": 8
       },
@@ -968,13 +1038,6 @@
     {
       "position": {
         "x": 13,
-        "y": 8
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 14,
         "y": 8
       },
       "terrain": "Forest"
@@ -1233,13 +1296,6 @@
     },
     {
       "position": {
-        "x": 8,
-        "y": 10
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
         "x": 9,
         "y": 10
       },
@@ -1272,13 +1328,6 @@
         "y": 10
       },
       "terrain": "Hills"
-    },
-    {
-      "position": {
-        "x": 14,
-        "y": 10
-      },
-      "terrain": "Forest"
     },
     {
       "position": {
@@ -2238,13 +2287,6 @@
         "y": 17
       },
       "terrain": "Beach"
-    },
-    {
-      "position": {
-        "x": 11,
-        "y": 17
-      },
-      "terrain": "RoadNorthSouth"
     },
     {
       "position": {
@@ -2796,6 +2838,34 @@
   "depots": [
     {
       "position": {
+        "x": 12,
+        "y": 16
+      },
+      "kind": "Supply"
+    },
+    {
+      "position": {
+        "x": 10,
+        "y": 16
+      },
+      "kind": "Supply"
+    },
+    {
+      "position": {
+        "x": 13,
+        "y": 17
+      },
+      "kind": "Fuel"
+    },
+    {
+      "position": {
+        "x": 9,
+        "y": 17
+      },
+      "kind": "Fuel"
+    },
+    {
+      "position": {
         "x": 3,
         "y": 5
       },
@@ -2831,6 +2901,26 @@
     }
   ],
   "units": [
+    {
+      "id": 16,
+      "position": {
+        "x": 17,
+        "y": 6
+      },
+      "playerNumber": "Player2",
+      "kind": "FieldGun",
+      "direction": "West"
+    },
+    {
+      "id": 15,
+      "position": {
+        "x": 5,
+        "y": 6
+      },
+      "playerNumber": "Player1",
+      "kind": "FieldGun",
+      "direction": "East"
+    },
     {
       "id": 1,
       "position": {

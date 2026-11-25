@@ -205,6 +205,7 @@ impl Store {
                 },
             ],
             map_type.scenario().map_err(DevelopmentError::Map)?,
+            0,
         )
         .into_development_preview();
         registry.insert(id, Arc::new(Entry::new(GameRegistry::Game(Box::new(game)))));
@@ -821,6 +822,7 @@ mod tests {
                         },
                     ],
                     source.clone(),
+                    0,
                 );
             }
             let orders = hold_orders(&source, PlayerNumber::Player1)?;
@@ -903,6 +905,12 @@ mod tests {
         assert_eq!(archives.len(), 1);
         let archive = archives.first().fixture()?.path();
         assert_eq!(fs::read_dir(&archive)?.count(), 1);
+        assert!(
+            game_log::Archive::read(&archive)?
+                .started
+                .collision_seed
+                .is_some()
+        );
 
         let map = MapId::parse(
             created["data"]["createLobby"]["mapType"]

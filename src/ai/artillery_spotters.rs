@@ -1,31 +1,85 @@
 //! Artillery Spotters, the tournament winner s20261120-g14-c08.
 use super::{
-    RouteSearch, advancing_orders,
+    ForecastTurn, RouteSearch, StrategicGoal, advancing_orders, affordable_path,
     board::{self, BoardOrderFacts},
-    coordinate_input, distance, facing, hard, hold, logistics,
-    memory::{Contact, ContactPolicy, EnemyMemory},
-    objective, resource_target, tactics,
+    coordinate_input, defensive_orders, distance, hold, logistics,
+    memory::{Contact, ContactOrderFacts, ContactPolicy, EnemyMemory},
+    neighbors, non_supply_target, resource_target, tactics,
 };
 use crate::{
     combat,
     map::{Coordinate, Terrain},
-    movement,
     player_number::PlayerNumber,
     scenario::{Direction, Entrenchment, Scenario, Unit, UnitId, UnitKind},
     supplies::ResourceStock,
-    turns::{Turns, UnitOrderInput},
+    turns::UnitOrderInput,
     visibility,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+#[cfg(test)]
+mod bombardment_tests;
+mod coordination;
+mod resupply;
+mod withdrawal;
+
 const CONTACT_POLICY: ContactPolicy = ContactPolicy {
     horizon: 5,
     weight: 64,
-    preference: hard::contact_preference,
+    preference: contact_preference,
 };
 
-fn board_preference(f: &BoardOrderFacts) -> i64 {
-    let mut bonus = hard::board_preference(f);
+fn contact_preference(f: &ContactOrderFacts) -> i64 {
+    let mut bonus = 0;
+    if f.ambush && f.faces_sighting && f.distance_before <= 4 && f.age <= 4 {
+        bonus += 57;
+    }
+    let covered_advance = f.cover_after && f.progress > 0 && f.supported;
+    if covered_advance {
+        bonus += 230 + i64::from(f.progress) * 24;
+    }
+    if f.attack_move && f.distance_after <= 4 && f.supported && !f.low_supplies {
+        bonus += 30;
+    }
+    if f.moves && f.progress > 0 && f.distance_after <= 2 {
+        bonus += if f.cover_after && f.supported {
+            153
+        } else {
+            -153
+        };
+    }
+    bonus
+}
+
+fn screening_preference(f: &BoardOrderFacts) -> i64 {
+    let gun_screen = if f.field_gun {
+        match (f.screened_after, f.cover_after, f.threat_after) {
+            (true, true, false) => 185,
+            (true, false, false) => 55,
+            (false, _, true) => -215,
+            _ => 0,
+        }
+    } else {
+        0
+    };
+    let scout = if f.infantry && f.moves && f.moving_toward_known_contact {
+        if f.cover_after && !f.threat_after && !f.low_supplies {
+            150
+        } else if f.allies_near_end == 0 || f.path_crosses_threat {
+            -110
+        } else if f.attack_move {
+            70
+        } else {
+            0
+        }
+    } else {
+        0
+    };
+    gun_screen + scout
+}
+
+fn board_preference(f: &BoardOrderFacts, memory: &EnemyMemory, turn: i32) -> i64 {
+    let mut bonus = screening_preference(f);
     if f.field_gun && f.moves && !f.threat_after && f.sight.bonus_after() > f.sight.bonus_before() {
         bonus += 115;
     }
@@ -53,7 +107,19 @@ fn board_preference(f: &BoardOrderFacts) -> i64 {
             bonus += f.sight.artillery_tiles().min(25) as i64 * 4;
         }
         if f.moves && safe_and_supplied {
-            bonus += f.sight.new_tiles().min(24) as i64 * 22;
+            bonus += f.sight.newly_surveyed_tiles(memory, turn).min(24) as i64 * 22;
+        }
+        let responds_to_threat = f.threat_before
+            || f.threat_after
+            || f.path_crosses_threat
+            || f.moving_toward_known_contact;
+        let replenishes = f.low_supplies && f.near_supply_after;
+        if f.moves
+            && !responds_to_threat
+            && !replenishes
+            && f.sight.revisits_recent_position(memory, turn)
+        {
+            bonus -= 120;
         }
     }
     if f.field_gun {
@@ -87,121 +153,38 @@ fn board_preference(f: &BoardOrderFacts) -> i64 {
     bonus
 }
 
-/// Remaining terrain movement cost in half-points. Occupancy is handled by
-/// route generation and the resolver, so a temporary ally cannot erase a goal.
-struct StrategicGoal {
-    target: Coordinate,
-    costs: BTreeMap<Coordinate, i32>,
-}
-
-impl StrategicGoal {
-    fn new(scenario: &Scenario, unit: &Unit) -> Result<Self, &'static str> {
-        let origin = unit
-            .board_position()
-            .ok_or("the AI mover is not on the map.")?;
-        let reserve_target = resource_target(scenario, unit, origin);
-        let positioning_goal = reserve_target
-            .is_none()
-            .then(|| tactics::positioning_goal(scenario, unit, origin))
-            .flatten();
-        let target = reserve_target.or(positioning_goal).unwrap_or_else(|| {
-            let inherited = non_supply_target(scenario, unit, origin);
-            if unit.kind() != UnitKind::FieldGun {
-                return inherited;
-            }
-            scenario
-                .units
-                .iter()
-                .filter(|ally| {
-                    ally.player_number() == unit.player_number() && ally.kind() == UnitKind::Tank
-                })
-                .filter_map(Unit::board_position)
-                .min_by_key(|tank| (distance(origin, *tank), *tank))
-                .unwrap_or(inherited)
-        });
-        let rule = movement::rules()
-            .into_iter()
-            .find(|rule| rule.kind == unit.kind())
-            .ok_or("the AI unit has no movement rule.")?;
-        let entry_cost = |position| {
-            scenario.map.tile_at(position).and_then(|terrain| {
-                rule.terrain_costs
-                    .iter()
-                    .find(|entry| entry.terrain == terrain && entry.cost > 0)
-                    .map(|entry| entry.cost)
+fn strategic_goal(scenario: &Scenario, unit: &Unit) -> Result<StrategicGoal, &'static str> {
+    let origin = unit
+        .board_position()
+        .ok_or("the AI mover is not on the map.")?;
+    let reserve_target = resource_target(scenario, unit, origin);
+    let positioning_goal = reserve_target
+        .is_none()
+        .then(|| tactics::positioning_goal(scenario, unit, origin))
+        .flatten();
+    let target = reserve_target.or(positioning_goal).unwrap_or_else(|| {
+        let inherited = non_supply_target(scenario, unit, origin);
+        if unit.kind() != UnitKind::FieldGun {
+            return inherited;
+        }
+        scenario
+            .units
+            .iter()
+            .filter(|ally| {
+                ally.player_number() == unit.player_number() && ally.kind() == UnitKind::Tank
             })
-        };
-        let mut reachable = BTreeSet::from([origin]);
-        let mut pending = vec![origin];
-        while let Some(position) = pending.pop() {
-            for next in neighbors(position) {
-                if entry_cost(next).is_some() && reachable.insert(next) {
-                    pending.push(next);
-                }
-            }
-        }
-        // Authored scout coordinates (or enemies) can lie on impassable terrain
-        // or another island. Aim for the closest tiles in our terrain component.
-        let closest = reachable
-            .iter()
-            .map(|position| distance(*position, target))
-            .min()
-            .ok_or("the AI goal has no reachable terrain.")?;
-        let desired_distance = if positioning_goal.is_some() {
-            0
-        } else if reserve_target.is_none() && unit.kind() == UnitKind::FieldGun {
-            8
-        } else {
-            1
-        };
-        // Depot adjacency and artillery standoff are geometric ranges. Search
-        // to that region, rather than subtracting a range from terrain costs.
-        let arrival_distance = desired_distance.max(closest);
-        let mut costs: BTreeMap<_, _> = reachable
-            .iter()
-            .filter(|position| distance(**position, target) <= arrival_distance)
-            .map(|position| (*position, 0))
-            .collect();
-        let mut pending: BTreeSet<_> = costs.keys().map(|position| (0, *position)).collect();
-        while let Some((cost, position)) = pending.pop_first() {
-            if costs.get(&position) != Some(&cost) {
-                continue;
-            }
-            // Reverse search pays entry into the current tile, not the tile
-            // preceding it. This matters at forest and mountain boundaries.
-            let step = entry_cost(position).ok_or("the AI goal is on impassable terrain.")?;
-            for previous in neighbors(position) {
-                if !reachable.contains(&previous) {
-                    continue;
-                }
-                let total = cost + step;
-                if costs.get(&previous).is_none_or(|known| total < *known) {
-                    costs.insert(previous, total);
-                    pending.insert((total, previous));
-                }
-            }
-        }
-        Ok(Self { target, costs })
-    }
-
-    fn cost(&self, position: Coordinate) -> Result<i32, &'static str> {
-        self.costs
-            .get(&position)
-            .copied()
-            .ok_or("the AI position is outside its goal's terrain component.")
-    }
-}
-
-fn neighbors(position: Coordinate) -> impl Iterator<Item = Coordinate> {
-    [
-        (position.x() - 1, position.y()),
-        (position.x() + 1, position.y()),
-        (position.x(), position.y() - 1),
-        (position.x(), position.y() + 1),
-    ]
-    .into_iter()
-    .filter(|(x, y)| *x >= 0 && *y >= 0)
-    .map(|(x, y)| Coordinate::new(x as u16, y as u16))
+            .filter_map(Unit::board_position)
+            .min_by_key(|tank| (distance(origin, *tank), *tank))
+            .unwrap_or(inherited)
+    });
+    let desired_distance = if positioning_goal.is_some() {
+        0
+    } else if reserve_target.is_none() && unit.kind() == UnitKind::FieldGun {
+        8
+    } else {
+        1
+    };
+    StrategicGoal::new(scenario, unit, target, desired_distance)
 }
 
 pub(crate) fn plan(
@@ -209,23 +192,49 @@ pub(crate) fn plan(
     player: PlayerNumber,
     enemy: &EnemyMemory,
     turn: i32,
+    collision_seed: u64,
 ) -> Result<Vec<UnitOrderInput>, &'static str> {
-    plan_with_forecast_score(scenario, player, enemy, turn, |_, _| 0)
+    plan_with_forecast_score(
+        scenario,
+        player,
+        enemy,
+        turn,
+        collision_seed,
+        PlanningMode::ArtillerySpotters,
+        |_, _, _| 0,
+    )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PlanningMode {
+    ArtillerySpotters,
+    Learned,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum ForecastPurpose {
+    Orders,
+    Resupply,
 }
 
 /// The scorer receives a simulated board built from the AI's observation,
-/// along with the number of remembered enemy contacts before simulation.
+/// the number of pre-simulation enemy contacts, and the decision being scored.
 pub(super) fn plan_with_forecast_score(
     scenario: &Scenario,
     player: PlayerNumber,
     enemy: &EnemyMemory,
     turn: i32,
-    score_forecast: impl Fn(&Scenario, usize) -> i64,
+    collision_seed: u64,
+    mode: PlanningMode,
+    score_forecast: impl Fn(&Scenario, usize, ForecastPurpose) -> i64,
 ) -> Result<Vec<UnitOrderInput>, &'static str> {
+    let forecast_turn = ForecastTurn {
+        number: turn,
+        collision_seed,
+    };
     let visible = visibility::visible_tiles(scenario, player);
     let mut observed = visibility::observed_scenario(scenario, player, &visible);
     let contacts = enemy.contacts(&observed, turn, CONTACT_POLICY);
-    let score_forecast = |board: &Scenario| score_forecast(board, contacts.len());
     // Projection hides gauges in GraphQL but retains their underlying values.
     // Replace them before any search, including combat and replenishment.
     for unit in &mut observed.units {
@@ -246,6 +255,14 @@ pub(super) fn plan_with_forecast_score(
         .iter()
         .filter(|unit| unit.player_number() == player)
         .collect();
+    let mut combat_units = own
+        .iter()
+        .copied()
+        .filter(|unit| unit.is_alive() && unit.kind() != UnitKind::Truck);
+    let last_infantry = combat_units
+        .next()
+        .filter(|unit| unit.kind() == UnitKind::Infantry && combat_units.next().is_none())
+        .map(Unit::unit_id);
     let mut orders = own
         .iter()
         .map(|unit| {
@@ -261,142 +278,226 @@ pub(super) fn plan_with_forecast_score(
         .iter()
         .any(|unit| unit.player_number() != player);
     if counterplay {
-        // Model an advancing opponent from the fog-limited board.
+        // Model opponent movement from the fog-limited board.
         // This board has already discarded hidden units and private resources.
         responses.push(advancing_orders(&observed, player.opponent())?);
+        if mode == PlanningMode::Learned {
+            let defense = responses.first().ok_or("the AI has no defensive reply.")?;
+            if let Some(reply) = withdrawal::reply(&observed, player, defense)? {
+                responses.push(reply);
+            }
+        }
     }
+    let predicted_destinations = responses
+        .iter()
+        .flatten()
+        .filter(|order| order.path.len() > 1)
+        .filter_map(|order| order.path.last())
+        .map(|end| Coordinate::new(end.x as u16, end.y as u16))
+        .collect();
     // Reuse terrain searches across every candidate simulation in this plan.
     let goals = own
         .iter()
         .filter(|unit| unit.board_position().is_some())
-        .map(|unit| Ok((unit.unit_id(), StrategicGoal::new(&observed, unit)?)))
+        .map(|unit| Ok((unit.unit_id(), strategic_goal(&observed, unit)?)))
         .collect::<Result<BTreeMap<_, _>, &'static str>>()?;
-    // Reserve the extra simulations for tactical coordination with observed
-    // enemies; scouting uses a single response and pass.
-    let passes = 1;
-    for pass in 0..passes {
-        let mut reserved = BTreeSet::new();
-        for (index, unit) in own.iter().enumerate() {
-            if unit.carrier_id().is_some() {
-                continue;
-            }
-            if pass > 0 {
-                // On the coordination pass retain every other unit's destination,
-                // including choices made later in the first pass.
-                reserved = orders
-                    .iter()
-                    .enumerate()
-                    .filter(|(other, _)| *other != index)
-                    .filter_map(|(_, order)| order.path.last())
-                    .map(|position| Coordinate::new(position.x as u16, position.y as u16))
-                    .collect();
-            }
-            let goal = goals
-                .get(&unit.unit_id())
-                .ok_or("the AI mover has no strategic goal.")?;
-            let origin = unit
-                .board_position()
-                .ok_or("the AI mover is not on the map.")?;
-            let contact = Contact::near(&contacts, unit, origin);
-            let candidates = candidates(&observed, unit, &reserved, goal, contact)?;
-            let mut best = orders
-                .get(index)
-                .ok_or("the AI unit has no order.")?
-                .clone();
-            // Match the response count used to sum forecast scores.
-            let score_scale = responses.len() as i64;
-            let fog_readiness = |order: &UnitOrderInput| {
-                let memory_readiness = contact.map_or(0, |contact| contact.readiness(order));
-                let scouting =
-                    order.attack_move == Some(true) && approaches_fog(&observed, &visible, order);
-                let scouting_readiness = i64::from(scouting) * 70;
-                (scouting_readiness + memory_readiness) * score_scale
-            };
-            let allied_destinations = if matches!(unit.kind(), UnitKind::Infantry | UnitKind::Tank)
-            {
-                own.iter()
-                    .zip(&orders)
-                    .filter(|(ally, _)| {
-                        ally.unit_id() != unit.unit_id()
-                            && ally.kind() != UnitKind::Truck
-                            && ally.board_position().is_some()
-                    })
-                    .filter_map(|(_, order)| order.path.last())
-                    .map(|tile| Coordinate::new(tile.x as u16, tile.y as u16))
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            let tactical_preference = |order: &UnitOrderInput| {
-                let positioning = tactics::counterfire(&observed, unit, order)
-                    + tactics::crossfire(&observed, unit, order)
-                    + tactics::dispersed_screen(order, &allied_destinations);
-                let board_preference = board::preference(
-                    board_preference,
-                    &observed,
-                    &visible,
-                    unit,
-                    order,
-                    contact.map(|contact| contact.position),
-                );
-                let last_contact = contact.map_or(0, |contact| {
-                    contact.order_preference(&observed, unit, origin, order)
-                });
-                let spotting = artillery_spotting(&observed, &visible, unit, order);
-                (positioning + board_preference + last_contact + spotting) * score_scale
-            };
-            let evaluate = |orders: &[UnitOrderInput]| {
-                counterplay_score(
-                    &observed,
-                    player,
-                    orders,
-                    &responses,
-                    &goals,
-                    &score_forecast,
-                )
-            };
-            let mut best_score =
-                evaluate(&orders)? + fog_readiness(&best) + tactical_preference(&best);
-            for candidate in candidates {
-                let readiness = fog_readiness(&candidate);
-                if !counterplay && candidate.attack_move == Some(true) && readiness == 0 {
-                    continue;
-                }
-                let preference = tactical_preference(&candidate);
-                *orders.get_mut(index).ok_or("the AI unit has no order.")? = candidate;
-                let late_advance = if turn >= 16 && unit.kind() != UnitKind::Truck {
-                    orders
-                        .get(index)
-                        .and_then(|order| order.path.last())
-                        .map_or(Ok(0), |end| {
-                            let end = Coordinate::new(end.x as u16, end.y as u16);
-                            Ok::<_, &'static str>(
-                                i64::from(goal.cost(origin)? - goal.cost(end)?) * 12,
-                            )
-                        })?
-                } else {
-                    0
-                };
-                let score = evaluate(&orders)? + readiness + preference + late_advance;
-                if score > best_score {
-                    best_score = score;
-                    best = orders
-                        .get(index)
-                        .ok_or("the AI unit has no order.")?
-                        .clone();
-                }
-            }
-            *orders.get_mut(index).ok_or("the AI unit has no order.")? = best;
-            let destination = orders
-                .get(index)
-                .ok_or("the AI unit has no order.")?
+    let evaluate = |orders: &[UnitOrderInput], purpose| {
+        counterplay_forecasts(
+            &observed,
+            forecast_turn,
+            player,
+            orders,
+            &responses,
+            &goals,
+            &|board| score_forecast(board, contacts.len(), purpose),
+        )
+    };
+    let mut last_chance_refill = None;
+    let mut reserved = BTreeSet::new();
+    for (index, unit) in own.iter().enumerate() {
+        if unit.carrier_id().is_some() {
+            continue;
+        }
+        let goal = goals
+            .get(&unit.unit_id())
+            .ok_or("the AI mover has no strategic goal.")?;
+        let origin = unit
+            .board_position()
+            .ok_or("the AI mover is not on the map.")?;
+        let contact = Contact::near(&contacts, unit, origin);
+        if Some(unit.unit_id()) == last_infantry
+            && !counterplay
+            && contact.is_none()
+            && let Some(refill) =
+                resupply::last_chance_path(&observed, &visible, enemy, unit, &reserved)?
+        {
+            let end = refill
                 .path
                 .last()
-                .ok_or("the AI order has no destination.")?;
-            reserved.insert(Coordinate::new(destination.x as u16, destination.y as u16));
+                .ok_or("the resupply route has no destination.")?;
+            reserved.insert(*end);
+            let mut order = hold(unit, origin);
+            order.path = refill.path.into_iter().map(coordinate_input).collect();
+            *orders.get_mut(index).ok_or("the AI unit has no order.")? = order;
+            last_chance_refill = Some((unit, refill.source));
+            continue;
         }
+        let candidates = candidates(
+            &observed,
+            unit,
+            &reserved,
+            goal,
+            contact,
+            &predicted_destinations,
+        )?;
+        let mut best = orders
+            .get(index)
+            .ok_or("the AI unit has no order.")?
+            .clone();
+        // Match the response count used to sum forecast scores.
+        let score_scale = responses.len() as i64;
+        let fog_readiness = |order: &UnitOrderInput| {
+            let memory_readiness = contact.map_or(0, |contact| contact.readiness(order));
+            let scouting =
+                order.attack_move == Some(true) && approaches_fog(&observed, &visible, order);
+            let scouting_readiness = i64::from(scouting) * 70;
+            (scouting_readiness + memory_readiness) * score_scale
+        };
+        let allied_destinations = if matches!(unit.kind(), UnitKind::Infantry | UnitKind::Tank) {
+            own.iter()
+                .zip(&orders)
+                .filter(|(ally, _)| {
+                    ally.unit_id() != unit.unit_id()
+                        && ally.kind() != UnitKind::Truck
+                        && ally.board_position().is_some()
+                })
+                .filter_map(|(_, order)| order.path.last())
+                .map(|tile| Coordinate::new(tile.x as u16, tile.y as u16))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let tactical_preference = |order: &UnitOrderInput| {
+            let positioning = tactics::counterfire(&observed, unit, order)
+                + tactics::crossfire(&observed, unit, order)
+                + tactics::dispersed_screen(order, &allied_destinations);
+            let board_preference = board::preference(
+                |facts| board_preference(facts, enemy, turn),
+                &observed,
+                &visible,
+                unit,
+                order,
+                contact.map(|contact| contact.position),
+            );
+            let last_contact = contact.map_or(0, |contact| {
+                contact.order_preference(&observed, unit, origin, order)
+            });
+            let spotting = artillery_spotting(&observed, &visible, unit, order);
+            (positioning + board_preference + last_contact + spotting) * score_scale
+        };
+        let baseline = evaluate(&orders, ForecastPurpose::Orders)?;
+        let mut best_score =
+            forecast_score(&baseline) + fog_readiness(&best) + tactical_preference(&best);
+        for candidate in candidates {
+            let readiness = fog_readiness(&candidate);
+            if !counterplay && candidate.attack_move == Some(true) && readiness == 0 {
+                continue;
+            }
+            let preference = tactical_preference(&candidate);
+            let repeats_target = candidate.indirect_fire.as_ref().is_some_and(|target| {
+                orders.iter().enumerate().any(|(other, order)| {
+                    other != index
+                        && order
+                            .indirect_fire
+                            .as_ref()
+                            .is_some_and(|aim| aim.x == target.x && aim.y == target.y)
+                })
+            });
+            *orders.get_mut(index).ok_or("the AI unit has no order.")? = candidate;
+            let forecasts = evaluate(&orders, ForecastPurpose::Orders)?;
+            // Position and targeting bonuses cannot justify a redundant shell.
+            if repeats_target && !adds_bombardment_damage(&forecasts, &baseline) {
+                continue;
+            }
+            let late_advance = if turn >= 16 && unit.kind() != UnitKind::Truck {
+                orders
+                    .get(index)
+                    .and_then(|order| order.path.last())
+                    .map_or(Ok(0), |end| {
+                        let end = Coordinate::new(end.x as u16, end.y as u16);
+                        Ok::<_, &'static str>(i64::from(goal.cost(origin)? - goal.cost(end)?) * 12)
+                    })?
+            } else {
+                0
+            };
+            let score = forecast_score(&forecasts) + readiness + preference + late_advance;
+            if score > best_score {
+                best_score = score;
+                best = orders
+                    .get(index)
+                    .ok_or("the AI unit has no order.")?
+                    .clone();
+            }
+        }
+        *orders.get_mut(index).ok_or("the AI unit has no order.")? = best;
+        let destination = orders
+            .get(index)
+            .ok_or("the AI unit has no order.")?
+            .path
+            .last()
+            .ok_or("the AI order has no destination.")?;
+        reserved.insert(Coordinate::new(destination.x as u16, destination.y as u16));
     }
-    logistics::support_with_freight(&observed, player, &mut orders, true)?;
+    let resupplying_infantry = last_chance_refill.map(|(unit, _)| unit.unit_id());
+    let holding_orders = if let Some((unit, resupply::RefillSource::Visible)) = last_chance_refill {
+        let origin = unit
+            .board_position()
+            .ok_or("the AI infantry is not on the map.")?;
+        let mut holding = orders.clone();
+        logistics::replace_order(&mut holding, unit, hold(unit, origin))?;
+        logistics::support_with_freight(&observed, player, &mut holding, true, None)?;
+        Some((unit.unit_id(), holding))
+    } else {
+        None
+    };
+    logistics::support_with_freight(&observed, player, &mut orders, true, resupplying_infantry)?;
+    let kept_last_chance_refill = if let Some((id, holding)) = holding_orders {
+        let response = responses.first().ok_or("the AI has no defensive reply.")?;
+        let settled_supplies = |orders: &[UnitOrderInput]| {
+            let board = forecast_turn.simulate(&observed, player, orders, response)?;
+            Ok::<_, &'static str>(
+                board
+                    .units
+                    .iter()
+                    .find(|unit| unit.unit_id() == id)
+                    .map(|unit| unit.supplies().current()),
+            )
+        };
+        // Truck routes and shared replenishment can make the visible crate
+        // less valuable than holding. A missing infantry ranks below a survivor.
+        if settled_supplies(&orders)? <= settled_supplies(&holding)? {
+            orders = holding;
+            false
+        } else {
+            true
+        }
+    } else {
+        last_chance_refill.is_some()
+    };
+    // Keep the dedicated last-chance route and leave contact tactics to the
+    // ordinary search. The rendezvous compares already finalized orders.
+    if mode == PlanningMode::Learned
+        && !counterplay
+        && contacts.is_empty()
+        && !kept_last_chance_refill
+    {
+        return coordination::prefer_resupply(&observed, player, orders, |orders| {
+            Ok(forecast_score(&evaluate(
+                orders,
+                ForecastPurpose::Resupply,
+            )?))
+        });
+    }
     Ok(orders)
 }
 
@@ -453,43 +554,13 @@ fn artillery_spotting(
     shared_sight as i64 * 14
 }
 
-fn defensive_orders(
-    scenario: &Scenario,
-    player: PlayerNumber,
-) -> Result<Vec<UnitOrderInput>, &'static str> {
-    scenario
-        .units
-        .iter()
-        .filter(|unit| unit.player_number() != player)
-        .map(|unit| {
-            let origin = scenario
-                .physical_position(unit)
-                .ok_or("the observed enemy has no position.")?;
-            let mut order = hold(unit, origin);
-            if unit.kind() != UnitKind::Truck && unit.carrier_id().is_none() {
-                order.ambush = Some(true);
-                let target = scenario
-                    .units
-                    .iter()
-                    .filter(|other| other.player_number() == player)
-                    .filter_map(Unit::board_position)
-                    .min_by_key(|position| (distance(origin, *position), *position));
-                order.direction = target.map(|position| facing(origin, position));
-                if order.direction.is_none() {
-                    order.direction = unit.direction();
-                }
-            }
-            Ok(order)
-        })
-        .collect()
-}
-
 fn candidates(
     scenario: &Scenario,
     unit: &Unit,
     reserved: &BTreeSet<Coordinate>,
     goal: &StrategicGoal,
     contact: Option<Contact>,
+    predicted_destinations: &BTreeSet<Coordinate>,
 ) -> Result<Vec<UnitOrderInput>, &'static str> {
     let origin = unit
         .board_position()
@@ -571,33 +642,50 @@ fn candidates(
         }));
     }
     if unit.kind() == UnitKind::FieldGun && ready {
+        let in_range = |tile| combat::within_indirect_range(origin, tile, rules.indirect_range);
+        let mut fire_at = |target| {
+            let mut order = hold(unit, origin);
+            order.indirect_fire = Some(coordinate_input(target));
+            candidates.push(order);
+        };
         for target in enemies
             .iter()
+            .copied()
             .take(8)
-            .filter(|target| combat::within_indirect_range(origin, **target, rules.indirect_range))
+            .filter(|target| in_range(*target))
         {
-            let mut order = hold(unit, origin);
-            order.indirect_fire = Some(coordinate_input(*target));
-            candidates.push(order);
+            fire_at(target);
         }
         if let Some(contact) = contact
             && !enemies.contains(&contact.position)
-            && combat::within_indirect_range(origin, contact.position, rules.indirect_range)
+            && in_range(contact.position)
             && !scenario
                 .units
                 .iter()
                 .any(|ally| ally.board_position() == Some(contact.position))
         {
-            let mut order = hold(unit, origin);
-            order.indirect_fire = Some(coordinate_input(contact.position));
-            candidates.push(order);
+            fire_at(contact.position);
+        }
+        let mut leads: Vec<_> = predicted_destinations
+            .iter()
+            .copied()
+            .filter(|target| {
+                in_range(*target)
+                    && !enemies.contains(target)
+                    && contact.is_none_or(|contact| contact.position != *target)
+            })
+            .collect();
+        leads.sort_by_key(|target| (distance(origin, *target), *target));
+        for target in leads.into_iter().take(8) {
+            fire_at(target);
         }
     }
+    let can_attack_move = match unit.kind() {
+        UnitKind::Infantry | UnitKind::Tank => ready,
+        UnitKind::FieldGun | UnitKind::Truck => false,
+    };
+    let mut contact_routes = Vec::new();
     for attack in [false, true] {
-        let can_attack_move = match unit.kind() {
-            UnitKind::Infantry | UnitKind::Tank => ready,
-            UnitKind::FieldGun | UnitKind::Truck => false,
-        };
         if attack && !can_attack_move {
             continue;
         }
@@ -622,7 +710,15 @@ fn candidates(
             .collect::<Result<Vec<_>, &'static str>>()?;
         paths.sort_by_key(|(rank, _)| *rank);
         let mut selected: Vec<_> = paths.iter().take(5).map(|(_, path)| path.clone()).collect();
-        if !attack {
+        if attack {
+            // Attack pathfinding can favor moving through an occupied square.
+            // Keep the ready versions of viable approaches around the contact.
+            for path in contact_routes.drain(..) {
+                if !selected.contains(&path) {
+                    selected.push(path);
+                }
+            }
+        } else {
             selected.extend(
                 paths
                     .into_iter()
@@ -631,6 +727,20 @@ fn candidates(
             );
             selected.sort();
             selected.dedup();
+            if can_attack_move {
+                for path in &selected {
+                    let approaches_contact = path.iter().skip(1).any(|tile| {
+                        enemies
+                            .iter()
+                            .copied()
+                            .chain(contact.map(|contact| contact.position))
+                            .any(|enemy| distance(*tile, enemy) <= 2)
+                    });
+                    if approaches_contact && affordable_path(scenario, unit, path, true)? == *path {
+                        contact_routes.push(path.clone());
+                    }
+                }
+            }
         }
         for path in selected {
             let mut order = hold(unit, origin);
@@ -643,14 +753,21 @@ fn candidates(
             }
             order.path = path.into_iter().map(coordinate_input).collect();
             if attack {
-                let countercharge = tactics::countercharge_order(&order, &enemies);
+                let countercharges = nearby_attack_facings(
+                    &order,
+                    &enemies,
+                    contact.map(|contact| contact.position),
+                );
                 let guarded =
                     tactics::guarded_arrival(scenario, &order, &enemies).filter(|candidate| {
-                        countercharge
-                            .as_ref()
-                            .is_none_or(|inherited| inherited.direction != candidate.direction)
+                        candidate
+                            .direction
+                            .is_some_and(|direction| !countercharges.contains(&direction))
                     });
-                candidates.extend(countercharge);
+                candidates.extend(countercharges.into_iter().map(|direction| UnitOrderInput {
+                    direction: Some(direction),
+                    ..order.clone()
+                }));
                 candidates.extend(guarded);
             }
             candidates.push(order);
@@ -659,9 +776,41 @@ fn candidates(
     Ok(candidates)
 }
 
-/// Attack moves can make contact on the route or on the square straight ahead
-/// at the end. Treat unseen land along that approach as a possible contact.
-fn approaches_fog(
+/// A nearby diagonal threat can move into either adjacent square. Simulate
+/// both legal facings so the same route can intercept either approach.
+fn nearby_attack_facings(
+    order: &UnitOrderInput,
+    enemies: &[Coordinate],
+    last_seen: Option<Coordinate>,
+) -> Vec<Direction> {
+    let [.., previous, end] = order.path.as_slice() else {
+        return Vec::new();
+    };
+    let end = Coordinate::new(end.x as u16, end.y as u16);
+    let previous = Coordinate::new(previous.x as u16, previous.y as u16);
+    let backward = Direction::between(end, previous);
+    [
+        Direction::North,
+        Direction::East,
+        Direction::South,
+        Direction::West,
+    ]
+    .into_iter()
+    .filter(|direction| Some(*direction) != backward && Some(*direction) != order.direction)
+    .filter(|direction| {
+        let (dx, dy) = direction_offset(*direction);
+        enemies.iter().copied().chain(last_seen).any(|enemy| {
+            let x = enemy.x() - end.x();
+            let y = enemy.y() - end.y();
+            (1..=2).contains(&(x.abs() + y.abs())) && x * dx + y * dy > 0
+        })
+    })
+    .collect()
+}
+
+/// Unseen route tiles may contain contact. A final attack check needs a
+/// visible target, so facing an unrevealed forest cannot scout for one.
+pub(super) fn approaches_fog(
     scenario: &Scenario,
     visible: &BTreeSet<Coordinate>,
     order: &UnitOrderInput,
@@ -680,7 +829,9 @@ fn approaches_fog(
         return false;
     };
     let (dx, dy) = direction_offset(direction);
-    unseen_land(end.x + dx, end.y + dy)
+    tactics::map_coordinate(scenario, end.x + dx, end.y + dy).is_some_and(|tile| {
+        !visible.contains(&tile) && scenario.map.tile_at(tile) != Some(Terrain::Forest)
+    })
 }
 
 fn direction_offset(direction: Direction) -> (i32, i32) {
@@ -692,21 +843,38 @@ fn direction_offset(direction: Direction) -> (i32, i32) {
     }
 }
 
-/// Sum scores across responses so each candidate is tested against the same
-/// counterplay. Order bonuses are scaled by the response count to match.
-fn counterplay_score(
+struct Forecast {
+    score: i64,
+    enemy_health: i32,
+    building_health: i32,
+}
+
+/// Apply the same weight to each response. Order preferences are scaled to match.
+fn forecast_score(forecasts: &[Forecast]) -> i64 {
+    forecasts.iter().map(|forecast| forecast.score).sum()
+}
+
+fn adds_bombardment_damage(forecasts: &[Forecast], baseline: &[Forecast]) -> bool {
+    forecasts.iter().zip(baseline).any(|(with, without)| {
+        with.enemy_health < without.enemy_health || with.building_health < without.building_health
+    })
+}
+
+fn counterplay_forecasts(
     scenario: &Scenario,
+    forecast_turn: ForecastTurn,
     player: PlayerNumber,
     own_orders: &[UnitOrderInput],
     responses: &[Vec<UnitOrderInput>],
     goals: &BTreeMap<UnitId, StrategicGoal>,
     score_forecast: &impl Fn(&Scenario) -> i64,
-) -> Result<i64, &'static str> {
-    let scores = responses
+) -> Result<Vec<Forecast>, &'static str> {
+    responses
         .iter()
         .map(|response| {
             forecast(
                 scenario,
+                forecast_turn,
                 player,
                 own_orders,
                 response,
@@ -714,55 +882,21 @@ fn counterplay_score(
                 score_forecast,
             )
         })
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(scores.iter().sum::<i64>())
-}
-
-fn non_supply_target(scenario: &Scenario, unit: &Unit, origin: Coordinate) -> Coordinate {
-    if unit.kind() != UnitKind::Truck
-        && let Some(target) = scenario
-            .units
-            .iter()
-            .filter(|other| other.player_number() != unit.player_number())
-            .filter_map(Unit::board_position)
-            .min_by_key(|position| (distance(origin, *position), *position))
-    {
-        return target;
-    }
-    let center = objective(scenario, origin);
-    // Keep one infantry guarding the central supply point; other combat units
-    // scout the opposing half instead of all camping there. Goals depend on the
-    // public map geometry and assigned side, never hidden starting positions.
-    let guard = scenario.units.iter().find(|other| {
-        other.player_number() == unit.player_number() && other.kind() == UnitKind::Infantry
-    });
-    if guard.is_none_or(|guard| guard.unit_id() != unit.unit_id()) && unit.kind() != UnitKind::Truck
-    {
-        Coordinate::new(
-            match unit.player_number() {
-                PlayerNumber::Player1 => (scenario.map.width() * 3 / 4) as u16,
-                PlayerNumber::Player2 => (scenario.map.width() / 4) as u16,
-            },
-            (scenario.map.height() / 2) as u16,
-        )
-    } else {
-        center
-    }
+        .collect()
 }
 
 fn forecast(
     scenario: &Scenario,
+    forecast_turn: ForecastTurn,
     player: PlayerNumber,
     own_orders: &[UnitOrderInput],
     enemy_orders: &[UnitOrderInput],
     goals: &BTreeMap<UnitId, StrategicGoal>,
     score_forecast: &impl Fn(&Scenario) -> i64,
-) -> Result<i64, &'static str> {
-    let mut board = scenario.clone();
-    let mut turns = Turns::default();
-    turns.submit(&mut board, player, 1, own_orders.to_vec())?;
-    turns.submit(&mut board, player.opponent(), 1, enemy_orders.to_vec())?;
+) -> Result<Forecast, &'static str> {
+    let board = forecast_turn.simulate(scenario, player, own_orders, enemy_orders)?;
     let mut score = 0_i64;
+    let mut enemy_health = 0;
     for before in &scenario.units {
         let after = board
             .units
@@ -775,6 +909,7 @@ fn forecast(
             100
         };
         if before.player_number() != player {
+            enemy_health += health;
             score += i64::from((before.hit_points().current() - health) * value);
             continue;
         }
@@ -803,5 +938,125 @@ fn forecast(
             }
         }
     }
-    Ok(score + score_forecast(&board))
+    Ok(Forecast {
+        score: score + score_forecast(&board),
+        enemy_health,
+        building_health: board
+            .buildings
+            .iter()
+            .map(|building| building.hit_points().current)
+            .sum(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        map_definition::MapDefinition,
+        test_support::{FixtureValue, TestResult},
+        turns,
+    };
+
+    fn attack_fixture() -> TestResult<Scenario> {
+        MapDefinition::parse(
+            r#"{
+                "width": 6, "height": 6, "theme": "GreenForest", "depots": [],
+                "features": [{"terrain": "Forest", "position": {"x": 0, "y": 1}}],
+                "units": [
+                    {"id": 1, "playerNumber": "Player1", "kind": "Tank",
+                     "position": {"x": 2, "y": 1}, "direction": "West"},
+                    {"id": 2, "playerNumber": "Player2", "kind": "Tank",
+                     "position": {"x": 1, "y": 2}, "direction": "East"}
+                ]
+            }"#,
+        )
+        .fixture()?
+        .scenario()
+        .fixture()
+    }
+
+    #[test]
+    fn attack_move_can_face_both_axes_of_a_diagonal_threat() -> TestResult {
+        let scenario = attack_fixture()?;
+        let unit = scenario.units.first().fixture()?;
+        let origin = unit.board_position().fixture()?;
+        let arrival = Coordinate::new(2, 2);
+        let threat = Coordinate::new(1, 3);
+        let mut order = hold(unit, origin);
+        order.path.push(coordinate_input(arrival));
+        order.attack_move = Some(true);
+        order.direction = Some(Direction::South);
+        // The straight heading is already available, so offer only West.
+        assert_eq!(
+            nearby_attack_facings(&order, &[threat], None),
+            [Direction::West],
+        );
+        // On a westbound arrival, South becomes the additional legal option.
+        order.path = [Coordinate::new(3, 2), arrival]
+            .into_iter()
+            .map(coordinate_input)
+            .collect();
+        order.direction = Some(Direction::West);
+        assert_eq!(
+            nearby_attack_facings(&order, &[threat], None),
+            [Direction::South],
+        );
+        // A remembered threat behind the final step cannot reverse the unit.
+        assert!(nearby_attack_facings(&order, &[], Some(Coordinate::new(3, 2))).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn forest_only_raises_fog_readiness_when_the_route_enters_it() -> TestResult {
+        let scenario = attack_fixture()?;
+        let unit = scenario.units.first().fixture()?;
+        let origin = unit.board_position().fixture()?;
+        let approach = Coordinate::new(1, 1);
+        let mut order = hold(unit, origin);
+        order.path.push(coordinate_input(approach));
+        order.attack_move = Some(true);
+        order.direction = Some(Direction::West);
+        let visible = BTreeSet::from([origin, approach]);
+        assert!(!approaches_fog(&scenario, &visible, &order));
+
+        order.path.push(coordinate_input(Coordinate::new(0, 1)));
+        assert!(approaches_fog(&scenario, &visible, &order));
+        Ok(())
+    }
+
+    #[test]
+    fn offers_attack_readiness_on_a_route_around_a_visible_tank() -> TestResult {
+        let scenario = attack_fixture()?;
+        let unit = scenario.units.first().fixture()?;
+        let target = Coordinate::new(1, 3);
+        let goal = StrategicGoal {
+            target,
+            costs: (0..6)
+                .flat_map(|x| (0..6).map(move |y| Coordinate::new(x, y)))
+                .map(|tile| (tile, distance(tile, target)))
+                .collect(),
+        };
+        let options = candidates(
+            &scenario,
+            unit,
+            &BTreeSet::new(),
+            &goal,
+            None,
+            &BTreeSet::new(),
+        )?;
+        let approach = [(2, 1), (2, 2), (2, 3), (1, 3)];
+        let uses_approach =
+            |order: &&UnitOrderInput| order.path.iter().map(|tile| (tile.x, tile.y)).eq(approach);
+        let orders = options.iter().filter(uses_approach).collect::<Vec<_>>();
+        assert!(orders.iter().any(|order| order.attack_move.is_none()));
+        let ready = orders
+            .into_iter()
+            .find(|order| {
+                order.attack_move == Some(true) && order.direction == Some(Direction::North)
+            })
+            .fixture()?;
+        turns::validate(&scenario, unit.player_number(), vec![ready.clone()])?;
+        Ok(())
+    }
 }

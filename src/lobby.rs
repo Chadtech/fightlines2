@@ -3,7 +3,7 @@ use crate::{
     admin::dashboard::{AdminPlayer, EntrySnapshot, EntryStatus},
     chat::{self, ChatMessage, Draft, Sender, Submission, Transcript},
     deployment::ShutdownNotice,
-    game::Game,
+    game::{Game, generate_collision_seed},
     game_log::GameLog,
     graphql::Context,
     lobby_id::LobbyId,
@@ -301,6 +301,7 @@ impl Lobby {
             self.host.clone(),
             self.players.clone(),
             scenario,
+            generate_collision_seed()?,
         )
         .with_chat(self.chat.clone()))
     }

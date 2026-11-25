@@ -612,7 +612,8 @@ mod tests {
                 let mut boarded = false;
                 let mut deployed = false;
                 for _ in 0..12 {
-                    let orders = easy::plan(&scenario, player).fixture()?;
+                    let orders = easy::plan(&scenario, player, turns.number, turns.collision_seed)
+                        .fixture()?;
                     resolve(&mut scenario, &mut turns, player, orders)?;
                     let passenger = scenario
                         .units
@@ -647,7 +648,13 @@ mod tests {
             .supply_cargo
             .push(CargoStock::new(ResourceKind::Fuel, 1024));
         let mut turns = Turns::default();
-        let orders = easy::plan(&scenario, PlayerNumber::Player1).fixture()?;
+        let orders = easy::plan(
+            &scenario,
+            PlayerNumber::Player1,
+            turns.number,
+            turns.collision_seed,
+        )
+        .fixture()?;
         resolve(&mut scenario, &mut turns, PlayerNumber::Player1, orders)?;
         let passenger = scenario
             .units
@@ -681,7 +688,13 @@ mod tests {
             .fixture()?
             .board(carrier);
         let mut turns = Turns::default();
-        let orders = easy::plan(&scenario, PlayerNumber::Player1).fixture()?;
+        let orders = easy::plan(
+            &scenario,
+            PlayerNumber::Player1,
+            turns.number,
+            turns.collision_seed,
+        )
+        .fixture()?;
         resolve(&mut scenario, &mut turns, PlayerNumber::Player1, orders)?;
         assert!(
             scenario
@@ -718,7 +731,13 @@ mod tests {
             .fixture()?
             .move_to(Coordinate::new(28, 3));
         let mut turns = Turns::default();
-        let orders = easy::plan(&scenario, PlayerNumber::Player1).fixture()?;
+        let orders = easy::plan(
+            &scenario,
+            PlayerNumber::Player1,
+            turns.number,
+            turns.collision_seed,
+        )
+        .fixture()?;
         assert!(
             orders
                 .iter()
@@ -737,7 +756,13 @@ mod tests {
                 .board_position()
                 .is_some()
         );
-        let mut orders = easy::plan(&scenario, PlayerNumber::Player1).fixture()?;
+        let mut orders = easy::plan(
+            &scenario,
+            PlayerNumber::Player1,
+            turns.number,
+            turns.collision_seed,
+        )
+        .fixture()?;
         let gun = scenario
             .units
             .iter()
@@ -779,7 +804,13 @@ mod tests {
         }"#).fixture()?.scenario().fixture()?;
         scenario.units.push(extra.units.first().fixture()?.clone());
         let mut turns = Turns::default();
-        let orders = easy::plan(&scenario, PlayerNumber::Player1).fixture()?;
+        let orders = easy::plan(
+            &scenario,
+            PlayerNumber::Player1,
+            turns.number,
+            turns.collision_seed,
+        )
+        .fixture()?;
         let submitted = serde_json::to_string(&orders).fixture()?;
         resolve(&mut scenario, &mut turns, PlayerNumber::Player1, orders)?;
         let truck = scenario
@@ -789,7 +820,13 @@ mod tests {
             .fixture()?;
         assert_eq!(scenario.passenger_count(truck.unit_id()), 2, "{submitted}");
         for _ in 0..8 {
-            let orders = easy::plan(&scenario, PlayerNumber::Player1).fixture()?;
+            let orders = easy::plan(
+                &scenario,
+                PlayerNumber::Player1,
+                turns.number,
+                turns.collision_seed,
+            )
+            .fixture()?;
             resolve(&mut scenario, &mut turns, PlayerNumber::Player1, orders)?;
             let first = scenario
                 .units
@@ -848,7 +885,7 @@ mod tests {
             .supply_cargo
             .push(CargoStock::new(ResourceKind::Fuel, 272));
         let mut board = scenario.clone();
-        let orders = easy::plan(&board, PlayerNumber::Player1).fixture()?;
+        let orders = easy::plan(&board, PlayerNumber::Player1, 1, 0).fixture()?;
         let carrier_order = orders.iter().find(|order| order.unit_id == "3").fixture()?;
         let gun_exit = carrier_order
             .unloads
@@ -905,7 +942,7 @@ mod tests {
             .push(CargoStock::new(ResourceKind::Supply, 256));
         scenario.units.push(donor);
         let mut board = scenario.clone();
-        let orders = easy::plan(&board, PlayerNumber::Player1).fixture()?;
+        let orders = easy::plan(&board, PlayerNumber::Player1, 1, 0).fixture()?;
         assert!(
             !orders
                 .iter()

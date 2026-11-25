@@ -55,6 +55,9 @@ pub struct GameStarted {
     pub map_type: MapId,
     pub players: Vec<RecordedPlayer>,
     pub scenario: Scenario,
+    /// Private movement seed. Archives from before seeded collisions omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collision_seed: Option<u64>,
     pub server_version: String,
     pub build_revision: Option<String>,
 }
@@ -619,19 +622,28 @@ impl Archive {
 
 /// Re-run captured orders using the current engine. Compare every authoritative
 /// board, pending status, outcome and playback frame, without re-running the AI.
-/// Source records remain readable even when a future engine produces differences.
+/// The verifier requires a recorded collision seed. Browser playback uses saved frames.
 pub fn replay(directory: &Path) -> io::Result<String> {
-    let mut scenario = None;
-    let mut turns = Turns::default();
+    let mut records = records(directory)?.into_iter().enumerate();
+    let (_, first) = records
+        .next()
+        .ok_or_else(|| io::Error::other("game log has no Started record"))?;
+    let Event::Started(started) = first.event else {
+        return Err(io::Error::other("game log must begin with Started"));
+    };
+    let collision_seed = started.collision_seed.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::Unsupported,
+            "game log has no recorded collision seed. View the saved game in the browser.",
+        )
+    })?;
+    let mut scenario = started.scenario;
+    let mut turns = Turns::new(1, collision_seed);
     let mut count = 0;
-    for (index, record) in records(directory)?.into_iter().enumerate() {
+    for (index, record) in records {
         let path = directory.join(format!("{index:08}.json"));
         match record.event {
-            Event::Started(started) if index == 0 => scenario = Some(started.scenario),
             Event::Submitted(mut submitted) => {
-                let scenario = scenario
-                    .as_mut()
-                    .ok_or_else(|| io::Error::other("game log must begin with Started"))?;
                 if submitted.submissions.is_empty()
                     && submitted.resigned_player.is_none()
                     && !submitted.outcome.is_some_and(|outcome| outcome.inactive())
@@ -641,7 +653,7 @@ pub fn replay(directory: &Path) -> io::Result<String> {
                 for submission in &submitted.submissions {
                     turns
                         .submit(
-                            scenario,
+                            &mut scenario,
                             submission.player_number,
                             submitted.turn_number,
                             submission.orders.clone(),
@@ -659,7 +671,7 @@ pub fn replay(directory: &Path) -> io::Result<String> {
                 let mut actual = SubmissionResult::new(
                     submitted.turn_number,
                     submitted.submissions.clone(),
-                    scenario,
+                    &scenario,
                     &turns,
                 );
                 actual.resigned_player = submitted.resigned_player;
@@ -704,9 +716,6 @@ pub fn replay(directory: &Path) -> io::Result<String> {
             Event::Chat(_) => {}
         }
     }
-    if scenario.is_none() {
-        return Err(io::Error::other("game log has no Started record"));
-    }
     Ok(format!(
         "Verified {count} submission records; next turn {}, outcome {:?}.",
         turns.number, turns.outcome
@@ -717,6 +726,7 @@ pub fn replay(directory: &Path) -> io::Result<String> {
 mod tests {
     use super::*;
     use crate::{
+        map::Coordinate,
         map_definition::MapDefinition,
         test_support::{FixtureValue, TestResult},
     };
@@ -784,6 +794,7 @@ mod tests {
             map_type: MapId::parse("supply-point".into()).fixture()?,
             players: Vec::new(),
             scenario: scenario.clone(),
+            collision_seed: Some(0),
             server_version: app_version::current().into(),
             build_revision: None,
         })?;
@@ -886,6 +897,90 @@ mod tests {
     }
 
     #[test]
+    fn replay_requires_a_collision_seed_and_preserves_unseeded_recordings() -> TestResult<()> {
+        let root = std::env::temp_dir().join(format!(
+            "fightlines-collision-log-{}-{}",
+            std::process::id(),
+            now()?.as_nanos()
+        ));
+        let directory = Directory::open(root.clone())?;
+        let mut scenario = MapDefinition::parse(r#"{
+            "width": 3, "height": 3, "theme": "GreenForest",
+            "features": [], "depots": [], "units": [
+                {"id": 1, "position": {"x": 0, "y": 1}, "playerNumber": "Player1", "kind": "Infantry", "direction": "East"},
+                {"id": 2, "position": {"x": 2, "y": 1}, "playerNumber": "Player2", "kind": "Infantry", "direction": "West"}
+            ]
+        }"#).fixture()?.scenario().fixture()?;
+        let contested = Coordinate::new(1, 1);
+        let submissions = vec![
+            Submission {
+                player_number: PlayerNumber::Player1,
+                orders: vec![serde_json::from_value(json!({
+                    "unit_id": "1", "path": [{"x": 0, "y": 1}, {"x": 1, "y": 1}]
+                }))?],
+            },
+            Submission {
+                player_number: PlayerNumber::Player2,
+                orders: vec![serde_json::from_value(json!({
+                    "unit_id": "2", "path": [{"x": 2, "y": 1}, {"x": 1, "y": 1}]
+                }))?],
+            },
+        ];
+        let collision_seed = 1;
+        let mut log = directory.start(GameStarted {
+            chat: Vec::new(),
+            game_id: LobbyId::from_token("01".repeat(16)),
+            name: "Collision fixture".into(),
+            map_type: MapId::default(),
+            players: Vec::new(),
+            scenario: scenario.clone(),
+            collision_seed: Some(collision_seed),
+            server_version: "test".into(),
+            build_revision: None,
+        })?;
+        let mut turns = Turns::new(1, collision_seed);
+        for submission in &submissions {
+            turns
+                .submit(
+                    &mut scenario,
+                    submission.player_number,
+                    1,
+                    submission.orders.clone(),
+                )
+                .fixture()?;
+        }
+        assert_eq!(
+            scenario
+                .units
+                .iter()
+                .find(|unit| unit.board_position() == Some(contested))
+                .fixture()?
+                .player_number(),
+            PlayerNumber::Player2,
+        );
+        log.submitted(SubmissionResult::new(1, submissions, &scenario, &turns))?;
+        replay(&log.directory)?;
+
+        let start_path = log.directory.join("00000000.json");
+        let mut start_record: serde_json::Value =
+            serde_json::from_reader(File::open(&start_path)?)?;
+        start_record["event"]["data"]
+            .as_object_mut()
+            .fixture()?
+            .remove("collision_seed");
+        fs::write(start_path, serde_json::to_vec(&start_record)?)?;
+
+        let error = replay(&log.directory).err().fixture()?;
+        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+        assert!(error.to_string().contains("no recorded collision seed"));
+        let archive = Archive::read(&log.directory)?;
+        assert_eq!(archive.started.collision_seed, None);
+        assert_eq!(archive.turn_count(), 1);
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
     fn archives_hidden_combat_terminal_outcomes_and_detects_missing_or_malformed_records()
     -> TestResult<()> {
         let root = std::env::temp_dir().join(format!(
@@ -923,6 +1018,7 @@ mod tests {
             map_type: MapId::default(),
             players: vec![],
             scenario: scenario.clone(),
+            collision_seed: Some(0),
             server_version: "test".into(),
             build_revision: None,
         })?;

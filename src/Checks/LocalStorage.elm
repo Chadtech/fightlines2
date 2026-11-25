@@ -467,6 +467,10 @@ featureChecks =
             (load "{\"features\":[\"ai-difficulty\",\"placeholder\"]}" == Ok ( on, Nothing ))
         , check "retired tournament feature preserves other features"
             (load "{\"features\":[\"tournament-very-hard\",\"placeholder\"]}" == Ok ( on, Nothing ))
+        , check "retired Learned AI feature preserves other features"
+            (load "{\"features\":[\"learned-ai\",\"placeholder\"]}" == Ok ( on, Nothing ))
+        , check "retired matchmaking room feature preserves other features"
+            (load "{\"features\":[\"matchmaking-room\",\"placeholder\"]}" == Ok ( on, Nothing ))
         , check "feature storage round trips"
             (roundTrip { enabled = Features.all })
         , check "army styles default to the standard artwork"

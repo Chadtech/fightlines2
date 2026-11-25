@@ -3488,7 +3488,7 @@ mod tests {
             enemy.path = path;
 
             // The turning tank wins the corner on a simultaneous arrival.
-            let result = resolve_fixture_movement(&scenario, &orders, 2)?;
+            let result = resolve_fixture_movement(&scenario, &orders, 1)?;
             let (before, volley) = result
                 .frames
                 .iter()

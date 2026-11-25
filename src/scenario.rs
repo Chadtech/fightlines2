@@ -308,12 +308,19 @@ impl Exhaustion {
         }
     }
 
-    fn advance(self) -> Self {
+    fn after_upkeep(self, supplies_before_upkeep: Supplies) -> Self {
+        if supplies_before_upkeep.current > supplies_before_upkeep.upkeep_per_turn {
+            return Self::Supplied;
+        }
         let turns_remaining = match self {
             Self::Supplied => 2,
             Self::Exhausted { turns_remaining } => turns_remaining.saturating_sub(1),
         };
         Self::Exhausted { turns_remaining }
+    }
+
+    fn is_expired(self) -> bool {
+        self.turns_remaining() == Some(0)
     }
 }
 
@@ -580,7 +587,11 @@ impl Unit {
     }
 
     pub(crate) fn exhaustion_expired(&self) -> bool {
-        self.exhaustion.turns_remaining() == Some(0)
+        self.exhaustion.is_expired()
+    }
+
+    pub(crate) fn survives_upkeep_without_replenishment(&self) -> bool {
+        !self.exhaustion.after_upkeep(self.supplies).is_expired()
     }
 
     /// Conservative simulation assumption for an observed enemy whose gauges are
@@ -872,12 +883,8 @@ impl Scenario {
             })
             .collect();
         for unit in &mut self.units {
+            unit.exhaustion = unit.exhaustion.after_upkeep(unit.supplies);
             unit.supplies.current = (unit.supplies.current - unit.supplies.upkeep_per_turn).max(0);
-            unit.exhaustion = if unit.supplies.current > 0 {
-                Exhaustion::Supplied
-            } else {
-                unit.exhaustion.advance()
-            };
         }
         let losses = unit_loss::exhaustion(&self.units);
         let lost: Vec<_> = self

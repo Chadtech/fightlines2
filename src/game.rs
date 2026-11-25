@@ -25,6 +25,7 @@ use crate::{
     visibility,
 };
 use juniper::{FieldError, FieldResult, GraphQLObject};
+use rand::{TryRng, rngs::SysRng};
 use std::{
     collections::BTreeMap,
     sync::TryLockError,
@@ -32,6 +33,17 @@ use std::{
 };
 
 const FINISHED_GAME_RETENTION: Duration = Duration::from_secs(16 * 60);
+
+pub(crate) fn generate_collision_seed() -> FieldResult<u64> {
+    SysRng.try_next_u64().map_err(|error| {
+        tracing::error!(
+            event = "collision_seed_generation_failed",
+            error = %error,
+            "could not generate the game collision seed"
+        );
+        server_log::internal_error("The game could not be initialized.")
+    })
+}
 
 /// Starting consumes the lobby. The source ID keeps existing invite URLs
 /// resolvable for polling players and repeated start requests.
@@ -104,6 +116,7 @@ impl Game {
         host: SessionToken,
         players: Vec<Player>,
         scenario: Scenario,
+        collision_seed: u64,
     ) -> Self {
         let now = Instant::now();
         Self {
@@ -115,7 +128,7 @@ impl Game {
             ai_memory: ai::EnemyMemory::default(),
             observations: PlayerNumber::ALL
                 .map(|player| visibility::PlayerObservation::new(&scenario, player)),
-            turns: Turns::default(),
+            turns: Turns::new(1, collision_seed),
             finished_at: None,
             access: GameAccess::Members,
             scenario,
@@ -251,6 +264,7 @@ impl Game {
                         })
                         .collect(),
                     scenario: self.scenario.clone(),
+                    collision_seed: Some(self.turns.collision_seed),
                     server_version: app_version::current().into(),
                     build_revision: option_env!("FIGHTLINES_BUILD_REVISION").map(String::from),
                 })
@@ -541,23 +555,25 @@ impl Game {
         if let Some((ai_player, opponent)) = ai_player {
             // Planning sees only the AI's observation of the pre-turn board. It never
             // receives the human's draft or submitted orders.
+            let collision_seed = self.turns.collision_seed;
             let ai_orders = match opponent {
-                AiOpponent::Easy => ai::easy::plan(&self.scenario, ai_player),
-                AiOpponent::ScreenedBattery => {
-                    ai::hard::plan(&self.scenario, ai_player, &self.ai_memory, turn_number)
-                }
-                AiOpponent::FindTheBlindSide => {
-                    ai::very_hard::plan(&self.scenario, ai_player, &self.ai_memory, turn_number)
+                AiOpponent::Easy => {
+                    ai::easy::plan(&self.scenario, ai_player, turn_number, collision_seed)
                 }
                 AiOpponent::ArtillerySpotters => ai::artillery_spotters::plan(
                     &self.scenario,
                     ai_player,
                     &self.ai_memory,
                     turn_number,
+                    collision_seed,
                 ),
-                AiOpponent::Learned => {
-                    ai::learned::plan(&self.scenario, ai_player, &self.ai_memory, turn_number)
-                }
+                AiOpponent::Learned => ai::learned::plan(
+                    &self.scenario,
+                    ai_player,
+                    &self.ai_memory,
+                    turn_number,
+                    collision_seed,
+                ),
             }
             .map_err(|error| {
                 tracing::error!(
@@ -621,7 +637,7 @@ impl Game {
                     && let Some(projected) = &self.observations[player.index()].last_resolution
                 {
                     self.ai_memory
-                        .observe(player, projected.turn_number, &projected.frames);
+                        .observe_resolved_turn(player, &self.turns, projected);
                 }
             }
         }
@@ -970,6 +986,7 @@ mod tests {
             SessionToken::from_token("Player1".to_owned()),
             players,
             scenario,
+            0,
         );
         game.activity = [Some(ActivityClock::new(now)); 2];
         Ok(game)
@@ -1253,6 +1270,7 @@ mod tests {
                 host.clone(),
                 fixture.players,
                 fixture.scenario,
+                0,
             );
             game.enable_inactivity();
             assert!(game.activity[ai.index()].is_none());
@@ -1362,6 +1380,7 @@ mod tests {
                 },
             ],
             scenario.clone(),
+            0,
         );
         let orders: Vec<UnitOrderInput> = serde_json::from_value(serde_json::json!([
             { "unit_id": "1", "path": [{ "x": 0, "y": 1 }] }
@@ -1431,6 +1450,7 @@ mod tests {
                 name: PlayerName::parse("Host").fixture()?,
             }],
             scenario,
+            0,
         );
         game.record_start(&logs).fixture()?;
         assert!(!game.is_expired(Instant::now() + FINISHED_GAME_RETENTION));
@@ -1494,6 +1514,7 @@ mod tests {
                     },
                 ],
                 scenario,
+                0,
             );
             // A remote depot and freight remain outside both armies' sight.
             let hidden = Coordinate::new(4, 1);

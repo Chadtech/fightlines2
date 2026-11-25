@@ -148,6 +148,7 @@ submit activity label =
             [ S.col
             , S.shrink0
             , S.w32
+            , S.childButtons [ S.px1 ]
             , S.compactViewport
                 [ S.wFull
                 , S.minW0

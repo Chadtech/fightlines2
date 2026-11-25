@@ -10,7 +10,43 @@ use crate::{
     unit_order::{UnitOrder, UnitOrderKind},
     visibility,
 };
+use blake2::{Blake2s256, Digest};
 use std::collections::{BTreeMap, BTreeSet};
+
+enum MovementPhase<'a> {
+    Initial,
+    Dismount(&'a Combat),
+}
+
+struct MovementTurn<'a> {
+    number: i32,
+    collision_seed: u64,
+    phase: MovementPhase<'a>,
+}
+
+impl MovementTurn<'_> {
+    fn priority_at(&self, tick: i32, destination: Coordinate) -> PlayerNumber {
+        let phase = match self.phase {
+            MovementPhase::Initial => 0,
+            MovementPhase::Dismount(_) => 1,
+        };
+        // Preserve the encoding so recorded collisions and retries draw the same result.
+        let digest = Blake2s256::new()
+            .chain_update(b"FightLines movement collision v1")
+            .chain_update(self.collision_seed.to_le_bytes())
+            .chain_update(self.number.to_le_bytes())
+            .chain_update([phase])
+            .chain_update(tick.to_le_bytes())
+            .chain_update(destination.x().to_le_bytes())
+            .chain_update(destination.y().to_le_bytes())
+            .finalize();
+        if digest[0] & 1 == 0 {
+            PlayerNumber::Player1
+        } else {
+            PlayerNumber::Player2
+        }
+    }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum ResolutionError {
@@ -123,7 +159,7 @@ pub fn resolve(
     orders: &[UnitOrder],
     turn: i32,
 ) -> Result<MovementResolution, ResolutionError> {
-    resolve_transport(scenario, orders, turn, &BTreeSet::new())
+    resolve_transport(scenario, orders, turn, 0, &BTreeSet::new())
 }
 
 /// Dependent infantry remain aboard during transport; their accepted actions stay intact.
@@ -131,6 +167,7 @@ pub fn resolve_transport(
     scenario: &Scenario,
     orders: &[UnitOrder],
     turn: i32,
+    collision_seed: u64,
     waiting: &BTreeSet<UnitId>,
 ) -> Result<MovementResolution, ResolutionError> {
     let active: Vec<_> = orders
@@ -139,7 +176,12 @@ pub fn resolve_transport(
         .cloned()
         .collect();
     let loads = turns::planned_loads(scenario, &active);
-    resolve_prepared(scenario, orders, turn, None, &loads, waiting)
+    let movement_turn = MovementTurn {
+        number: turn,
+        collision_seed,
+        phase: MovementPhase::Initial,
+    };
+    resolve_prepared(scenario, orders, &movement_turn, &loads, waiting)
 }
 
 /// Transport has finished; dismounted infantry cannot start another boarding.
@@ -147,9 +189,15 @@ pub fn resolve_dismounts(
     scenario: &Scenario,
     orders: &[UnitOrder],
     turn: i32,
+    collision_seed: u64,
     combat: &Combat,
 ) -> Result<MovementResolution, ResolutionError> {
-    resolve_prepared(scenario, orders, turn, Some(combat), &[], &BTreeSet::new())
+    let movement_turn = MovementTurn {
+        number: turn,
+        collision_seed,
+        phase: MovementPhase::Dismount(combat),
+    };
+    resolve_prepared(scenario, orders, &movement_turn, &[], &BTreeSet::new())
 }
 
 /// A collision retry may shorten an attempted route without changing the accepted action.
@@ -192,8 +240,7 @@ struct MovementBoundary {
 fn resolve_prepared(
     scenario: &Scenario,
     orders: &[UnitOrder],
-    turn: i32,
-    combat: Option<&Combat>,
+    movement_turn: &MovementTurn<'_>,
     loads: &[PlannedLoad],
     waiting: &BTreeSet<UnitId>,
 ) -> Result<MovementResolution, ResolutionError> {
@@ -240,7 +287,7 @@ fn resolve_prepared(
         .collect::<Result<Vec<_>, ResolutionError>>()?;
     let mut stopped = BTreeSet::new();
     loop {
-        let mut result = resolve_arrivals(scenario, &routes, turn, combat, &combat_orders)?;
+        let mut result = resolve_arrivals(scenario, &routes, movement_turn, &combat_orders)?;
         result.stopped.extend(&stopped);
         let mut occupied: BTreeMap<Coordinate, Vec<_>> = BTreeMap::new();
         for unit in &result.board.units {
@@ -323,8 +370,7 @@ fn resolve_prepared(
 fn resolve_arrivals(
     scenario: &Scenario,
     orders: &[MovementPlan],
-    turn: i32,
-    combat: Option<&Combat>,
+    movement_turn: &MovementTurn<'_>,
     combat_orders: &[UnitOrder],
 ) -> Result<MovementResolution, ResolutionError> {
     let rules = movement::rules();
@@ -403,10 +449,9 @@ fn resolve_arrivals(
             .ok_or(ResolutionError::MissingTerrain)?;
     }
     let mut initial_frame = frame(&board, 0, board.units.clone());
-    let already_prepared = combat.is_some();
-    let mut combat = match combat {
-        Some(combat) => combat.clone(),
-        None => Combat::prepare(&mut board, combat_orders),
+    let (mut combat, already_prepared) = match movement_turn.phase {
+        MovementPhase::Initial => (Combat::prepare(&mut board, combat_orders), false),
+        MovementPhase::Dismount(combat) => (combat.clone(), true),
     };
     let mut stopped = BTreeSet::new();
     let mut contact_reveals = BTreeSet::new();
@@ -432,13 +477,14 @@ fn resolve_arrivals(
     }) {
         frames.push(frame(&board, 180, combat.frame_units(&board.units)));
     }
-    let priority = if turn % 2 == 1 {
-        PlayerNumber::Player1
-    } else {
-        PlayerNumber::Player2
-    };
     let mut previous_tick = 0;
     let movement_ms = |tick| tick * MOVEMENT_DURATION_MS / ticks;
+    let next_attack_step = |id, paths: &BTreeMap<UnitId, Vec<Coordinate>>| {
+        let order = orders
+            .iter()
+            .find(|order| order.unit_id == id && order.kind == UnitOrderKind::AttackMove)?;
+        order.path.get(paths.get(&id)?.len()).copied()
+    };
     for (tick, boundary) in timeline {
         let turning: Vec<_> = boundary
             .facing_changes
@@ -486,6 +532,7 @@ fn resolve_arrivals(
         let mut blocked = BTreeSet::new();
         let mut stop_after_arrival = BTreeSet::new();
         let mut collisions = BTreeSet::new();
+        let mut tile_priorities = BTreeMap::new();
         let collision_pair = |first: UnitId, second: UnitId| [first.min(second), first.max(second)];
         // Opposing claims on an empty square admit one team, then stop every claimant.
         for (id, destination) in &intents {
@@ -503,7 +550,10 @@ fn resolve_arrivals(
             }) {
                 collisions.insert(collision_pair(*id, *other_id));
                 stop_after_arrival.insert(*id);
-                if unit.player_number() != priority {
+                let priority = tile_priorities
+                    .entry(*destination)
+                    .or_insert_with(|| movement_turn.priority_at(tick, *destination));
+                if unit.player_number() != *priority {
                     blocked.insert(*id);
                 }
             }
@@ -637,6 +687,7 @@ fn resolve_arrivals(
         stopped.extend(stop_after_arrival);
         // Acquiring a target on arrival requires sight after simultaneous movement.
         let mut visible_by_player = PlayerNumber::ALL.map(|_| None);
+        let mut arrival_replies = Vec::new();
         for (id, facing) in completing_attack_moves {
             let mover = board
                 .units
@@ -668,17 +719,32 @@ fn resolve_arrivals(
                 })
                 .min_by_key(|unit| unit.unit_id());
             if let Some(target) = target {
-                contacts.push((id, target.unit_id()));
-                stopped.extend([id, target.unit_id()]);
+                let target = target.unit_id();
+                contacts.push((id, target));
+                // The final facing projects a combat edge into the target's square.
+                // An opposing advance can answer with the same facing rules as a collision.
+                if !stopped.contains(&target)
+                    && let Some(next_step) = next_attack_step(target, &paths)
+                {
+                    arrival_replies.push((next_step != origin, target, id));
+                }
             }
         }
-        // Retreat from settled allies before combat. A passing ally may still
-        // leave; overlapping halted allies are settled by arrival time on retry,
-        // so a later follower cannot force its leader away from enemy contact.
+        // As with physical collisions, prefer a target on the responder's route.
+        arrival_replies.sort_unstable();
+        contacts.extend(
+            arrival_replies
+                .into_iter()
+                .map(|(_, shooter, target)| (shooter, target)),
+        );
         let participants: BTreeSet<_> = contacts
             .iter()
             .flat_map(|(attacker, target)| [*attacker, *target])
             .collect();
+        stopped.extend(&participants);
+        // Retreat from settled allies before combat. A passing ally may still
+        // leave; overlapping halted allies are settled by arrival time on retry,
+        // so a later follower cannot force its leader away from enemy contact.
         for id in participants {
             let unit = board
                 .units
@@ -788,19 +854,13 @@ fn resolve_arrivals(
             })
             .collect();
         frames.push(arrival);
-        let next_attack_step = |id| {
-            let order = orders
-                .iter()
-                .find(|order| order.unit_id == id && order.kind == UnitOrderKind::AttackMove)?;
-            order.path.get(paths.get(&id)?.len()).copied()
-        };
         combat.engage_contacts(
             &mut board,
             &mut stopped,
             &mut frames,
             &contacts,
             &arrived,
-            next_attack_step,
+            |id| next_attack_step(id, &paths),
         );
         previous_tick = tick;
     }
@@ -1046,7 +1106,7 @@ mod tests {
     }
 
     #[test]
-    fn intersections_at_different_times_miss_but_equal_claims_stop_and_alternate()
+    fn intersections_at_different_times_miss_but_equal_claims_stop()
     -> Result<(), Box<dyn std::error::Error>> {
         let (scenario, orders) = setup(&[
             ("11", &[(0, 1), (1, 1), (2, 1), (3, 1)]),
@@ -1066,11 +1126,13 @@ mod tests {
             ("1", &[(0, 1), (1, 1), (2, 1)]),
             ("6", &[(1, 0), (1, 1), (1, 2)]),
         ])?;
-        for turn in [1, 2] {
-            let result = resolve(&scenario, &orders, turn)?;
+        let collision_seed = 6;
+        for (turn, winner, loser) in [(1, "6", "1"), (2, "1", "6")] {
+            let result =
+                resolve_transport(&scenario, &orders, turn, collision_seed, &BTreeSet::new())?;
             assert_eq!(result.stopped.len(), 2);
             let mut collision = MovementCollision::between(orders[0].unit_id, orders[1].unit_id);
-            if turn == 1 {
+            if winner == "1" {
                 collision.second_approach = Some(Direction::South);
             } else {
                 collision.first_approach = Some(Direction::East);
@@ -1083,14 +1145,81 @@ mod tests {
                     .collect::<Vec<_>>(),
                 vec![collision]
             );
-            let winner = if turn == 1 { "1" } else { "6" };
-            let loser = if turn == 1 { "6" } else { "1" };
             assert_eq!(path(&result, winner)?.last(), Some(&Coordinate::new(1, 1)));
             assert_eq!(path(&result, loser)?.len(), 1);
             orders.reverse();
-            let reversed = resolve(&scenario, &orders, turn)?;
+            let reversed =
+                resolve_transport(&scenario, &orders, turn, collision_seed, &BTreeSet::new())?;
             assert_eq!(result.paths, reversed.paths);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn seeded_contests_can_admit_different_sides_at_the_same_tick() -> TestResult<()> {
+        let (scenario, mut orders) = setup(&[
+            ("1", &[(0, 0), (1, 0), (2, 0)]),
+            ("6", &[(2, 0), (1, 0), (0, 0)]),
+            ("2", &[(0, 1), (1, 1), (2, 1)]),
+            ("7", &[(2, 1), (1, 1), (0, 1)]),
+        ])?;
+        let resolve_seeded =
+            |orders: &[UnitOrder]| resolve_transport(&scenario, orders, 1, 1, &BTreeSet::new());
+        for attack_moves in [false, true] {
+            if attack_moves {
+                for order in &mut orders {
+                    attack_move(order, ArrivalFacing::AlongRoute)?;
+                }
+            }
+            let result = resolve_seeded(&orders)?;
+            assert_eq!(
+                path(&result, "1")?,
+                [Coordinate::new(0, 0), Coordinate::new(1, 0)]
+            );
+            assert_eq!(path(&result, "6")?, [Coordinate::new(2, 0)]);
+            assert_eq!(path(&result, "2")?, [Coordinate::new(0, 1)]);
+            assert_eq!(
+                path(&result, "7")?,
+                [Coordinate::new(2, 1), Coordinate::new(1, 1)]
+            );
+            assert_eq!(result.stopped.len(), 4);
+            let shots: Vec<_> = result
+                .frames
+                .iter()
+                .flat_map(|frame| &frame.shots)
+                .collect();
+            assert_eq!(shots.len(), if attack_moves { 4 } else { 0 });
+            assert!(
+                shots
+                    .iter()
+                    .all(|shot| shot.target_health.after.current() == 12)
+            );
+
+            orders.reverse();
+            let reversed = resolve_seeded(&orders)?;
+            assert_eq!(result.paths, reversed.paths);
+
+            let second_pair: Vec<_> = orders
+                .iter()
+                .filter(|order| order.path().first().is_some_and(|origin| origin.y() == 1))
+                .cloned()
+                .collect();
+            let single_contest = resolve_seeded(&second_pair)?;
+            assert_eq!(path(&result, "2")?, path(&single_contest, "2")?);
+            assert_eq!(path(&result, "7")?, path(&single_contest, "7")?);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn dismount_contests_draw_separately_from_initial_movement() -> TestResult<()> {
+        let (scenario, orders) = setup(&[("1", &[(0, 0), (1, 0)]), ("6", &[(2, 0), (1, 0)])])?;
+        let collision_seed = 3;
+        let initial = resolve_transport(&scenario, &orders, 1, collision_seed, &BTreeSet::new())?;
+        let combat = Combat::prepare(&mut scenario.clone(), &[]);
+        let dismounted = resolve_dismounts(&scenario, &orders, 1, collision_seed, &combat)?;
+        assert_eq!(path(&initial, "1")?.last(), Some(&Coordinate::new(1, 0)));
+        assert_eq!(path(&dismounted, "6")?.last(), Some(&Coordinate::new(1, 0)));
         Ok(())
     }
 
@@ -1443,10 +1572,13 @@ mod tests {
                             vec![Coordinate::new(6, 0)]
                         },
                     )?);
-                    for turn in [1, 2] {
-                        let result = resolve(scenario, &orders, turn)?;
+                    for (collision_seed, contested_leader_x) in [(0, 4), (1, 3)] {
+                        let resolve_column = |orders: &[UnitOrder]| {
+                            resolve_transport(scenario, orders, 1, collision_seed, &BTreeSet::new())
+                        };
+                        let result = resolve_column(&orders)?;
                         let leader_x = if advancing_enemy {
-                            if turn == 1 { 4 } else { 3 }
+                            contested_leader_x
                         } else {
                             5
                         };
@@ -1481,11 +1613,8 @@ mod tests {
                             positions.iter().collect::<BTreeSet<_>>().len(),
                             positions.len()
                         );
-                        let reversed = resolve(
-                            scenario,
-                            &orders.iter().rev().cloned().collect::<Vec<_>>(),
-                            turn,
-                        )?;
+                        let reversed =
+                            resolve_column(&orders.iter().rev().cloned().collect::<Vec<_>>())?;
                         assert_eq!(result.paths, reversed.paths);
                         assert_eq!(
                             serde_json::to_value(&result.frames)?,
@@ -1753,6 +1882,40 @@ mod tests {
                 })
             };
             assert_eq!(health(&result), health(&reversed));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_attack_move_endpoint_exchanges_fire_with_a_head_on_advancer() -> TestResult<()> {
+        for (continuing_route, expected_damage) in [
+            (&[(0, 1), (1, 1), (2, 1), (3, 1)][..], &[4, 4][..]),
+            (&[(1, 0), (1, 1), (1, 2)][..], &[12][..]),
+        ] {
+            let (scenario, mut orders) =
+                setup(&[("11", continuing_route), ("14", &[(3, 1), (2, 1)])])?;
+            for order in &mut orders {
+                attack_move(order, ArrivalFacing::AlongRoute)?;
+            }
+            let result = resolve(&scenario, &orders, 1)?;
+            assert_eq!(path(&result, "11")?, orders.first().fixture()?.path()[..2]);
+            assert_eq!(path(&result, "14")?, orders.last().fixture()?.path());
+            let volleys: Vec<_> = result
+                .frames
+                .iter()
+                .filter(|frame| !frame.shots.is_empty())
+                .collect();
+            let [volley] = volleys.as_slice() else {
+                return Err("expected one volley".into());
+            };
+            let damage: Vec<_> = volley.shots.iter().map(|shot| shot.damage).collect();
+            assert_eq!(damage, expected_damage);
+            assert!(
+                result
+                    .frames
+                    .iter()
+                    .all(|frame| frame.collisions.is_empty())
+            );
         }
         Ok(())
     }

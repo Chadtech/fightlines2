@@ -49,30 +49,6 @@ pub(super) fn crossfire(scenario: &Scenario, unit: &Unit, order: &UnitOrderInput
     88 * i64::from(supports)
 }
 
-pub(super) fn countercharge_order(
-    order: &UnitOrderInput,
-    enemies: &[Coordinate],
-) -> Option<UnitOrderInput> {
-    let [.., previous, end] = order.path.as_slice() else {
-        return None;
-    };
-    let destination = Coordinate::new(end.x as u16, end.y as u16);
-    let before = Coordinate::new(previous.x as u16, previous.y as u16);
-    let backward = Direction::between(destination, before);
-    let (_, direction) = enemies
-        .iter()
-        .copied()
-        .filter(|enemy| (1..=2).contains(&distance(destination, *enemy)))
-        .map(|enemy| (enemy, Some(facing(destination, enemy))))
-        // Arrival facing may turn sideways, but cannot reverse the route.
-        .filter(|(_, direction)| *direction != backward && *direction != order.direction)
-        .min_by_key(|(enemy, _)| (distance(destination, *enemy), *enemy))?;
-    Some(UnitOrderInput {
-        direction,
-        ..order.clone()
-    })
-}
-
 pub(super) fn guarded_arrival(
     scenario: &Scenario,
     order: &UnitOrderInput,
@@ -90,8 +66,7 @@ pub(super) fn guarded_arrival(
     let (_, direction) = enemies
         .iter()
         .copied()
-        // In cover, add an option specifically for threats outside the
-        // inherited countercharge's two-square arrival radius.
+        // Cover extends the range of threats worth facing on arrival.
         .filter(|enemy| (3..=4).contains(&distance(destination, *enemy)))
         .map(|enemy| (enemy, Some(facing(destination, enemy))))
         .filter(|(_, direction)| *direction != backward && *direction != order.direction)

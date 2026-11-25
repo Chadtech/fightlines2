@@ -1808,22 +1808,12 @@ mod tests {
 
     #[actix_web::test]
     async fn ai_medium_lobby_authorization_and_turns_over_graphql() -> TestResult<()> {
-        assert_ai_lobby_authorization_and_turns("AI_MEDIUM", "ScreenedBattery").await
+        assert_ai_lobby_authorization_and_turns("AI_MEDIUM", "ArtillerySpotters").await
     }
 
     #[actix_web::test]
     async fn ai_hard_lobby_authorization_and_turns_over_graphql() -> TestResult<()> {
-        assert_ai_lobby_authorization_and_turns("AI_HARD", "FindTheBlindSide").await
-    }
-
-    #[actix_web::test]
-    async fn ai_very_hard_lobby_authorization_and_turns_over_graphql() -> TestResult<()> {
-        assert_ai_lobby_authorization_and_turns("AI_VERY_HARD", "ArtillerySpotters").await
-    }
-
-    #[actix_web::test]
-    async fn learned_ai_lobby_authorization_and_turns_over_graphql() -> TestResult<()> {
-        assert_ai_lobby_authorization_and_turns("AI_LEARNED", "Learned").await
+        assert_ai_lobby_authorization_and_turns("AI_HARD", "Learned").await
     }
 
     async fn assert_ai_lobby_authorization_and_turns(

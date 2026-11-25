@@ -33,7 +33,6 @@ import Audio
 import Browser.Events
 import EditableMap exposing (NamedMap)
 import Effect as E exposing (Eff)
-import Features
 import Fightlines.GameOrigin as GameOrigin
 import Fightlines.MatchMaking.Room as Room
 import Fightlines.MatchMaking.VisitId as VisitId exposing (VisitId)
@@ -89,7 +88,6 @@ type alias Model =
     , stage : Stage
     , lastGameStartedAt : Maybe Time.Posix
     , error : Maybe Error
-    , roomEnabled : Bool
     , room : Room.Model
     , windowVisibility : Maybe Browser.Events.Visibility
     }
@@ -189,8 +187,6 @@ init id shared flags =
             , stage = Entry
             , lastGameStartedAt = Nothing
             , error = Nothing
-            , roomEnabled =
-                Features.enabled Features.MatchmakingRoom shared.features
             , room = Room.init
             , windowVisibility = Nothing
             }
@@ -338,13 +334,8 @@ loadRoomAlert model =
 
 canLoadRoomAlert : Model -> Bool
 canLoadRoomAlert model =
-    let
-        canCheckInStage : Bool
-        canCheckInStage =
-            (model.stage /= Entry)
-                || (model.windowVisibility == Just Browser.Events.Visible)
-    in
-    model.roomEnabled && canCheckInStage
+    (model.stage /= Entry)
+        || (model.windowVisibility == Just Browser.Events.Visible)
 
 
 refreshEntryAlert : Model -> ( Model, Eff Msg )
@@ -359,11 +350,7 @@ refreshEntryAlert model =
 
 pollRoom : String -> Model -> ( Model, Eff Msg )
 pollRoom ticket model =
-    if model.roomEnabled then
-        Room.poll ticket model.room |> withRoom model
-
-    else
-        E.withOut model
+    Room.poll ticket model.room |> withRoom model
 
 
 enterWaiting : Ticket -> Int -> Model -> ( Model, Eff Msg )
@@ -838,8 +825,7 @@ update msg model =
                     let
                         canMatchAi : Bool
                         canMatchAi =
-                            model.roomEnabled
-                                && not (isTransitioning activity)
+                            not (isTransitioning activity)
                                 && (elapsedWait model startedAt >= 30)
                     in
                     if canMatchAi then
@@ -861,11 +847,7 @@ update msg model =
             finishOperation MatchingAi ticket result model
 
         RoomMsg roomMsg ->
-            if model.roomEnabled then
-                handleRoomMsg roomMsg model
-
-            else
-                E.withOut model
+            handleRoomMsg roomMsg model
 
 
 handleRoomMsg : Room.Msg -> Model -> ( Model, Eff Msg )
@@ -992,11 +974,7 @@ view model =
             panel (waitingStatus "finding a game…" :: errors)
 
         Waiting _ startedAt activity ->
-            if model.roomEnabled then
-                waitingLayout model (elapsedWait model startedAt) activity errors
-
-            else
-                panel (standardWaitingContent model activity ++ errors)
+            waitingLayout model (elapsedWait model startedAt) activity errors
 
         PreparingReady found ->
             panel (readyContent found found.remainingMilliseconds ++ errors)
@@ -1014,15 +992,11 @@ view model =
 
 dialog : Model -> Maybe (Dialog Msg)
 dialog model =
-    if model.roomEnabled then
-        Room.dialog
-            (Shared.isMobileView model.shared)
-            (waitingTicket model)
-            model.room
-            |> Maybe.map (Dialog.map RoomMsg)
-
-    else
-        Nothing
+    Room.dialog
+        (Shared.isMobileView model.shared)
+        (waitingTicket model)
+        model.room
+        |> Maybe.map (Dialog.map RoomMsg)
 
 
 entryContent : Model -> List (Html Msg)
@@ -1049,12 +1023,8 @@ entryContent model =
 
         alertContent : List (Html Msg)
         alertContent =
-            if model.roomEnabled then
-                Room.entryAlertContent model.room
-                    |> List.map (H.map RoomMsg)
-
-            else
-                []
+            Room.entryAlertContent model.room
+                |> List.map (H.map RoomMsg)
     in
     entry :: alertContent
 
@@ -1147,44 +1117,6 @@ waitingStatus text =
             ]
         , LoadingBar.toHtml True
         ]
-
-
-standardWaitingContent : Model -> Activity -> List (Html Msg)
-standardWaitingContent model activity =
-    let
-        recentActivity : List (Html Msg)
-        recentActivity =
-            case recentMatchSecondsAgo model of
-                Nothing ->
-                    []
-
-                Just seconds ->
-                    [ H.p
-                        [ A.css
-                            [ S.m0
-                            , S.textAlignCenter
-                            , S.py3
-                            ]
-                        ]
-                        [ H.text (activityText seconds) ]
-                    ]
-
-        cancel : Button.Button Msg
-        cancel =
-            if isTransitioning activity then
-                Button.disabled "cancel"
-
-            else
-                Button.secondary "cancel" CancelButtonClicked
-
-        actions : List (Html Msg)
-        actions =
-            [ cancel
-                |> Button.fullWidth
-                |> Button.toHtml
-            ]
-    in
-    waitingStatus "finding a game…" :: recentActivity ++ actions
 
 
 waitingLayout : Model -> Int -> Activity -> List (Html Msg) -> List (Html Msg)

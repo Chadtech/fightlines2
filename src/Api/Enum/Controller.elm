@@ -14,13 +14,11 @@ type Controller
     | Ai
     | AiMedium
     | AiHard
-    | AiVeryHard
-    | AiLearned
 
 
 list : List Controller
 list =
-    [ Human, Ai, AiMedium, AiHard, AiVeryHard, AiLearned ]
+    [ Human, Ai, AiMedium, AiHard ]
 
 
 decoder : Decoder Controller
@@ -40,12 +38,6 @@ decoder =
 
                     "AI_HARD" ->
                         Decode.succeed AiHard
-
-                    "AI_VERY_HARD" ->
-                        Decode.succeed AiVeryHard
-
-                    "AI_LEARNED" ->
-                        Decode.succeed AiLearned
 
                     _ ->
                         Decode.fail ("Invalid Controller type, " ++ string ++ " try re-running the @dillonkearns/elm-graphql CLI ")
@@ -68,12 +60,6 @@ toString enum____ =
 
         AiHard ->
             "AI_HARD"
-
-        AiVeryHard ->
-            "AI_VERY_HARD"
-
-        AiLearned ->
-            "AI_LEARNED"
 
 
 {-| Convert from a String representation to an elm representation enum.
@@ -101,12 +87,6 @@ fromString enumString____ =
 
         "AI_HARD" ->
             Just AiHard
-
-        "AI_VERY_HARD" ->
-            Just AiVeryHard
-
-        "AI_LEARNED" ->
-            Just AiLearned
 
         _ ->
             Nothing

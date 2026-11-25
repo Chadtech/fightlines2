@@ -7,7 +7,7 @@ use crate::{
         Building, Direction, Entrenchment, ResourceKind, ResourceSettlement, Scenario,
         SpriteFacing, Unit, UnitId, UnitKind,
     },
-    supplies::{self, CrateUnload, GroundSupplyCrate, SupplyOrder},
+    supplies::{self, CrateUnload, GroundFreightChange, GroundSupplyCrate, SupplyOrder},
     unit_loss::UnitLoss,
     unit_order::{
         ArrivalFacing, Journey, OrderAction, Route, TransportPlan, UnitOrder, UnitOrderKind,
@@ -369,16 +369,14 @@ pub struct Turns {
     pub outcome: Option<GameOutcome>,
     pub orders: [Option<Vec<UnitOrder>>; 2],
     pub last_resolution: Option<TurnResolution>,
+    pub(crate) collision_seed: u64,
+    ground_freight_changes: [Vec<GroundFreightChange>; 2],
 }
 
+#[cfg(test)]
 impl Default for Turns {
     fn default() -> Self {
-        Self {
-            number: 1,
-            outcome: None,
-            orders: [None, None],
-            last_resolution: None,
-        }
+        Self::new(1, 0)
     }
 }
 
@@ -1172,6 +1170,33 @@ fn playback_order(
 }
 
 impl Turns {
+    pub(crate) fn new(number: i32, collision_seed: u64) -> Self {
+        Self {
+            number,
+            outcome: None,
+            orders: [None, None],
+            last_resolution: None,
+            collision_seed,
+            ground_freight_changes: [Vec::new(), Vec::new()],
+        }
+    }
+
+    pub(crate) fn ground_freight_changes(
+        &self,
+        turn_number: i32,
+        player: PlayerNumber,
+    ) -> &[GroundFreightChange] {
+        if self
+            .last_resolution
+            .as_ref()
+            .is_some_and(|resolution| resolution.turn_number == turn_number)
+        {
+            &self.ground_freight_changes[player.index()]
+        } else {
+            &[]
+        }
+    }
+
     pub fn end_by_inactivity(&mut self, winner: Option<PlayerNumber>) {
         if self.outcome.is_none() {
             self.outcome = Some(GameOutcome::Inactivity(winner));
@@ -1236,9 +1261,14 @@ impl Turns {
             let initial_units = scenario.units.clone();
             let dismounts = dismount_orders(scenario, &orders);
             let waiting: BTreeSet<_> = dismounts.iter().map(|order| order.unit_id).collect();
-            let movement =
-                movement_resolution::resolve_transport(scenario, &orders, self.number, &waiting)
-                    .map_err(|error| error.message())?;
+            let movement = movement_resolution::resolve_transport(
+                scenario,
+                &orders,
+                self.number,
+                self.collision_seed,
+                &waiting,
+            )
+            .map_err(|error| error.message())?;
             let conflicts = &movement.stopped;
             let mut contact_reveals = movement.contact_reveals;
             let mut frames = movement.frames;
@@ -1446,6 +1476,7 @@ impl Turns {
                     scenario,
                     &action_orders,
                     self.number,
+                    self.collision_seed,
                     &combat,
                 )
                 .map_err(|error| error.message())?;
@@ -1554,7 +1585,8 @@ impl Turns {
                     unit.dig_in();
                 }
             }
-            supplies::resolve_orders(scenario, &supply_orders, self.number);
+            self.ground_freight_changes =
+                supplies::resolve_orders(scenario, &supply_orders, self.number);
             let mut reports: Vec<_> = PlayerNumber::ALL
                 .into_iter()
                 .map(|player_number| {
@@ -5565,7 +5597,8 @@ mod tests {
                             (PlayerNumber::Player1, player1),
                         ]
                     };
-                    let mut turns = Turns::default();
+                    // Seed 2 gives Player 1 the tie when both units dismount.
+                    let mut turns = Turns::new(1, 2);
                     for (player_number, orders) in submissions {
                         turns
                             .submit(&mut scenario, player_number, 1, orders)
@@ -6088,6 +6121,11 @@ mod tests {
         turns.submit(&mut scenario, PlayerNumber::Player1, 1, first)?;
         turns.submit(&mut scenario, PlayerNumber::Player2, 1, second)?;
         assert!(scenario.supply_crates.is_empty());
+        assert!(
+            turns
+                .ground_freight_changes(1, PlayerNumber::Player1)
+                .is_empty()
+        );
         assert_eq!(
             vehicle(&mut scenario, "4")?
                 .supply_cargo

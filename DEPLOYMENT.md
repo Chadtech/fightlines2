@@ -109,7 +109,7 @@ deployment snapshot workflow. Production builds still remove all DevTools output
 Set `FIGHTLINES_MATCHMAKING_SMS_PHONE` with the leading `+` and country code
 in the server's private environment. The Droplet's shared service configuration
 is `/etc/fightlines/fightlines.env`. The next managed release loads the change
-on startup. Leave the phone setting unset to disable SMS alerts.
+on startup. Leave the phone setting unset to disable operator SMS alerts.
 
 The first player to join an empty matchmaking queue triggers a background SMS
 via Textbelt. Use **send test sms** in Admin to check delivery to the configured
@@ -119,12 +119,12 @@ configuration to use prepaid credits. Attempts share a ten-second cooldown
 per process. Automatic delivery failures appear as `matchmaking_sms_failed`
 in the server diagnostics.
 
-Set `FIGHTLINES_MATCHMAKING_PLAYER_SMS_KEY` to a prepaid Textbelt key to enable
-player opt-in. The player feature works independently of the operator recipient.
-After 30 seconds in the queue, a player can request a six-digit verification
-code by text. The requesting browser has 10 minutes and five guesses to
-confirm the code. Confirmation starts a cancellable 24-hour alert for the next
-arrival by another browser session.
+Player alerts use a separate prepaid Textbelt key. Set
+`FIGHTLINES_MATCHMAKING_PLAYER_SMS_KEY` in the server's private environment to
+configure delivery for all players. After 30 seconds in the queue, a player can
+request a six-digit verification code by text. The requesting browser has 10
+minutes and five guesses to confirm the code. Confirmation starts a cancellable
+24-hour alert for the next arrival by another browser session.
 
 The shared SMS budget allows 30 reserved notifications and recent send attempts
 combined, with at most one send attempt every ten seconds. Verification texts
@@ -147,8 +147,8 @@ to override the storage path. Managed releases share
 `FIGHTLINES_DEPLOYMENTS_DIR/.matchmaking`. The standalone systemd unit uses
 `/var/lib/fightlines/matchmaking-data/`, under the first directory in systemd's
 `STATE_DIRECTORY`. Local runs default to `matchmaking-data/` in the working
-directory. The server opens the store at startup even when player SMS is
-disabled. It contains phone numbers awaiting delivery, recent public chat, and
+directory. The server opens the store at startup even without a player Textbelt
+key. It contains phone numbers awaiting delivery, recent public chat, and
 browser-keyed mutes. Admin's **matchmaking chat moderation** panel can remove or
 restore messages and mute or unmute a browser.
 Mutes last 30 minutes and follow a browser session across names and tabs.
@@ -639,8 +639,8 @@ server-session input recording and replay are not implemented yet.
 Each game has a directory named `<game-id>-<start-time-in-unix-nanoseconds>`:
 
 - `00000000.json` contains the exact starting scenario, roster with controller
-  kinds, map selection, lobby chat, application version, and optional build
-  revision.
+  kinds, map selection, lobby chat, private movement collision seed, application
+  version, and optional build revision.
 - Following numbered files contain accepted submissions in processing order,
   timestamps in Unix milliseconds, the resulting authoritative board, pending
   players, terminal outcome, and the full resolution when a turn completes.
@@ -688,11 +688,13 @@ cargo run --locked -- --replay-game-log game-logs/<game-directory>
 
 This command works offline without `.env`, browser cookies, or a running server.
 It replays captured orders and compares every resulting board, pending status,
-outcome, and playback frame. It reports the first mismatched record and turn;
-missing, malformed, and unsupported-version records fail explicitly. A change to
-game rules can cause an older archive to differ. The JSON files remain available
-for inspection. For build attribution, set `FIGHTLINES_BUILD_REVISION` to the Git
-commit when compiling the server; it is embedded in new archives.
+outcome, and playback frame. It reports the first mismatched record and turn.
+Missing, malformed, and unsupported-version records fail explicitly. Verification
+requires a recorded movement collision seed. Games recorded before seeded
+collisions remain viewable in the browser. A change to game rules can cause an
+older archive to differ. The JSON files remain available for inspection. For
+build attribution, set `FIGHTLINES_BUILD_REVISION` to the Git commit when
+compiling the server to include it in new archives.
 
 Finished games remain accessible for 16 minutes after victory, draw, resignation,
 or inactivity. An automatic sweep removes them from memory once per second; busy games are retried

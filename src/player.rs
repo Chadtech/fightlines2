@@ -12,8 +12,6 @@ pub(crate) enum PlayerController {
 #[derive(Clone, Copy)]
 pub(crate) enum AiOpponent {
     Easy,
-    ScreenedBattery,
-    FindTheBlindSide,
     ArtillerySpotters,
     Learned,
 }
@@ -23,8 +21,6 @@ impl PlayerController {
         match self {
             Self::Human(_) => Controller::Human,
             Self::Ai(AiOpponent::Easy) => Controller::Ai,
-            Self::Ai(AiOpponent::ScreenedBattery) => Controller::ScreenedBattery,
-            Self::Ai(AiOpponent::FindTheBlindSide) => Controller::FindTheBlindSide,
             Self::Ai(AiOpponent::ArtillerySpotters) => Controller::ArtillerySpotters,
             Self::Ai(AiOpponent::Learned) => Controller::Learned,
         }
@@ -44,12 +40,8 @@ pub enum Controller {
     Human,
     Ai,
     #[graphql(name = "AI_MEDIUM")]
-    ScreenedBattery,
-    #[graphql(name = "AI_HARD")]
-    FindTheBlindSide,
-    #[graphql(name = "AI_VERY_HARD")]
     ArtillerySpotters,
-    #[graphql(name = "AI_LEARNED")]
+    #[graphql(name = "AI_HARD")]
     Learned,
 }
 
@@ -58,8 +50,6 @@ impl Controller {
         match self {
             Self::Human => None,
             Self::Ai => Some(AiOpponent::Easy),
-            Self::ScreenedBattery => Some(AiOpponent::ScreenedBattery),
-            Self::FindTheBlindSide => Some(AiOpponent::FindTheBlindSide),
             Self::ArtillerySpotters => Some(AiOpponent::ArtillerySpotters),
             Self::Learned => Some(AiOpponent::Learned),
         }
@@ -84,9 +74,7 @@ impl RecordedController {
         match self {
             Self::Human => Some(Controller::Human),
             Self::Ai => Some(Controller::Ai),
-            Self::BreakContact => None,
-            Self::ScreenedBattery => Some(Controller::ScreenedBattery),
-            Self::FindTheBlindSide => Some(Controller::FindTheBlindSide),
+            Self::BreakContact | Self::ScreenedBattery | Self::FindTheBlindSide => None,
             Self::ArtillerySpotters => Some(Controller::ArtillerySpotters),
             Self::Learned => Some(Controller::Learned),
         }
@@ -98,8 +86,6 @@ impl From<Controller> for RecordedController {
         match controller {
             Controller::Human => Self::Human,
             Controller::Ai => Self::Ai,
-            Controller::ScreenedBattery => Self::ScreenedBattery,
-            Controller::FindTheBlindSide => Self::FindTheBlindSide,
             Controller::ArtillerySpotters => Self::ArtillerySpotters,
             Controller::Learned => Self::Learned,
         }

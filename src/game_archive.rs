@@ -582,6 +582,7 @@ mod tests {
                 },
             ],
             scenario: scenario.clone(),
+            collision_seed: None,
             server_version: "test".into(),
             build_revision: None,
         })?;

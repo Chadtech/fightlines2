@@ -46,7 +46,6 @@ import Effect as E
         ( Eff
         )
 import Error exposing (Error(..))
-import Features
 import Fightlines.GameOrigin as GameOrigin
 import Fightlines.Route as Route
 import Fightlines.View.MapChoice as MapChoice
@@ -2275,12 +2274,6 @@ controllerLabel controller =
         AiHard ->
             "ai hard"
 
-        AiVeryHard ->
-            "ai very hard"
-
-        AiLearned ->
-            Features.label Features.LearnedAi
-
 
 startControlsView : Model -> Html Msg
 startControlsView model =
@@ -2525,27 +2518,12 @@ playerSlotView model playerNumber =
             , label = controllerLabel choice
             }
 
-        showLearnedAi : Bool
-        showLearnedAi =
-            -- Keep the server's selected opponent visible if the flag is disabled.
-            (controller == AiLearned)
-                || Features.enabled Features.LearnedAi
-                    model.shared.features
-
-        controllerOptions : List Controller
-        controllerOptions =
-            if showLearnedAi then
-                Api.Enum.Controller.list
-
-            else
-                List.filter ((/=) AiLearned) Api.Enum.Controller.list
-
         control : Html Msg
         control =
             if canConfigure then
                 Select.new
                     { selected = controller
-                    , options = List.map option controllerOptions
+                    , options = List.map option Api.Enum.Controller.list
                     , onChange = ControllerInputChanged
                     }
                     |> Select.withHtmlId controllerHtmlId

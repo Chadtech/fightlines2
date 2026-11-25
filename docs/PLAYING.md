@@ -96,16 +96,14 @@ acknowledgment. Both scenes share the continue, see-map, and automatic-close con
 
 Open the game and choose **match making** to find a human opponent.
 Enter your user name and choose **find a game**. The waiting page shows an
-activity bar and **cancel**. If a matchmaking game has started since the
-server started, it shows how long ago.
+activity bar, your elapsed wait, and **leave queue**. If a matchmaking game
+has started since the server started, it shows how long ago. Matchmaking chat
+shows recent messages from earlier visitors and lets you post while you wait.
 
-With the **matchmaking room** feature enabled, the waiting page also shows
-your elapsed time and labels the exit **leave queue**. Matchmaking chat shows
-recent messages from earlier visitors and lets you post while you wait.
 After 30 seconds, **play vs. ai** and **text me** appear together. The AI
-option continues to **get ready** with a Medium AI opponent. Where text alerts
-are enabled, enter a cell phone number with its country code and choose **send
-verification code**. Enter the six-digit code
+option continues to **get ready** with a Medium AI opponent. The **text me**
+dialog lets you enter a cell phone number with its country code and choose
+**send verification code** when SMS delivery is available. Enter the six-digit code
 from the verification text within 10 minutes, then choose **confirm and set
 alert**. After confirming, you can close the tab and receive one additional
 text if someone else joins within 24 hours. Use **cancel verification** or
@@ -116,7 +114,7 @@ randomly selected map, with a shared 16-second countdown. Both enter the game
 automatically when it ends, with random sides. Refreshing recovers your queue
 visit, resumes the remaining countdown, or opens your active matched game.
 Closing the page stops heartbeats and removes you from the queue after 30 seconds.
-Choose **cancel** or **leave queue** to exit immediately. If a game has already
+Choose **leave queue** to exit immediately. If a game has already
 been created, the page shows the ready step or opens that game when ready.
 Matchmaking state resets on server restart, along with the live games. Recent
 chat and pending text alerts are stored separately.
@@ -128,18 +126,18 @@ the right card; the cards stack on narrow screens. Each player can choose
 **your side**: **player 1 (red)** or **player 2 (blue)**. Choosing the other side
 swaps assignments with the opponent, including an AI. Hosting permissions stay
 with the host, and sides lock when the game starts.
-For a solo game, select **ai easy**, **ai medium**, **ai hard**, or **ai very hard**
-in the other side’s dropdown, then choose **start game**.
-Medium runs Screened Battery, Hard runs Find the Blind Side, and Very Hard runs
-Artillery Spotters.
+For a solo game, select **ai easy**, **ai medium**, or **ai hard** in the other
+side’s dropdown, then choose **start game**. Medium uses Artillery Spotters.
+Hard uses the same planner with a trained position evaluator and also tests
+withdrawal orders for threatened enemy infantry and tanks.
 The AI controls the other side and responds automatically when you submit a turn.
 It evaluates candidate orders through the normal game engine, coordinating fire,
 considering flanking routes, defending supply points, and balancing advances with
-resupply. All four difficulties test plans against a stationary defense and an
+resupply. All three difficulties test plans against a stationary defense and an
 advancing response when enemies are visible.
-On Medium, Hard, and Very Hard, infantry and tanks may attack move toward
-unseen ground before an enemy comes into view. Easy uses normal movement to
-scout until it spots an enemy.
+On Medium and Hard, infantry and tanks may attack move toward unseen ground
+before an enemy comes into view. Easy uses normal movement to scout until it
+spots an enemy.
 Planning uses visible enemies with assumed healthy resources because their actual
 gauges are private. The AI obeys fog of war and uses the same resources and rules as human
 players. Trucks compare fuel escorts, supply deliveries, and passenger transport
@@ -564,9 +562,9 @@ units and advances the turn. Units advance by whole squares on a shared timeline
 arrival time is accumulated terrain movement cost divided by the unit's full
 movement allowance. Tanks can catch infantry; choosing a shorter route or having
 less fuel does not slow a unit down. Routes crossing at different times can miss.
-When opponents claim the same square simultaneously, player 1 has priority on odd
-turns and player 2 on even turns. The winner enters the square, the loser stays
-in its preceding square, and both stop. Opposing swaps stop both in place.
+When opponents claim the same square simultaneously, a coin flip gives one side
+priority for that collision. The winner enters the square, the loser stays in
+its preceding square, and both stop. Opposing swaps stop both in place.
 An enemy still occupying a square blocks entry and stops both units; an enemy
 successfully departing at the same instant frees its square unless they swap.
 Allies can pass through each other. If an encounter would leave a passing unit
@@ -701,17 +699,21 @@ forward edges. If an attack mover tries to enter an enemy-held square, it stops
 on the preceding square.
 
 At the end of an attack move, your unit checks the adjacent square in its
-chosen final facing. After simultaneous arrivals, the enemy in that square must
-be visible to your side for this encounter to trigger. The encounter interrupts
-the target's remaining movement.
+chosen final facing as if taking one more step for combat. The unit stays in
+its destination square. After simultaneous arrivals, the enemy in the square
+ahead must be visible to your side for this encounter to trigger. The encounter
+interrupts the target's remaining movement. If the target is still attack
+moving and the attacker is in its current front, it can fire back in the same
+exchange.
 
 Following allies stop behind a unit halted by contact, preserving the column's
 order and the leading unit's attack. A leader on a normal move stops without firing.
 If allied traffic forces a participant back to a free square, direct fire occurs
 only if the participants are still cardinally adjacent after that adjustment.
-Opposing attack movers fire simultaneously. If both fire into each other's fronts,
-both shots are halved before damage caps and rounding, and both routes stop for
-the turn. The same rule applies to the two forward edges of a diagonal advance.
+Opposing attack movers that fire in the same encounter resolve their shots
+simultaneously. If both fire into each other's fronts, both shots are halved
+before damage caps and rounding, and both routes stop for the turn. The same
+rule applies to the two forward edges of a diagonal advance.
 Ambushes, indirect fire, and shots outside a mutual frontal attack-move exchange
 use their usual factors.
 Only successful edges spend movement

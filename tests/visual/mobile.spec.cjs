@@ -255,9 +255,15 @@ test('orders rail', async ({ page }) => {
 
 for (const order of ['move', 'attack move']) {
   test(`touch drag traces and confirms ${order}`, interaction, async ({ page }) => {
+    if (order === 'attack move') {
+      await page.addInitScript(() => localStorage.setItem('fightlines.localStorage', JSON.stringify({
+        audioMuted: true, welcomeBriefingDismissed: true,
+        skipTurnIntroduction: true, features: ['combat-facing'],
+      })));
+    }
     await openGame(page);
     const battlefield = page.getByRole('group', { name: 'battlefield', exact: true });
-    const tank = battlefield.getByRole('button', { name: /tank 11$/ });
+    const tank = battlefield.getByRole('button', { name: /tank 11\b/ });
     const dimmedSprite = tank.locator('..').locator(':scope > g[filter="url(#battlefield-ordered-unit)"]');
     await expect(dimmedSprite).toHaveCount(0);
     await tank.tap();
@@ -328,6 +334,9 @@ for (const order of ['move', 'attack move']) {
       const savedArrows = saved.locator('..').locator(':scope > g > polygon');
       await expect(savedArrows).toHaveCount(1);
       await expect(savedArrows.locator('..')).toHaveAttribute('transform', 'translate(104 120) rotate(-90)');
+      const diagonalFacing = battlefield.locator('[data-combat-facing="attack move"] > polyline');
+      await expect(diagonalFacing).toHaveAttribute('points', '8,0 16,0 16,8');
+      await expect(diagonalFacing).toHaveCSS('fill', 'none');
     }
     await expect(dimmedSprite).toHaveCount(1);
     await page.getByRole('button', { name: 'revoke order', exact: true }).tap();
@@ -564,12 +573,6 @@ test('game over offers another match after entering through matchmaking', intera
   const roomField = /\bmatchmakingRoom\s*\(/;
   let checkingClosure = false;
   try {
-    await page.addInitScript(() => {
-      const key = 'fightlines.localStorage';
-      const preferences = JSON.parse(localStorage.getItem(key) ?? '{}');
-      const features = [...new Set([...(preferences.features ?? []), 'matchmaking-room'])];
-      localStorage.setItem(key, JSON.stringify({ ...preferences, features }));
-    });
     await page.route('**/graphql', async route => {
       const payload = route.request().postDataJSON();
       const query = payload?.query ?? '';

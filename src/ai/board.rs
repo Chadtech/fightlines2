@@ -1,5 +1,5 @@
 //! Facts about candidate orders, derived from each planner's projected board.
-use super::{distance, objective};
+use super::{distance, memory::EnemyMemory, objective};
 use crate::{
     combat,
     map::{Coordinate, Terrain},
@@ -63,14 +63,23 @@ impl OrderSight<'_> {
             .map(|target| visibility::sight_bonus(&self.observed.map, target))
     }
 
-    pub(super) fn new_tiles(&self) -> usize {
-        self.terrain_tiles()
-            .filter(|tile| !self.visible.contains(tile))
+    pub(super) fn newly_surveyed_tiles(&self, memory: &EnemyMemory, turn: i32) -> usize {
+        self.unseen_tiles()
+            .filter(|tile| !memory.recently_scouted(*tile, turn))
             .count()
+    }
+
+    pub(super) fn revisits_recent_position(&self, memory: &EnemyMemory, turn: i32) -> bool {
+        self.origin != self.end && memory.recently_held(self.unit, self.end, turn)
     }
 
     pub(super) fn artillery_tiles(&self) -> usize {
         self.count_artillery_tiles(self.terrain_tiles())
+    }
+
+    fn unseen_tiles(&self) -> impl Iterator<Item = Coordinate> + '_ {
+        self.terrain_tiles()
+            .filter(|tile| !self.visible.contains(tile))
     }
 
     fn terrain_tiles(&self) -> impl Iterator<Item = Coordinate> + '_ {
@@ -104,13 +113,11 @@ impl OrderSight<'_> {
     }
 }
 
-pub(super) type BoardPreference = fn(&BoardOrderFacts<'_>) -> i64;
-
 /// Score a candidate using only the unit's own state, projected units and
 /// terrain, and its optional last sighting. Threat ranges are conservative
 /// geometric estimates before accounting for facing or terrain obstructions.
 pub(super) fn preference(
-    score: BoardPreference,
+    score: impl FnOnce(&BoardOrderFacts<'_>) -> i64,
     observed: &Scenario,
     visible: &BTreeSet<Coordinate>,
     unit: &Unit,
@@ -337,9 +344,10 @@ mod tests {
         let observed = visibility::observed_scenario(&scenario, player, &visible);
         let scout_without_support =
             board_order_facts(&observed, &visible, &scout, &advance, None).fixture()?;
+        let memory = EnemyMemory::default();
         assert_eq!(
-            scout_without_support.sight.new_tiles(),
-            scout_facts.sight.new_tiles()
+            scout_without_support.sight.newly_surveyed_tiles(&memory, 1),
+            scout_facts.sight.newly_surveyed_tiles(&memory, 1)
         );
         assert_eq!(scout_without_support.sight.artillery_tiles(), 0);
         Ok(())

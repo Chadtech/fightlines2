@@ -122,9 +122,11 @@ use ambush shots. Readiness does not grant return fire by itself.
 | Ambushing infantry | Ready tank hit from the flank | 8 | 8 |
 | Ambushing infantry | Ready tank hit from behind | 10 | 6 |
 
-Hills and forests use the same damage reduction. An ordinary ambush or an
-attack triggered by completing an attack move requires an enemy visible to
-the attacking side. A movement collision can engage a concealed enemy.
+Hills and forests use the same damage reduction. An ordinary ambush or the
+forward check at the end of an attack move requires an enemy visible to the
+attacking side. The forward check behaves like a final step for combat. An
+enemy still on attack move can fire back through its current front. A movement
+collision can engage a concealed enemy.
 Infantry without entrenchment remain exposed to heavy weapons even when ambushing. Ready tanks resist infantry fire particularly
 strongly; infantry readiness does not make them effective against prepared armor.
 Infantry flank and rear ambushes are the exception: at full health on open ground,

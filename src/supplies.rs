@@ -85,6 +85,13 @@ pub struct GroundSupplyCrate {
     pub stock: CargoStock,
 }
 
+/// Successful freight handling known to the player who performed it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum GroundFreightChange {
+    DroppedSupply(GroundSupplyCrate),
+    PickedUp(Coordinate),
+}
+
 #[derive(Clone, Debug, Default)]
 pub enum SupplyOrder {
     #[default]
@@ -148,7 +155,12 @@ pub fn legal_crate_exit(
 
 /// Competing orders alternate their player priority each turn. Actual positions
 /// and stock decide success; blocked deliveries leave the cargo aboard.
-pub fn resolve_orders(scenario: &mut Scenario, orders: &[(UnitId, SupplyOrder)], turn_number: i32) {
+pub(crate) fn resolve_orders(
+    scenario: &mut Scenario,
+    orders: &[(UnitId, SupplyOrder)],
+    turn_number: i32,
+) -> [Vec<GroundFreightChange>; 2] {
+    let mut freight_changes = [Vec::new(), Vec::new()];
     let mut scheduled = orders.to_vec();
     scheduled.sort_by_key(|(id, _)| {
         let player_number = scenario
@@ -172,6 +184,8 @@ pub fn resolve_orders(scenario: &mut Scenario, orders: &[(UnitId, SupplyOrder)],
         let Some(origin) = scenario.units[index].board_position() else {
             continue;
         };
+        let player = scenario.units[index].player_number();
+        let changes = &mut freight_changes[player.index()];
         let room = (scenario.units[index].cargo_capacity() as usize)
             .saturating_sub(occupied_berths(scenario, &scenario.units[index]));
         // Only collect the requested resource at the actual arrival square.
@@ -185,6 +199,7 @@ pub fn resolve_orders(scenario: &mut Scenario, orders: &[(UnitId, SupplyOrder)],
         {
             let supply_crate = scenario.supply_crates.remove(crate_index);
             scenario.units[index].supply_cargo.push(supply_crate.stock);
+            changes.push(GroundFreightChange::PickedUp(origin));
         }
         let depot_loads = match order {
             SupplyOrder::LoadCrates(count) => count,
@@ -217,16 +232,17 @@ pub fn resolve_orders(scenario: &mut Scenario, orders: &[(UnitId, SupplyOrder)],
         unloads.sort_by_key(|unload| std::cmp::Reverse(unload.cargo_index));
         for unload in unloads {
             if unload.cargo_index < scenario.units[index].supply_cargo.len()
-                && legal_crate_exit(
-                    scenario,
-                    scenario.units[index].player_number(),
-                    origin,
-                    unload.destination,
-                )
+                && legal_crate_exit(scenario, player, origin, unload.destination)
             {
                 let stock = scenario.units[index]
                     .supply_cargo
                     .remove(unload.cargo_index);
+                if stock.kind == ResourceKind::Supply && stock.current > 0 {
+                    changes.push(GroundFreightChange::DroppedSupply(GroundSupplyCrate {
+                        position: unload.destination,
+                        stock: stock.clone(),
+                    }));
+                }
                 scenario.supply_crates.push(GroundSupplyCrate {
                     position: unload.destination,
                     stock,
@@ -234,6 +250,7 @@ pub fn resolve_orders(scenario: &mut Scenario, orders: &[(UnitId, SupplyOrder)],
             }
         }
     }
+    freight_changes
 }
 
 /// Stock moves only to recipients, never between supply sources. Every recipient
@@ -934,7 +951,7 @@ mod tests {
                 position,
                 stock: CargoStock::supply(23),
             });
-            resolve_orders(
+            let changes = resolve_orders(
                 &mut board,
                 &[(
                     id,
@@ -944,6 +961,11 @@ mod tests {
                     },
                 )],
                 1,
+            );
+            assert!(changes[player_number.opponent().index()].is_empty());
+            assert_eq!(
+                changes[player_number.index()].as_slice(),
+                [GroundFreightChange::PickedUp(position)]
             );
             assert!(board.supply_crates.is_empty());
             assert_eq!(

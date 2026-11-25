@@ -1,15 +1,17 @@
-//! Last observed enemy positions and depot stock. Only projected frames may enter the tracker.
+//! Observed contacts, supply sources, and recent scouting from projected frames.
 use super::{distance, facing};
 use crate::{
     map::{Coordinate, Terrain},
     player_number::PlayerNumber,
-    scenario::{Direction, Scenario, Unit, UnitId, UnitKind},
-    supplies::ResourceStock,
-    turns::{TurnFrame, UnitOrderInput},
+    scenario::{Direction, ResourceKind, Scenario, Unit, UnitId, UnitKind},
+    supplies::{self, GroundFreightChange, GroundSupplyCrate, ResourceStock},
+    turns::{TurnFrame, TurnResolution, Turns, UnitOrderInput},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_AGE: i32 = 8;
+const SCOUTING_MEMORY_TURNS: i32 = 6;
+const POSITION_MEMORY_TURNS: i32 = 3;
 
 #[derive(Clone, Copy)]
 pub(super) struct ContactPolicy {
@@ -34,14 +36,93 @@ struct DepotSighting {
 pub(crate) struct EnemyMemory {
     sightings: BTreeMap<UnitId, Sighting>,
     depots: BTreeMap<Coordinate, DepotSighting>,
+    supply_crates: BTreeMap<Coordinate, GroundSupplyCrate>,
+    scouted: BTreeMap<Coordinate, i32>,
+    own_positions: BTreeMap<(UnitId, Coordinate), i32>,
 }
 
 impl EnemyMemory {
+    pub(crate) fn observe_resolved_turn(
+        &mut self,
+        player: PlayerNumber,
+        turns: &Turns,
+        projected: &TurnResolution,
+    ) {
+        self.observe(player, projected.turn_number, &projected.frames);
+        let Some(settled) = projected.frames.last() else {
+            return;
+        };
+        // Visible ground stock after settlement supersedes our own handling.
+        for change in turns.ground_freight_changes(projected.turn_number, player) {
+            match change {
+                GroundFreightChange::DroppedSupply(crate_)
+                    if !settled.visible_tiles.contains(&crate_.position) =>
+                {
+                    self.supply_crates.remove(&crate_.position);
+                    if crate_.stock.current > 0 {
+                        self.supply_crates.insert(crate_.position, crate_.clone());
+                    }
+                }
+                GroundFreightChange::PickedUp(position)
+                    if !settled.visible_tiles.contains(position) =>
+                {
+                    self.supply_crates.remove(position);
+                }
+                GroundFreightChange::DroppedSupply(_) | GroundFreightChange::PickedUp(_) => {}
+            }
+        }
+        // An eligible unit still short after settlement proves that any source
+        // in its replenishment range ran dry or was already absent.
+        for unit in settled.units.iter().filter(|unit| {
+            unit.player_number() == player
+                && unit.is_alive()
+                && unit.supplies().current() + unit.supplies().upkeep_per_turn()
+                    < unit.supplies().maximum()
+        }) {
+            if let Some(position) = unit.board_position() {
+                self.supply_crates
+                    .retain(|source, _| !supplies::adjacent(*source, position));
+            }
+        }
+    }
+
     pub(crate) fn observe(&mut self, player: PlayerNumber, turn: i32, frames: &[TurnFrame]) {
         self.sightings
             .retain(|_, sighting| turn - sighting.turn < MAX_AGE);
+        self.scouted
+            .retain(|_, seen| turn - *seen < SCOUTING_MEMORY_TURNS);
+        self.own_positions
+            .retain(|_, held| turn - *held < POSITION_MEMORY_TURNS);
+        // Only settled positions count as revisits. Passing through a tile is
+        // still useful scouting and does not discourage stopping there later.
+        if let Some(settled) = frames.last() {
+            for unit in settled
+                .units
+                .iter()
+                .filter(|unit| unit.player_number() == player && unit.kind() == UnitKind::Infantry)
+            {
+                if let Some(position) = unit.board_position() {
+                    self.own_positions.insert((unit.unit_id(), position), turn);
+                }
+            }
+        }
         let mut confirmed_losses = BTreeSet::new();
         for frame in frames {
+            self.scouted
+                .extend(frame.visible_tiles.iter().map(|tile| (*tile, turn)));
+            self.supply_crates
+                .retain(|position, _| !frame.visible_tiles.contains(position));
+            self.supply_crates.extend(
+                frame
+                    .supply_crates
+                    .iter()
+                    .filter(|crate_| {
+                        crate_.stock.kind == ResourceKind::Supply
+                            && crate_.stock.current > 0
+                            && frame.visible_tiles.contains(&crate_.position)
+                    })
+                    .map(|crate_| (crate_.position, crate_.clone())),
+            );
             for depot in frame.buildings.iter().filter(|building| {
                 building.stock_visible && building.kind.resource_kind().is_some()
             }) {
@@ -77,6 +158,29 @@ impl EnemyMemory {
                 }
             }
         }
+    }
+
+    /// Previously seen or dropped sources that lie outside current sight.
+    /// Their existence and stock are uncertain until seen again.
+    pub(super) fn remembered_supply_crates(
+        &self,
+        visible: &BTreeSet<Coordinate>,
+    ) -> impl Iterator<Item = &GroundSupplyCrate> {
+        self.supply_crates
+            .values()
+            .filter(|crate_| !visible.contains(&crate_.position))
+    }
+
+    pub(super) fn recently_scouted(&self, tile: Coordinate, turn: i32) -> bool {
+        self.scouted
+            .get(&tile)
+            .is_some_and(|seen| (1..=SCOUTING_MEMORY_TURNS).contains(&(turn - seen)))
+    }
+
+    pub(super) fn recently_held(&self, id: UnitId, tile: Coordinate, turn: i32) -> bool {
+        self.own_positions
+            .get(&(id, tile))
+            .is_some_and(|held| (1..=POSITION_MEMORY_TURNS).contains(&(turn - held)))
     }
 
     /// Mark last-seen empty depots on the forecast board. Current sightings
@@ -234,6 +338,7 @@ mod tests {
     use crate::{
         ai::resource_target,
         map_definition::MapDefinition,
+        supplies::CargoStock,
         test_support::{FixtureValue, TestResult},
         unit_loss::{ExhaustedUnitLoss, UnitLoss},
         visibility,
@@ -259,6 +364,118 @@ mod tests {
             visible_tiles: Vec::new(),
             duration_ms: 0,
         }
+    }
+
+    #[test]
+    fn crate_memory_keeps_last_seen_stock_until_visible_absence() {
+        let player = PlayerNumber::Player1;
+        let position = Coordinate::new(1, 2);
+        let visible = BTreeSet::from([position]);
+        let hidden = BTreeSet::new();
+        let crate_ = GroundSupplyCrate {
+            position,
+            stock: CargoStock::new(ResourceKind::Supply, 51),
+        };
+        let mut seen = frame(Vec::new(), Vec::new());
+        seen.visible_tiles.push(position);
+        seen.supply_crates.push(crate_.clone());
+        let mut unseen = frame(Vec::new(), Vec::new());
+        unseen.supply_crates.push(GroundSupplyCrate {
+            position,
+            stock: CargoStock::new(ResourceKind::Supply, 9),
+        });
+
+        let mut memory = EnemyMemory::default();
+        memory.observe(player, 18, std::slice::from_ref(&seen));
+        assert!(memory.remembered_supply_crates(&visible).next().is_none());
+        memory.observe(player, 94, &[unseen]);
+        assert_eq!(
+            memory.remembered_supply_crates(&hidden).next(),
+            Some(&crate_)
+        );
+
+        seen.supply_crates.clear();
+        memory.observe(player, 95, &[seen]);
+        assert!(memory.remembered_supply_crates(&hidden).next().is_none());
+    }
+
+    #[test]
+    fn own_unit_short_after_replenishment_rules_out_a_hidden_crate() -> TestResult {
+        let player = PlayerNumber::Player1;
+        let unit = Scenario::combined_arms_fixture()
+            .fixture()?
+            .units
+            .into_iter()
+            .find(|unit| unit.player_number() == player && unit.kind() == UnitKind::Infantry)
+            .fixture()?;
+        let source = Coordinate::new(1, 2);
+        let mut seen = frame(Vec::new(), Vec::new());
+        seen.visible_tiles.push(source);
+        seen.supply_crates.push(GroundSupplyCrate {
+            position: source,
+            stock: CargoStock::new(ResourceKind::Supply, 51),
+        });
+        let mut memory = EnemyMemory::default();
+        memory.observe(player, 1, &[seen]);
+
+        let settle = |memory: &mut EnemyMemory, turn, position, deficit| {
+            let mut unit = unit.clone();
+            let supplied = unit.supplies().maximum() - unit.supplies().upkeep_per_turn();
+            unit.move_to(position);
+            unit.set_supplies_for_test(supplied - deficit);
+            memory.observe_resolved_turn(
+                player,
+                &Turns::default(),
+                &TurnResolution {
+                    turn_number: turn,
+                    events: Vec::new(),
+                    reports: Vec::new(),
+                    frames: vec![frame(vec![unit], Vec::new())],
+                },
+            );
+        };
+        let hidden = BTreeSet::new();
+        settle(&mut memory, 2, Coordinate::new(3, 2), 1);
+        assert!(memory.remembered_supply_crates(&hidden).next().is_some());
+        settle(&mut memory, 3, Coordinate::new(2, 2), 0);
+        assert!(memory.remembered_supply_crates(&hidden).next().is_some());
+        settle(&mut memory, 4, Coordinate::new(2, 2), 1);
+        assert!(memory.remembered_supply_crates(&hidden).next().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn keeps_recent_scouted_tiles_and_own_infantry_stops() -> TestResult {
+        let scenario = MapDefinition::parse(r#"{
+            "width": 8, "height": 3, "theme": "GreenForest",
+            "features": [], "depots": [],
+            "units": [
+                {"id": 1, "position": {"x": 1, "y": 1}, "playerNumber": "Player1", "kind": "Infantry", "direction": "East"},
+                {"id": 2, "position": {"x": 4, "y": 1}, "playerNumber": "Player2", "kind": "Infantry", "direction": "West"}
+            ]
+        }"#).fixture()?.scenario().fixture()?;
+        let player = PlayerNumber::Player1;
+        let friendly = scenario.units.first().fixture()?;
+        let other = scenario.units.last().fixture()?;
+        let stop = friendly.board_position().fixture()?;
+        let glimpse = Coordinate::new(0, 0);
+        let mut passing = frame(Vec::new(), Vec::new());
+        passing.visible_tiles.push(glimpse);
+        let settled = frame(scenario.units.clone(), Vec::new());
+
+        let mut memory = EnemyMemory::default();
+        memory.observe(player, 2, &[passing, settled]);
+        assert!(memory.recently_scouted(glimpse, 3));
+        assert!(!memory.recently_scouted(Coordinate::new(7, 0), 3));
+        assert!(memory.recently_held(friendly.unit_id(), stop, 3));
+        assert!(!memory.recently_held(other.unit_id(), other.board_position().fixture()?, 3));
+
+        memory.observe(player, 2 + POSITION_MEMORY_TURNS, &[]);
+        assert!(!memory.recently_held(friendly.unit_id(), stop, 3 + POSITION_MEMORY_TURNS));
+        assert!(memory.recently_scouted(glimpse, 2 + SCOUTING_MEMORY_TURNS));
+        memory.observe(player, 2 + SCOUTING_MEMORY_TURNS, &[]);
+        assert!(!memory.recently_scouted(glimpse, 3 + SCOUTING_MEMORY_TURNS));
+        Ok(())
     }
 
     #[test]

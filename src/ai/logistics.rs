@@ -42,7 +42,7 @@ pub(super) fn support(
     player: PlayerNumber,
     orders: &mut [UnitOrderInput],
 ) -> Result<(), &'static str> {
-    support_with_freight(scenario, player, orders, false)
+    support_with_freight(scenario, player, orders, false, None)
 }
 
 pub(super) fn support_with_freight(
@@ -50,6 +50,7 @@ pub(super) fn support_with_freight(
     player: PlayerNumber,
     orders: &mut [UnitOrderInput],
     unload_freight: bool,
+    resupplying_infantry: Option<UnitId>,
 ) -> Result<(), &'static str> {
     let mut assigned = Vec::new();
     for truck in scenario.units.iter().filter(|unit| {
@@ -70,7 +71,17 @@ pub(super) fn support_with_freight(
             }
             plans.push(plan);
         }
-        let best = plans.into_iter().max_by_key(|plan| plan.score);
+        // A last-chance move cannot wait on a truck or change rendezvous.
+        let best = plans
+            .into_iter()
+            .filter(|plan| {
+                resupplying_infantry.is_none_or(|infantry| {
+                    plan.dependent_orders
+                        .iter()
+                        .all(|order| UnitId::parse(&order.unit_id) != Some(infantry))
+                })
+            })
+            .max_by_key(|plan| plan.score);
         match best {
             Some(plan) => {
                 replace_order(orders, truck, plan.order)?;
@@ -600,10 +611,16 @@ fn protect_reserve(
     });
     let mut replacement = hold(vehicle, origin);
     if let Some(path) = routes.first() {
-        replacement.path = affordable_path(scenario, vehicle, path, false)?
-            .into_iter()
-            .map(coordinate_input)
-            .collect();
+        let return_path = affordable_path(scenario, vehicle, path, false)?;
+        // Readiness spends supplies, so an affordable attack move can keep
+        // its facing when it already follows the chosen fuel route.
+        if order.attack_move == Some(true)
+            && return_path == planned_path
+            && affordable_path(scenario, vehicle, path, true)? == planned_path
+        {
+            return Ok(false);
+        }
+        replacement.path = return_path.into_iter().map(coordinate_input).collect();
     }
     replace_order(orders, vehicle, replacement)?;
     Ok(true)
@@ -616,6 +633,7 @@ mod tests {
         ai::easy,
         map::{Coordinate, RoadShape, Terrain},
         map_definition::{MapDefinition, TerrainPlacement},
+        scenario::Direction,
         supplies::{CargoStock, GroundSupplyCrate},
         test_support::{FixtureValue, TestResult},
         turns::Turns,
@@ -694,7 +712,7 @@ mod tests {
         player: PlayerNumber,
     ) -> TestResult {
         let number = turns.number;
-        let orders = easy::plan(scenario, player).fixture()?;
+        let orders = easy::plan(scenario, player, number, turns.collision_seed).fixture()?;
         let enemy = player.opponent();
         let holds = scenario
             .units
@@ -780,6 +798,52 @@ mod tests {
     }
 
     #[test]
+    fn tank_keeps_attack_move_when_already_following_the_fuel_route() -> TestResult {
+        let mut scenario = MapDefinition::parse(r#"{
+            "width": 6, "height": 4, "theme": "GreenForest", "features": [],
+            "depots": [{"position": {"x": 4, "y": 2}, "kind": "Fuel"}],
+            "units": [
+                {"id": 1, "position": {"x": 1, "y": 2}, "playerNumber": "Player1", "kind": "Tank", "direction": "East"},
+                {"id": 2, "position": {"x": 3, "y": 1}, "playerNumber": "Player2", "kind": "Infantry", "direction": "West"}
+            ]
+        }"#).fixture()?.scenario().fixture()?;
+        let tank = scenario.units.first_mut().fixture()?;
+        tank.set_fuel_for_test(120);
+        let origin = tank.board_position().fixture()?;
+        let destination = Coordinate::new(3, 2);
+        let mut order = hold(tank, origin);
+        order.path = [origin, Coordinate::new(2, 2), destination]
+            .into_iter()
+            .map(coordinate_input)
+            .collect();
+        order.attack_move = Some(true);
+        order.direction = Some(Direction::North);
+        let mut orders = vec![order];
+        support_with_freight(&scenario, PlayerNumber::Player1, &mut orders, true, None)?;
+        let order = orders.first().fixture()?;
+        assert_eq!(order.attack_move, Some(true));
+        assert_eq!(order.direction, Some(Direction::North));
+
+        let enemy = scenario.units.get(1).fixture()?;
+        let enemy_order = hold(enemy, enemy.board_position().fixture()?);
+        let mut turns = Turns::default();
+        turns.submit(&mut scenario, PlayerNumber::Player1, 1, orders)?;
+        turns.submit(&mut scenario, PlayerNumber::Player2, 1, vec![enemy_order])?;
+        let tank = scenario.units.first().fixture()?;
+        assert_eq!(tank.board_position(), Some(destination));
+        let fuel = tank.fuel().fixture()?;
+        assert_eq!(fuel.current, fuel.maximum);
+        assert!(
+            scenario
+                .units
+                .iter()
+                .filter(|unit| unit.player_number() == PlayerNumber::Player2)
+                .all(|unit| unit.hit_points().current() < unit.hit_points().maximum())
+        );
+        Ok(())
+    }
+
+    #[test]
     fn explicitly_collects_ground_fuel_or_loads_partial_depot_stock() -> TestResult {
         for ground_freight in [false, true] {
             let mut scenario = convoy_fixture(PlayerNumber::Player1)?;
@@ -790,7 +854,7 @@ mod tests {
                     stock: CargoStock::new(ResourceKind::Fuel, 23),
                 });
             }
-            let orders = easy::plan(&scenario, PlayerNumber::Player1).fixture()?;
+            let orders = easy::plan(&scenario, PlayerNumber::Player1, 1, 0).fixture()?;
             let truck_order = orders.iter().find(|order| order.unit_id == "2").fixture()?;
             if ground_freight {
                 assert_eq!(truck_order.pickup_ground_freight, Some(ResourceKind::Fuel));
@@ -862,7 +926,7 @@ mod tests {
             ]
         }"#).fixture()?.scenario().fixture()?;
         scenario.units.first_mut().fixture()?.set_fuel_for_test(128);
-        let orders = easy::plan(&scenario, PlayerNumber::Player1).fixture()?;
+        let orders = easy::plan(&scenario, PlayerNumber::Player1, 1, 0).fixture()?;
         assert_eq!(orders.first().fixture()?.path.len(), 1);
         Ok(())
     }
@@ -877,8 +941,8 @@ mod tests {
             position: hidden,
             stock: CargoStock::new(ResourceKind::Fuel, 1024),
         });
-        let original = easy::plan(&scenario, PlayerNumber::Player1).fixture()?;
-        let other = easy::plan(&changed, PlayerNumber::Player1).fixture()?;
+        let original = easy::plan(&scenario, PlayerNumber::Player1, 1, 0).fixture()?;
+        let other = easy::plan(&changed, PlayerNumber::Player1, 1, 0).fixture()?;
         assert_eq!(
             serde_json::to_value(original).fixture()?,
             serde_json::to_value(other).fixture()?
@@ -941,7 +1005,7 @@ mod tests {
             .find(|unit| unit.id() == "4")
             .fixture()?
             .set_supplies_for_test(28);
-        let orders = easy::plan(&scenario, PlayerNumber::Player1).fixture()?;
+        let orders = easy::plan(&scenario, PlayerNumber::Player1, 1, 0).fixture()?;
         assert!(
             orders
                 .iter()

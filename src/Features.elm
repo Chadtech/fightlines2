@@ -30,8 +30,6 @@ type Feature
     | BoardTilt
     | CrtBattlefield
     | CombatFacing
-    | LearnedAi
-    | MatchmakingRoom
     | Army ArmyStyle
 
 
@@ -74,8 +72,6 @@ all =
     , BoardTilt
     , CrtBattlefield
     , CombatFacing
-    , LearnedAi
-    , MatchmakingRoom
     ]
         ++ List.map Army ArmyStyle.priority
 
@@ -124,12 +120,6 @@ label feature =
         CombatFacing ->
             "combat facing"
 
-        LearnedAi ->
-            "learned ai"
-
-        MatchmakingRoom ->
-            "matchmaking room"
-
         Army style ->
             ArmyStyle.label style ++ " army style"
 
@@ -162,12 +152,6 @@ toString feature =
         CombatFacing ->
             "combat-facing"
 
-        LearnedAi ->
-            "learned-ai"
-
-        MatchmakingRoom ->
-            "matchmaking-room"
-
         Army style ->
             "army-" ++ ArmyStyle.slug style
 
@@ -187,6 +171,12 @@ decodeFeature value =
             Decode.succeed Nothing
 
         "tournament-very-hard" ->
+            Decode.succeed Nothing
+
+        "learned-ai" ->
+            Decode.succeed Nothing
+
+        "matchmaking-room" ->
             Decode.succeed Nothing
 
         _ ->

@@ -28,9 +28,9 @@ test('create a real lobby, choose a map, and start a game', async ({ page }) => 
   await page.getByRole('button', { name: 'use this map', exact: true }).click();
   const opponent = page.getByLabel('player 2');
   await expect(opponent.locator('option')).toHaveText([
-    'human', 'ai easy', 'ai medium', 'ai hard', 'ai very hard',
+    'human', 'ai easy', 'ai medium', 'ai hard',
   ]);
-  await opponent.selectOption({ label: 'ai easy' });
+  await opponent.selectOption({ label: 'ai hard' });
   await page.getByRole('button', { name: 'start game', exact: true }).click();
   await expect(page).toHaveURL(/\/game\/[0-9a-f]+$/);
   await expect(page.getByRole('group', { name: 'battlefield', exact: true })).toBeVisible();
@@ -136,6 +136,27 @@ test('units without orders excludes units with a saved order', async ({ page }) 
   await expect(dialog).toBeVisible();
 });
 
+test('turn controls keep their size and position during playback', async ({ page }) => {
+  await openGame(page);
+  const battlefield = page.getByRole('group', { name: 'battlefield', exact: true });
+  await battlefield.getByRole('button', { name: /tank 11$/ }).click();
+  await page.keyboard.press('m');
+  await battlefield.getByRole('button', { name: 'move to (5, 8)', exact: true }).press('Enter');
+  await page.evaluate(() => document.fonts.ready);
+
+  const controls = page.getByRole('region', { name: 'game controls', exact: true });
+  const submit = controls.getByRole('button', { name: 'submit turn', exact: true });
+  const initialControls = await controls.boundingBox();
+  const initialSubmit = await submit.boundingBox();
+
+  await submit.click();
+  await page.getByRole('button', { name: 'submit anyway', exact: true }).click();
+
+  const playing = controls.getByRole('button', { name: 'playing turn…', exact: true });
+  expect(await playing.boundingBox()).toEqual(initialSubmit);
+  expect(await controls.boundingBox()).toEqual(initialControls);
+});
+
 test('a depot stock bar selects its square during movement planning', async ({ page }) => {
   await openGame(page);
   const battlefield = page.getByRole('group', { name: 'battlefield', exact: true });
@@ -187,77 +208,54 @@ test('placeholder flag leaves desktop battlefield unchanged', async ({ page }) =
   await snapshot(page, 'battlefield');
 });
 
-test('matchmaking room preference applies on reload and preserves the queue', async ({ page }) => {
-  const traffic = { heartbeats: 0, room: 0, alerts: 0, ai: 0 };
+test('matchmaking room opens by default and preserves the queue on reload', async ({ page }) => {
+  const traffic = { joins: 0, heartbeats: 0, room: 0, alerts: 0, verification: 0 };
   page.on('request', request => {
     if (!new URL(request.url()).pathname.endsWith('/graphql')) return;
     const query = request.postDataJSON()?.query ?? '';
+    if (/\bjoinMatchMaking\s*\(/.test(query)) traffic.joins++;
     if (/\bpollMatchMaking\s*\(/.test(query)) traffic.heartbeats++;
     if (/\bmatchmakingRoom\s*\(/.test(query)) traffic.room++;
     if (/\bmatchmakingTextAlert\b/.test(query)) traffic.alerts++;
-    if (/\bmatchAgainstAi\s*\(/.test(query)) traffic.ai++;
+    if (/\brequestMatchmakingTextAlertCode\s*\(/.test(query)) traffic.verification++;
   });
 
   await page.clock.install();
   await page.goto('/match-making');
   await page.getByLabel('user name', { exact: true }).fill('commander');
   const findGame = page.getByRole('button', { name: 'find a game', exact: true });
-  const cancel = page.getByRole('button', { name: 'cancel', exact: true });
+  const leaveQueue = page.getByRole('button', { name: 'leave queue', exact: true });
   const chat = page.getByRole('heading', { name: 'matchmaking chat', exact: true });
   const stillWaiting = page.getByRole('heading', { name: 'still waiting?', exact: true });
-  const devPanel = page.getByRole('dialog', { name: 'dev panel', exact: true });
-  const roomFlag = devPanel.getByRole('checkbox', { name: 'matchmaking room', exact: true });
-  const openFeatures = async () => {
-    await page.keyboard.press('Backquote');
-    await devPanel.getByRole('tab', { name: 'features', exact: true }).click();
-  };
-  const closeFeatures = () => devPanel.getByRole('button', { name: 'done', exact: true }).click();
+  const textMe = page.getByRole('button', { name: 'text me', exact: true });
+  const dialog = page.getByRole('dialog', { name: 'get a text alert', exact: true });
 
+  await expect.poll(() => traffic.alerts).toBeGreaterThan(0);
   await findGame.click();
-  await expect(cancel).toBeEnabled();
+  await expect(leaveQueue).toBeEnabled();
+  await expect(chat).toBeVisible();
+  await expect(textMe).toHaveCount(0);
+  await expect.poll(() => traffic.room).toBeGreaterThan(0);
+
   await page.clock.fastForward(31_000);
   await expect.poll(() => traffic.heartbeats).toBeGreaterThan(0);
-  await expect(chat).toHaveCount(0);
-  await expect(stillWaiting).toHaveCount(0);
-  expect(traffic).toMatchObject({ room: 0, alerts: 0, ai: 0 });
-
-  await openFeatures();
-  await expect(roomFlag).not.toBeChecked();
-  await roomFlag.check();
-  await closeFeatures();
-  const beforeEnable = traffic.heartbeats;
-  await page.clock.fastForward(3_000);
-  await expect.poll(() => traffic.heartbeats).toBeGreaterThan(beforeEnable);
-  await expect(cancel).toBeEnabled();
-  await expect(chat).toHaveCount(0);
-  await expect(stillWaiting).toHaveCount(0);
-  expect(traffic).toMatchObject({ room: 0, alerts: 0, ai: 0 });
-
-  await page.reload();
-  await expect(chat).toBeVisible();
-  await page.clock.fastForward(31_000);
   await expect(stillWaiting).toBeVisible();
   await expect(page.getByRole('button', { name: 'play vs. ai', exact: true })).toBeEnabled();
-  await expect(page.getByRole('button', { name: 'text me', exact: true })).toBeEnabled();
-  await expect.poll(() => traffic.room).toBeGreaterThan(0);
-  await expect.poll(() => traffic.alerts).toBeGreaterThan(0);
+  await textMe.click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('status')).toHaveText('text alerts are currently unavailable.');
+  await dialog.getByRole('button', { name: 'close', exact: true }).click();
+  await expect(textMe).toBeFocused();
 
-  await openFeatures();
-  await expect(roomFlag).toBeChecked();
-  await roomFlag.uncheck();
-  await closeFeatures();
-  await expect(chat).toBeVisible();
-  await expect(stillWaiting).toBeVisible();
-
+  const beforeReload = { ...traffic };
   await page.reload();
-  await expect(cancel).toBeEnabled();
-  await expect(chat).toHaveCount(0);
-  await expect(stillWaiting).toHaveCount(0);
-  const before = { ...traffic };
+  await expect(leaveQueue).toBeEnabled();
+  await expect(chat).toBeVisible();
   await page.clock.fastForward(3_000);
-  await expect.poll(() => traffic.heartbeats).toBeGreaterThan(before.heartbeats);
-  expect(traffic).toMatchObject({ room: before.room, alerts: before.alerts, ai: 0 });
-  await cancel.click();
+  await expect.poll(() => traffic.heartbeats).toBeGreaterThan(beforeReload.heartbeats);
+  await expect.poll(() => traffic.room).toBeGreaterThan(beforeReload.room);
+  expect(traffic).toMatchObject({ joins: 1, verification: 0 });
+  await leaveQueue.click();
   await expect(findGame).toBeEnabled();
 });
 
@@ -276,13 +274,6 @@ test('matchmaking entry refreshes text alerts while visible', async ({ page }) =
 
   await page.addInitScript(() => {
     Object.defineProperty(document, 'hidden', { configurable: true, value: true });
-    const key = 'fightlines.localStorage';
-    const preferences = JSON.parse(localStorage.getItem(key) ?? '{}');
-    localStorage.setItem(key, JSON.stringify({
-      ...preferences,
-      audioMuted: true,
-      features: ['matchmaking-room'],
-    }));
   });
   await page.route('**/graphql', async route => {
     const query = route.request().postDataJSON()?.query ?? '';
@@ -350,14 +341,6 @@ const alertRetirementTest = test.extend({
 
 alertRetirementTest('matchmaking entry recovers alert controls after its release retires', async ({ page }) => {
   let alertChecks = 0;
-  await page.addInitScript(() => {
-    const key = 'fightlines.localStorage';
-    const preferences = JSON.parse(localStorage.getItem(key) ?? '{}');
-    localStorage.setItem(key, JSON.stringify({
-      ...preferences,
-      features: ['matchmaking-room'],
-    }));
-  });
   await page.route('**/graphql', async route => {
     const query = route.request().postDataJSON()?.query ?? '';
     if (!alertLookupQuery.test(query)) return route.continue();

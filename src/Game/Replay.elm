@@ -16,7 +16,7 @@ module Game.Replay exposing
     , view
     )
 
-import Api.Enum.PlayerNumber as PlayerNumber exposing (PlayerNumber)
+import Api.Enum.PlayerNumber as PlayerNumberEnum exposing (PlayerNumber(..))
 import Api.Enum.TurnEventKind as TurnEventKind
 import Api.Object
 import Api.Object.GameSnapshot as SnapshotApi
@@ -40,6 +40,7 @@ import Game.Coordinate as Coordinate exposing (Coordinate)
 import Game.Inspection as Inspection exposing (Inspection(..))
 import Game.LogId as GameLogId exposing (GameLogId)
 import Game.PlaybackPresentation as PlaybackPresentation
+import Game.PlayerNumber as PlayerNumber
 import Game.RecordedOrder as RecordedOrder exposing (RecordedOrder)
 import Game.Turn as Turn
 import Game.TurnPlayback as TurnPlayback
@@ -203,7 +204,7 @@ load : GameLogId -> Graphql.Http.Request Flags
 load id =
     SS.succeed Flags
         |> SS.with (Api.Query.loggedGame { id = GameLogId.toString id } Archive.selection)
-        |> SS.with (turnSelection id { turn = 0, player = PlayerNumber.Player1, fogOfWar = True })
+        |> SS.with (turnSelection id { turn = 0, player = Player1, fogOfWar = True })
         |> SS.with (Api.Query.loggedGame { id = GameLogId.toString id } (LoggedGameApi.chat Chat.selection))
         |> ApiRequest.queryRequest
 
@@ -243,7 +244,7 @@ init config shared id flags =
             , frame = AnimationFrame.first
             , skipUnitLossDialogs = skipLossDialogs
             , automaticallyCloseCombatTheater = automaticallyClose
-            , position = { turn = 0, player = PlayerNumber.Player1, fogOfWar = True }
+            , position = { turn = 0, player = Player1, fogOfWar = True }
             , request = Idle
             , playbackIntent = SingleTurnPlayback
             }
@@ -1629,24 +1630,40 @@ controls model =
                     |> Select.toHtml
                 ]
 
+        playerOption : PlayerNumber -> { value : PlayerNumber, label : String }
+        playerOption playerNumber =
+            let
+                name : String
+                name =
+                    model.game.players
+                        |> ListUtil.find (\player -> player.playerNumber == playerNumber)
+                        |> Maybe.map .name
+                        |> Maybe.withDefault (PlayerNumber.label playerNumber)
+
+                color : String
+                color =
+                    case playerNumber of
+                        Player1 ->
+                            "red"
+
+                        Player2 ->
+                            "blue"
+            in
+            { value = playerNumber
+            , label = name ++ " (" ++ color ++ ")"
+            }
+
         playerSelector : Html Msg
         playerSelector =
             H.div
                 [ A.css
-                    [ S.widthValue "10.75rem"
+                    [ S.wFitContent
                     , S.maxWFull
                     ]
                 ]
                 [ Select.new
                     { selected = model.position.player
-                    , options =
-                        [ { value = PlayerNumber.Player1
-                          , label = "player 1 (red)"
-                          }
-                        , { value = PlayerNumber.Player2
-                          , label = "player 2 (blue)"
-                          }
-                        ]
+                    , options = List.map playerOption PlayerNumberEnum.list
                     , onChange = PlayerSelected
                     }
                     |> Select.accessibleLabel "view"
@@ -1694,6 +1711,7 @@ controls model =
                         [ S.row
                         , S.flexWrap
                         , S.g1
+                        , S.maxWFull
                         ]
                     ]
                     [ turnSelector
