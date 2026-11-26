@@ -255,12 +255,6 @@ test('orders rail', async ({ page }) => {
 
 for (const order of ['move', 'attack move']) {
   test(`touch drag traces and confirms ${order}`, interaction, async ({ page }) => {
-    if (order === 'attack move') {
-      await page.addInitScript(() => localStorage.setItem('fightlines.localStorage', JSON.stringify({
-        audioMuted: true, welcomeBriefingDismissed: true,
-        skipTurnIntroduction: true, features: ['combat-facing'],
-      })));
-    }
     await openGame(page);
     const battlefield = page.getByRole('group', { name: 'battlefield', exact: true });
     const tank = battlefield.getByRole('button', { name: /tank 11\b/ });
@@ -271,12 +265,8 @@ for (const order of ['move', 'attack move']) {
     await orders.getByRole('button', { name: order, exact: true }).tap();
     await expect(page.getByText('drag to trace a route, or tap a destination.')).toBeVisible();
 
-    let bounds = await battlefield.boundingBox();
-    const tile = (x, y) => ({
-      x: bounds.x + (x + 0.5) * bounds.width / 17,
-      y: bounds.y + (y + 0.5) * bounds.height / 17,
-    });
-    const pinchAnchor = tile(4, 8);
+    const tile = (x, y) => tilePoint(battlefield, x, y);
+    const pinchAnchor = await tile(4, 8);
     // Trace a staircase to exercise the attack move's diagonal advance.
     const points = '72,136 88,136 88,120 104,120';
     const preview = battlefield.locator('polyline[stroke-width="1.5"]');
@@ -290,28 +280,26 @@ for (const order of ['move', 'attack move']) {
       const pinch = distance => [-distance, distance].map((offset, id) => ({
         x: pinchAnchor.x + offset, y: pinchAnchor.y, id,
       }));
-      const initialWidth = bounds.width;
+      const svgWidth = () => battlefield.evaluate(element => parseFloat(getComputedStyle(element).width));
+      const initialWidth = await svgWidth();
       await touch('touchStart', pinch(24));
       await touch('touchMove', pinch(48));
       await touch('touchEnd');
-      await expect.poll(async () => (await battlefield.boundingBox()).width).toBeGreaterThan(initialWidth * 1.9);
-      bounds = await battlefield.boundingBox();
-      // The SVG must lay out at the displayed width so WebKit paints at that size.
-      const svgWidth = await battlefield.evaluate(element => parseFloat(getComputedStyle(element).width));
-      expect(svgWidth).toBeCloseTo(bounds.width, 0);
-      const origin = tile(4, 8);
-      const destination = tile(6, 7);
+      // WebKit must lay out the zoomed SVG at the new width before perspective.
+      await expect.poll(svgWidth).toBeGreaterThan(initialWidth * 1.9);
+      const bounds = await battlefield.boundingBox();
+      const origin = await tile(4, 8);
 
       await touch('touchStart', [origin]);
-      await touch('touchMove', [tile(4, 9)]);
+      await touch('touchMove', [await tile(4, 9)]);
       await expect(preview).toHaveAttribute('points', '72,136 72,152');
       await touch('touchCancel');
       await expect(saved).toHaveCount(0);
 
       await touch('touchStart', [origin]);
-      await touch('touchMove', [tile(5, 8)]);
-      await touch('touchMove', [tile(5, 7)]);
-      await touch('touchMove', [destination]);
+      await touch('touchMove', [await tile(5, 8)]);
+      await touch('touchMove', [await tile(5, 7)]);
+      await touch('touchMove', [await tile(6, 7)]);
       await expect(preview).toHaveAttribute('points', points);
       if (order === 'attack move') {
         await expect(arrows).toHaveCount(1);
@@ -361,11 +349,7 @@ async function checkTouchEdgePan(page, battlefield, orders) {
   await battlefield.getByRole('button', { name: /tank 11\b/ }).tap();
   await orders.getByRole('button', { name: 'move', exact: true }).tap();
 
-  const originAt = bounds => ({
-    x: bounds.x + 4.5 * bounds.width / 17,
-    y: bounds.y + 8.5 * bounds.height / 17,
-  });
-  const anchor = { x: originAt(overview).x, y: page.viewportSize().height / 2 };
+  const anchor = { x: (await tilePoint(battlefield, 4, 8)).x, y: page.viewportSize().height / 2 };
   const pinch = distance => [-distance, distance].map((offset, id) => ({
     x: anchor.x + offset, y: anchor.y, id,
   }));
@@ -383,12 +367,12 @@ async function checkTouchEdgePan(page, battlefield, orders) {
     await touch('touchMove', pinch(90));
     await touch('touchEnd');
     await expect.poll(async () => (await battlefield.boundingBox()).width).toBeGreaterThan(overview.width * 4.9);
-    const zoomed = await battlefield.boundingBox();
+    const zoomedWidth = (await battlefield.boundingBox()).width;
     expect((await destination.boundingBox()).x).toBeGreaterThan(railLeft);
 
     // Elm measures animation-frame deltas with Date.now.
     await page.clock.setSystemTime(await page.evaluate(() => Date.now()));
-    const origin = originAt(zoomed);
+    const origin = await tilePoint(battlefield, 4, 8);
     await touch('touchStart', [origin]);
     await touch('touchMove', [{ x: railLeft - 5, y: origin.y }]);
     // The preview must reach the hidden tile without another touch event.
@@ -411,7 +395,7 @@ async function checkTouchEdgePan(page, battlefield, orders) {
       return element.getBoundingClientRect().left - left;
     });
     expect(panAfterMovingInward).toBe(0);
-    expect((await battlefield.boundingBox()).width).toBe(zoomed.width);
+    expect((await battlefield.boundingBox()).width).toBeCloseTo(zoomedWidth, 2);
     await touch('touchEnd');
     await expect(saved).toHaveAttribute('points', destinationEndpoint);
   } finally {
@@ -419,11 +403,12 @@ async function checkTouchEdgePan(page, battlefield, orders) {
   }
 }
 
+async function tilePoint(battlefield, x, y, fraction = 0.5) {
+  const tile = await battlefield.locator(`g[transform="translate(${x * 16} ${y * 16})"] > rect[stroke-width="0.25"]`).boundingBox();
+  return { x: tile.x + fraction * tile.width, y: tile.y + tile.height / 2 };
+}
+
 test('touch follows the visible tiles on a tilted board', interaction, async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('fightlines.localStorage', JSON.stringify({
-    audioMuted: true, welcomeBriefingDismissed: true,
-    skipTurnIntroduction: true, features: ['board-tilt'],
-  })));
   await openGame(page);
   const battlefield = page.getByRole('group', { name: 'battlefield', exact: true });
   const tank = battlefield.getByRole('button', { name: /tank 11$/ });
@@ -431,18 +416,14 @@ test('touch follows the visible tiles on a tilted board', interaction, async ({ 
   const orders = page.getByRole('region', { name: 'unit orders', exact: true });
   await orders.getByRole('button', { name: 'move', exact: true }).tap();
 
-  const tilePoint = async (x, y, fraction = 0.5) => {
-    const tile = await battlefield.locator(`g[transform="translate(${x * 16} ${y * 16})"] > rect[stroke-width="0.25"]`).boundingBox();
-    return { x: tile.x + fraction * tile.width, y: tile.y + tile.height / 2 };
-  };
   const session = await page.context().newCDPSession(page);
   const touch = (type, touchPoints = []) =>
     session.send('Input.dispatchTouchEvent', { type, touchPoints });
 
   try {
-    await touch('touchStart', [await tilePoint(4, 8)]);
-    await touch('touchMove', [await tilePoint(4, 7)]);
-    await touch('touchMove', [await tilePoint(5, 7, 0.96)]);
+    await touch('touchStart', [await tilePoint(battlefield, 4, 8)]);
+    await touch('touchMove', [await tilePoint(battlefield, 4, 7)]);
+    await touch('touchMove', [await tilePoint(battlefield, 5, 7, 0.96)]);
     await expect(battlefield.locator('polyline[stroke-width="1.5"]')).toHaveAttribute('points', '72,136 72,120 88,120');
     await touch('touchEnd');
   } finally {

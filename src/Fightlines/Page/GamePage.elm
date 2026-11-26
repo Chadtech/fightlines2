@@ -1304,7 +1304,7 @@ centerDismountOrder previousUnitId model =
                     camera : Camera.Camera
                     camera =
                         Camera.centerOn
-                            (Battlefield.projection model.shared.features)
+                            Battlefield.projection
                             viewport.camera
                             model.map
                             position
@@ -1986,7 +1986,7 @@ updatePlaybackCamera deltaMs model =
                     PlaybackPresentation.frameCamera
                         { viewport = viewport.camera
                         , map = model.map
-                        , projection = Battlefield.projection model.shared.features
+                        , projection = Battlefield.projection
                         , saved = BattlefieldNavigation.camera model.navigation
                         , deltaMs = deltaMs
                         }
@@ -3655,7 +3655,7 @@ touchRouteCoordinate model viewport contact =
     in
     if point.x < visibleRight then
         Camera.coordinateAt
-            (Battlefield.projection model.shared.features)
+            Battlefield.projection
             viewport.camera.size
             model.map
             (BattlefieldNavigation.camera model.navigation)
@@ -3705,7 +3705,7 @@ routeEdgePan model =
             in
             if canPan then
                 Camera.edgePan
-                    (Battlefield.projection model.shared.features)
+                    Battlefield.projection
                     { fullSurface | rightInset = viewport.mobileRailInset }
                     model.map
                     (BattlefieldNavigation.camera model.navigation)
@@ -5565,7 +5565,6 @@ battlefieldView model =
             Battlefield.viewportAttributes
                 { dragging = BattlefieldNavigation.active model.navigation
                 , interaction = Battlefield.interaction presentation
-                , crtEffect = Features.enabled Features.CrtBattlefield model.shared.features
                 }
                 |> List.map (A.map BattlefieldMsg)
     in
@@ -5574,7 +5573,6 @@ battlefieldView model =
         [ Battlefield.camera
             { camera = Maybe.withDefault (BattlefieldNavigation.camera model.navigation) (Maybe.map .camera heldCamera)
             , map = model.map
-            , projection = Battlefield.projection model.shared.features
             , reducedMotionCamera = Maybe.map .target heldCamera
             , transitioning = (heldCamera == Nothing) && BattlefieldNavigation.returning model.navigation
             }
@@ -6153,7 +6151,7 @@ orderMenu model =
             case Unit.physicalPosition model.units unit of
                 Just position ->
                     OrderMenu.toHtml
-                        (Battlefield.projection model.shared.features)
+                        Battlefield.projection
                         model.buildings
                         model.map
                         (BattlefieldNavigation.camera model.navigation)

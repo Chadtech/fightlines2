@@ -501,7 +501,6 @@ page messages where the viewport is assembled.
 viewportAttributes :
     { dragging : Bool
     , interaction : Interaction
-    , crtEffect : Bool
     }
     -> List (H.Attribute Msg)
 viewportAttributes view =
@@ -534,7 +533,7 @@ viewportAttributes view =
         , S.touchActionNone
         , S.containerSize
         , cursorStyle
-        , S.when view.crtEffect [ crtScreen ]
+        , crtScreen
         ]
     , HtmlEvents.on "touchstart" (Decode.map TouchInputReceived touchInputDecoder)
     , HtmlEvents.on "touchmove" (Decode.map TouchInputReceived touchInputDecoder)
@@ -621,7 +620,6 @@ displayed size. The viewport centers the board before applying the pan offset.
 camera :
     { camera : Camera
     , map : Map
-    , projection : Camera.Projection
     , reducedMotionCamera : Maybe Camera
     , transitioning : Bool
     }
@@ -646,7 +644,7 @@ camera view children =
             String.concat
                 [ prefix
                 , "-width:"
-                , Camera.boardWidth view.projection view.map positioned
+                , Camera.boardWidth projection view.map positioned
                 , ";"
                 , prefix
                 , "-left:"
@@ -660,7 +658,7 @@ camera view children =
 
         boardTransform : String
         boardTransform =
-            Camera.boardTransform view.projection view.map
+            Camera.boardTransform projection view.map
     in
     H.div
         [ A.attribute "style"
@@ -673,7 +671,7 @@ camera view children =
             , S.shrink0
             , S.leftValue "var(--camera-left)"
             , S.topValue "var(--camera-top)"
-            , S.when (view.projection == Camera.Tilted) [ S.containerInlineSize ]
+            , S.containerInlineSize
             , Css.property "transition-property" "left, top, width"
             , Css.property "transition-timing-function" "ease-in-out"
             , Css.property "transition-duration" (String.fromFloat durationMs ++ "ms")
@@ -693,13 +691,9 @@ camera view children =
         ]
 
 
-projection : Features.Model -> Camera.Projection
-projection features =
-    if Features.enabled Features.BoardTilt features then
-        Camera.Tilted
-
-    else
-        Camera.Overhead
+projection : Camera.Projection
+projection =
+    Camera.Tilted
 
 
 navigationControls : Int -> Html Msg
@@ -1008,7 +1002,7 @@ type alias Args =
     , selected : Maybe Coordinate
     , selectedUnitId : Maybe UnitId
     , facingUnits : List UnitId
-    , combatFacingStyle : Maybe Features.CombatFacingStyle
+    , combatFacingStyle : Features.CombatFacingStyle
     , presentation : Presentation
     }
 
@@ -1318,13 +1312,11 @@ toSvg args =
                 choosingFacing =
                     Maybe.map .unitId rotationPreview == Just unit.id
 
-                showFacing : Bool
-                showFacing =
-                    (args.combatFacingStyle /= Nothing)
-                        && not (Unit.isDying unit)
-                        && not choosingFacing
+                hideFacing : Bool
+                hideFacing =
+                    Unit.isDying unit || choosingFacing
             in
-            if not showFacing then
+            if hideFacing then
                 Nothing
 
             else
@@ -1352,15 +1344,8 @@ toSvg args =
 
         combatFacingLayers : { wash : Svg Msg, edges : Svg Msg }
         combatFacingLayers =
-            case args.combatFacingStyle of
-                Just style ->
-                    List.filterMap Tuple.second unitsWithFacing
-                        |> CombatFacingView.layers style
-
-                Nothing ->
-                    { wash = Svg.text ""
-                    , edges = Svg.text ""
-                    }
+            List.filterMap Tuple.second unitsWithFacing
+                |> CombatFacingView.layers args.combatFacingStyle
 
         facingView : ( Unit, Maybe CombatFacingView.Cue ) -> Maybe (Svg Msg)
         facingView ( unit, cue ) =

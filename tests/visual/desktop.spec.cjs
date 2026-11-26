@@ -90,6 +90,7 @@ test('dev panel keeps its size when switching tabs', async ({ page }) => {
 
   await devPanel.getByRole('tab', { name: 'features', exact: true }).click();
   await expect(devPanel.getByRole('tabpanel', { name: 'features' })).toBeVisible();
+  await expect(devPanel.getByRole('checkbox', { name: /^(board tilt|crt battlefield|combat facing)$/ })).toHaveCount(0);
   expect(await devPanel.boundingBox()).toEqual(bounds);
 });
 
@@ -199,10 +200,10 @@ test('first-game briefing and turn introduction', async ({ page }) => {
   await expect(page.locator('#turn-introduction')).toHaveCount(0);
 });
 
-test('placeholder flag leaves desktop battlefield unchanged', async ({ page }) => {
+test('retired and placeholder flags leave the battlefield unchanged', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('fightlines.localStorage', JSON.stringify({
     audioMuted: true, welcomeBriefingDismissed: true,
-    skipTurnIntroduction: true, features: ['placeholder'],
+    skipTurnIntroduction: true, features: ['placeholder', 'board-tilt', 'crt-battlefield', 'combat-facing'],
   })));
   await openGame(page);
   await snapshot(page, 'battlefield');
@@ -366,38 +367,20 @@ alertRetirementTest('matchmaking entry recovers alert controls after its release
   await expect(page.getByRole('button', { name: 'find a game', exact: true })).toBeEnabled();
 });
 
-test('the CRT battlefield flag affects only the board and persists', async ({ page }) => {
+test('CRT overlays stay on the battlefield across desktop and mobile', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await openGame(page);
   const viewport = page.getByLabel('battlefield navigation', { exact: true });
   const battlefield = page.getByRole('group', { name: 'battlefield', exact: true });
   const turnLabel = page.getByLabel('game header', { exact: true }).getByRole('status');
   const menuButton = page.getByRole('button', { name: 'menu', exact: true });
-  const devPanel = page.getByRole('dialog', { name: 'dev panel', exact: true });
-  const crtFlag = devPanel.getByRole('checkbox', { name: 'crt battlefield', exact: true });
   const crtBackground = () =>
     viewport.evaluate(element => getComputedStyle(element, '::after').backgroundImage);
-  const openFeatures = async () => {
-    await page.keyboard.press('Backquote');
-    await devPanel.getByRole('tab', { name: 'features', exact: true }).click();
-  };
-  const closeFeatures = async () => {
-    await devPanel.getByRole('button', { name: 'done', exact: true }).click();
-    await expect(devPanel).toHaveCount(0);
-  };
 
-  await expect.poll(crtBackground).toBe('none');
-  await expect(turnLabel).toHaveCSS('text-shadow', 'none');
-  const bounds = await battlefield.boundingBox();
-  await openFeatures();
-  await expect(crtFlag).not.toBeChecked();
-  await crtFlag.check();
   await expect.poll(crtBackground).toContain('repeating-linear-gradient');
-  await closeFeatures();
   await expect(turnLabel).toHaveCSS('text-shadow', 'none');
   await expect(menuButton).toHaveCSS('text-shadow', 'none');
   expect(await viewport.evaluate(element => getComputedStyle(element, '::after').animationName)).toBe('none');
-  expect(await battlefield.boundingBox()).toEqual(bounds);
   await battlefield.getByRole('button', { name: /tank 11$/ }).click();
   await expect(page.getByRole('button', { name: /^move \(m\)$/ })).toBeVisible();
 
@@ -408,12 +391,6 @@ test('the CRT battlefield flag affects only the board and persists', async ({ pa
   await expect.poll(crtBackground).toContain('repeating-linear-gradient');
   await expect(turnLabel).toHaveCSS('text-shadow', 'none');
   await expect(menuButton).toHaveCSS('text-shadow', 'none');
-
-  await openFeatures();
-  await expect(crtFlag).toBeChecked();
-  await crtFlag.uncheck();
-  await closeFeatures();
-  await expect.poll(crtBackground).toBe('none');
 });
 
 async function checkCombatFacing(page) {
@@ -423,6 +400,7 @@ async function checkCombatFacing(page) {
   const attackFront = battlefield.locator('[data-combat-facing="attack move"]');
   const visibleEdge = attackFront.locator(':scope > path');
   const outline = attackFront.locator(':scope > g[stroke-width="1.77"] > path');
+  const classicPath = 'M .64 .55 L 8 -.9 L 15.36 .55';
   const outlinedPath = 'M 1.15 .7 L 8 -2.1 L 14.85 .7';
 
   await tank.click();
@@ -430,30 +408,25 @@ async function checkCombatFacing(page) {
   await battlefield.getByRole('button', { name: 'attack move to (5, 8)', exact: true }).press('Enter');
   await battlefield.getByRole('button', { name: 'face north', exact: true }).press('Enter');
   await expect(saved).toHaveAttribute('points', '72,136 88,136');
-  await expect(attackFront).toHaveCount(0);
+  await expect(visibleEdge).toHaveAttribute('d', classicPath);
+  await expect(visibleEdge).toHaveAttribute('transform', 'rotate(90 8 8)');
+  await expect(outline).toHaveCount(0);
 
   await page.keyboard.press('Backquote');
   const devPanel = page.getByRole('dialog', { name: 'dev panel', exact: true });
   await devPanel.getByRole('tab', { name: 'features', exact: true }).click();
-  const classic = devPanel.getByRole('checkbox', { name: 'combat facing', exact: true });
   const outlined = devPanel.getByRole('checkbox', { name: 'outlined combat facing', exact: true });
-  await expect(classic).not.toBeChecked();
   await expect(outlined).not.toBeChecked();
 
   await outlined.check();
   await expect(visibleEdge).toHaveAttribute('d', outlinedPath);
   await expect(visibleEdge).toHaveAttribute('transform', 'rotate(90 8 8)');
   await expect(outline).toHaveAttribute('d', outlinedPath);
-
-  await classic.check();
-  await expect(visibleEdge).toHaveAttribute('d', outlinedPath);
   await outlined.uncheck();
-  await expect(visibleEdge).toHaveAttribute('d', 'M .64 .55 L 8 -.9 L 15.36 .55');
+  await expect(visibleEdge).toHaveAttribute('d', classicPath);
   await expect(outline).toHaveCount(0);
-  await classic.uncheck();
-  await expect(attackFront).toHaveCount(0);
-
   await outlined.check();
+
   await devPanel.getByRole('button', { name: 'done', exact: true }).click();
   await page.getByRole('button', { name: 'revoke order', exact: true }).click();
   await tank.click();
@@ -471,23 +444,11 @@ async function checkCombatFacing(page) {
     .toHaveAttribute('points', outlinedCorner);
 }
 
-test('board tilt and combat facing preferences', async ({ page }) => {
+test('wheel zoom and orders follow the tilted battlefield with combat facing', async ({ page }) => {
   await openGame(page);
   const battlefield = page.getByRole('group', { name: 'battlefield', exact: true });
-  const devPanel = page.getByRole('dialog', { name: 'dev panel', exact: true });
-  const tilt = devPanel.getByRole('checkbox', { name: 'board tilt', exact: true });
   const transform = () => battlefield.evaluate(element => getComputedStyle(element.parentElement).transform);
-  const openFeatures = async () => {
-    await page.keyboard.press('Backquote');
-    await devPanel.getByRole('tab', { name: 'features', exact: true }).click();
-  };
-
-  await expect.poll(transform).toBe('none');
-  await openFeatures();
-  await expect(tilt).not.toBeChecked();
-  await tilt.check();
   await expect.poll(transform).toMatch(/^matrix3d\(/);
-  await devPanel.getByRole('button', { name: 'done', exact: true }).click();
 
   const tank = battlefield.getByRole('button', { name: /tank 11$/ });
   const beforeZoom = await tank.boundingBox();
@@ -512,14 +473,8 @@ test('board tilt and combat facing preferences', async ({ page }) => {
 
   await page.reload();
   await expect.poll(transform).toMatch(/^matrix3d\(/);
-  await openFeatures();
-  await expect(tilt).toBeChecked();
-  await tilt.uncheck();
-  await expect.poll(transform).toBe('none');
-  await devPanel.getByRole('button', { name: 'done', exact: true }).click();
-  await expect(devPanel).toHaveCount(0);
 
-  await test.step('outlined combat facing can replace the classic attack marker', async () => {
+  await test.step('combat facing defaults to the classic attack marker', async () => {
     await checkCombatFacing(page);
   });
 });

@@ -483,7 +483,11 @@ checks lobbyId friendlyId enemyId shared =
                 expectedCamera : Camera.Camera
                 expectedCamera =
                     BattlefieldNavigation.camera before.navigation
-                        |> Camera.centerOn Camera.Overhead viewport before.map exit
+                        |> Camera.centerOn
+                            Battlefield.projection
+                            viewport
+                            before.map
+                            exit
             in
             case TurnLifecycle.selection after.currentTurn.phase of
                 Just (UnitSelection infantry) ->

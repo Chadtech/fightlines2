@@ -471,6 +471,10 @@ featureChecks =
             (load "{\"features\":[\"learned-ai\",\"placeholder\"]}" == Ok ( on, Nothing ))
         , check "retired matchmaking room feature preserves other features"
             (load "{\"features\":[\"matchmaking-room\",\"placeholder\"]}" == Ok ( on, Nothing ))
+        , check "retired battlefield features preserve other features"
+            (load "{\"features\":[\"board-tilt\",\"crt-battlefield\",\"combat-facing\",\"placeholder\"]}"
+                == Ok ( on, Nothing )
+            )
         , check "feature storage round trips"
             (roundTrip { enabled = Features.all })
         , check "army styles default to the standard artwork"

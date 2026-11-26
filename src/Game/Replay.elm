@@ -890,7 +890,7 @@ updateCamera deltaMs model =
                                         (PlaybackPresentation.frameCamera
                                             { viewport = viewport
                                             , map = model.battlefield.map
-                                            , projection = Battlefield.projection model.shared.features
+                                            , projection = Battlefield.projection
                                             , saved = BattlefieldNavigation.camera model.navigation
                                             , deltaMs = deltaMs
                                             }
@@ -1457,7 +1457,6 @@ battlefieldView model =
             Battlefield.viewportAttributes
                 { dragging = BattlefieldNavigation.active model.navigation
                 , interaction = Battlefield.interaction presentation
-                , crtEffect = Features.enabled Features.CrtBattlefield model.shared.features
                 }
                 |> List.map (A.map BattlefieldMsg)
     in
@@ -1469,7 +1468,6 @@ battlefieldView model =
                     (BattlefieldNavigation.camera model.navigation)
                     (Maybe.map .camera heldCamera)
             , map = model.battlefield.map
-            , projection = Battlefield.projection model.shared.features
             , reducedMotionCamera = Maybe.map .target heldCamera
             , transitioning =
                 (heldCamera == Nothing) && BattlefieldNavigation.returning model.navigation

@@ -29,9 +29,6 @@ import Util.List as ListUtil
 
 type Feature
     = Placeholder
-    | BoardTilt
-    | CrtBattlefield
-    | CombatFacing
     | OutlinedCombatFacing
     | Army ArmyStyle
 
@@ -77,9 +74,6 @@ init storage =
 all : List Feature
 all =
     [ Placeholder
-    , BoardTilt
-    , CrtBattlefield
-    , CombatFacing
     , OutlinedCombatFacing
     ]
         ++ List.map Army ArmyStyle.priority
@@ -91,16 +85,13 @@ armyStyle model =
         |> ListUtil.find (\style -> enabled (Army style) model)
 
 
-combatFacingStyle : Model -> Maybe CombatFacingStyle
+combatFacingStyle : Model -> CombatFacingStyle
 combatFacingStyle model =
     if enabled OutlinedCombatFacing model then
-        Just Outlined
-
-    else if enabled CombatFacing model then
-        Just Classic
+        Outlined
 
     else
-        Nothing
+        Classic
 
 
 enabled : Feature -> Model -> Bool
@@ -132,15 +123,6 @@ label feature =
         Placeholder ->
             "placeholder"
 
-        BoardTilt ->
-            "board tilt"
-
-        CrtBattlefield ->
-            "crt battlefield"
-
-        CombatFacing ->
-            "combat facing"
-
         OutlinedCombatFacing ->
             "outlined combat facing"
 
@@ -166,15 +148,6 @@ toString feature =
     case feature of
         Placeholder ->
             "placeholder"
-
-        BoardTilt ->
-            "board-tilt"
-
-        CrtBattlefield ->
-            "crt-battlefield"
-
-        CombatFacing ->
-            "combat-facing"
 
         OutlinedCombatFacing ->
             "combat-facing-outlined"
@@ -204,6 +177,15 @@ decodeFeature value =
             Decode.succeed Nothing
 
         "matchmaking-room" ->
+            Decode.succeed Nothing
+
+        "board-tilt" ->
+            Decode.succeed Nothing
+
+        "crt-battlefield" ->
+            Decode.succeed Nothing
+
+        "combat-facing" ->
             Decode.succeed Nothing
 
         _ ->

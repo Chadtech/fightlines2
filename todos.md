@@ -5,13 +5,12 @@
 ## Bugs
 
 ## Immediately
-- multiple forest, hill, and mountain tiles so that they can blend into each other when side by side
-- invite match makers to play against ai
 - Frontend AI engine
 - Tutorial missions
 - Key commands section in settings
 
 ## Soon
+- multiple forest, hill, and mountain tiles so that they can blend into each other when side by side
 - Blemishes on the ground after strikes
 - Shadows under units in combat theater
 - Manufacturing and cities

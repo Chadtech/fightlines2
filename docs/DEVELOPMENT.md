@@ -193,12 +193,7 @@ starts with no enabled features; malformed values also record a diagnostic.
 
 Open the dev panel with backtick and select **features** to toggle local features.
 Changes persist on this device, including across reloads and other open tabs.
-The **placeholder** flag exercises the switch and storage flow. The retired
-`"mobileLandscape"`, `"ai-difficulty"`, `"tournament-very-hard"`, `"learned-ai"`,
-and `"matchmaking-room"` values are ignored when reading preferences.
-
-The **crt battlefield** flag adds stationary scanlines, RGB phosphor stripes,
-and a vignette to the battlefield viewport in live games and archive replays.
+The **placeholder** flag exercises the switch and storage flow.
 
 Army style switches change the current player's tank, truck, and unentrenched
 infantry sprites on the live board, including turn playback. Trucks also use
@@ -206,10 +201,12 @@ their army style in the live combat theater. If several army styles are checked,
 the first one listed in the Features tab wins. Turning off every army style
 restores the standard sprites.
 
-The **board tilt** switch pitches the battlefield by 10 degrees in live games
-and replays. It starts off.
+## Battlefield presentation
 
-The **combat facing** switch starts off. It shows a chevron for a cardinal
+In live games and archive replays, the battlefield is pitched by 10 degrees.
+The viewport adds stationary scanlines, RGB phosphor stripes, and a vignette.
+
+Combat facing markers show a chevron for a cardinal
 attack move, two lines from the tile corner to the midpoints of its forward
 edges for a diagonal attack move, and a straight edge for a ready unit standing
 ground. The markers draw above fog shading, which dims the terrain tint ahead
@@ -222,9 +219,8 @@ chosen final facing appears on arrival. Opposing units
 show markers only while visible on the battlefield. Older recordings show only
 the cues they captured.
 
-The **outlined combat facing** switch also starts off. It uses a deeper
-chevron and a dark outline for cardinal and diagonal attack moves. It enables
-facing markers on its own and takes priority when both switches are on.
+The dev panel's **outlined combat facing** switch uses a deeper chevron and a
+dark outline for cardinal and diagonal attack moves. It starts off.
 
 The minimal battlefield layout is automatic. See
 [touch navigation and narrow layouts](../ARCHITECTURE.md#touch-navigation-and-narrow-layouts)
