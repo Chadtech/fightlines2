@@ -416,7 +416,62 @@ test('the CRT battlefield flag affects only the board and persists', async ({ pa
   await expect.poll(crtBackground).toBe('none');
 });
 
-test('board tilt changes the battlefield and persists across reload', async ({ page }) => {
+async function checkCombatFacing(page) {
+  const battlefield = page.getByRole('group', { name: 'battlefield', exact: true });
+  const tank = battlefield.getByRole('button', { name: /tank 11$/ });
+  const saved = battlefield.locator('polyline[stroke-dasharray="2 1"]');
+  const attackFront = battlefield.locator('[data-combat-facing="attack move"]');
+  const visibleEdge = attackFront.locator(':scope > path');
+  const outline = attackFront.locator(':scope > g[stroke-width="1.77"] > path');
+  const outlinedPath = 'M 1.15 .7 L 8 -2.1 L 14.85 .7';
+
+  await tank.click();
+  await page.keyboard.press('a');
+  await battlefield.getByRole('button', { name: 'attack move to (5, 8)', exact: true }).press('Enter');
+  await battlefield.getByRole('button', { name: 'face north', exact: true }).press('Enter');
+  await expect(saved).toHaveAttribute('points', '72,136 88,136');
+  await expect(attackFront).toHaveCount(0);
+
+  await page.keyboard.press('Backquote');
+  const devPanel = page.getByRole('dialog', { name: 'dev panel', exact: true });
+  await devPanel.getByRole('tab', { name: 'features', exact: true }).click();
+  const classic = devPanel.getByRole('checkbox', { name: 'combat facing', exact: true });
+  const outlined = devPanel.getByRole('checkbox', { name: 'outlined combat facing', exact: true });
+  await expect(classic).not.toBeChecked();
+  await expect(outlined).not.toBeChecked();
+
+  await outlined.check();
+  await expect(visibleEdge).toHaveAttribute('d', outlinedPath);
+  await expect(visibleEdge).toHaveAttribute('transform', 'rotate(90 8 8)');
+  await expect(outline).toHaveAttribute('d', outlinedPath);
+
+  await classic.check();
+  await expect(visibleEdge).toHaveAttribute('d', outlinedPath);
+  await outlined.uncheck();
+  await expect(visibleEdge).toHaveAttribute('d', 'M .64 .55 L 8 -.9 L 15.36 .55');
+  await expect(outline).toHaveCount(0);
+  await classic.uncheck();
+  await expect(attackFront).toHaveCount(0);
+
+  await outlined.check();
+  await devPanel.getByRole('button', { name: 'done', exact: true }).click();
+  await page.getByRole('button', { name: 'revoke order', exact: true }).click();
+  await tank.click();
+  await page.keyboard.press('a');
+  // A route that starts east, north, east has a diagonal opening front.
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await battlefield.getByRole('button', { name: 'face north', exact: true }).press('Enter');
+  await expect(saved).toHaveAttribute('points', '72,136 88,136 88,120 104,120');
+  const outlinedCorner = '7.8,.25 17.35,-1.35 15.75,8.2';
+  await expect(attackFront.locator(':scope > polyline')).toHaveAttribute('points', outlinedCorner);
+  await expect(attackFront.locator(':scope > g[stroke-width="1.77"] > polyline'))
+    .toHaveAttribute('points', outlinedCorner);
+}
+
+test('board tilt and combat facing preferences', async ({ page }) => {
   await openGame(page);
   const battlefield = page.getByRole('group', { name: 'battlefield', exact: true });
   const devPanel = page.getByRole('dialog', { name: 'dev panel', exact: true });
@@ -461,6 +516,12 @@ test('board tilt changes the battlefield and persists across reload', async ({ p
   await expect(tilt).toBeChecked();
   await tilt.uncheck();
   await expect.poll(transform).toBe('none');
+  await devPanel.getByRole('button', { name: 'done', exact: true }).click();
+  await expect(devPanel).toHaveCount(0);
+
+  await test.step('outlined combat facing can replace the classic attack marker', async () => {
+    await checkCombatFacing(page);
+  });
 });
 
 test('order unloaded infantry, hold, and cancel the truck order', checkUnloadedInfantry);

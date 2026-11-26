@@ -84,7 +84,7 @@ endsAt attack figures =
 {-| Short flashes use individual phases and cadences, including repeated poses.
 The shared presentation clock freezes these frames during pauses and map peeks.
 -}
-frameAt : { elapsed : Float, figureIndex : Int } -> CombatAttack.Attack -> Int
+frameAt : CombatAttack.FigureClock -> CombatAttack.Attack -> Int
 frameAt clock attack =
     case attack of
         CombatAttack.NotAttacking ->
@@ -216,7 +216,11 @@ drawingFor pose player =
                     { width = 512, height = 277, padding = 128 }
 
 
-toSvg : { elapsed : Float, figureIndex : Int } -> CombatAttack.Attack -> Appearance -> Svg msg
+toSvg :
+    CombatAttack.FigureClock
+    -> CombatAttack.Attack
+    -> Appearance
+    -> Svg msg
 toSvg clock attack unit =
     let
         team : String

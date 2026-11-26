@@ -193,11 +193,18 @@ checks =
 
 impactEncounter : IndirectImpact -> TurnPlayback.Encounter
 impactEncounter impact =
+    let
+        targetHit : IndirectImpact.Target -> TurnPlayback.TargetHit
+        targetHit target =
+            { health = target.health
+            , attackerId = Maybe.map (.unit >> .id) impact.attacker
+            }
+    in
     TurnPlayback.Impact
         { destination = impact.destination
         , attackers = impact.attacker |> Maybe.map List.singleton |> Maybe.withDefault []
         , target = impact.target
-        , targetHits = impact.target |> Maybe.map (.health >> List.singleton) |> Maybe.withDefault []
+        , targetHits = impact.target |> Maybe.map (targetHit >> List.singleton) |> Maybe.withDefault []
         , building = impact.building
         }
 
@@ -2502,6 +2509,46 @@ combatPlaybackChecks first second =
                         |> setShotAttacker (Unit.setKind Kind.Infantry target)
                         |> setShotTarget (Unit.setKind Kind.Infantry attacker)
 
+                trenchUnit : Unit -> Unit
+                trenchUnit unit =
+                    unit
+                        |> Unit.setKind Kind.Infantry
+                        |> Unit.setEntrenchment Entrenchment.Entrenched
+
+                reciprocalTrenchHits : List Shot
+                reciprocalTrenchHits =
+                    [ { infantryShot | attacker = trenchUnit attacker, target = trenchUnit target }
+                    , { infantryReturnShot | attacker = trenchUnit target, target = trenchUnit attacker }
+                    ]
+
+                tankTrenchHit : Shot
+                tankTrenchHit =
+                    { shot | target = trenchUnit target, damage = 12 }
+                        |> Shot.setTargetHealth
+                            { before = { current = 16, maximum = 16 }
+                            , after = { current = 4, maximum = 16 }
+                            }
+
+                damagedTankTrenchShot : Shot
+                damagedTankTrenchShot =
+                    zeroDamage tankTrenchHit
+                        |> Shot.setAttackerHealth
+                            { before = { current = 8, maximum = 16 }
+                            , after = { current = 8, maximum = 16 }
+                            }
+
+                tankVolleyTimes :
+                    Shot
+                    -> Maybe { firing : List Float, impacts : List Float }
+                tankVolleyTimes fired =
+                    panelForShots [ fired ]
+                        |> Maybe.map
+                            (\panel ->
+                                { firing = CombatTheater.firingTimes Kind.Tank panel
+                                , impacts = CombatTheater.impactTimes panel
+                                }
+                            )
+
                 lethalInfantryShot : Shot
                 lethalInfantryShot =
                     { infantryShot
@@ -2785,6 +2832,30 @@ combatPlaybackChecks first second =
                             |> setShotTarget (Unit.setKind Kind.Infantry attacker)
                         ]
                         == Just 1255
+                    )
+                ++ expect "reciprocal trench hits have separate contacts on the shared panel"
+                    (panelForShots reciprocalTrenchHits
+                        |> Maybe.map CombatTheater.impactTimes
+                        |> (==) (Just [ 1220, 1570 ])
+                    )
+                ++ expect "a full tank formation fires four times and makes four contacts on the trench"
+                    (tankVolleyTimes tankTrenchHit
+                        == Just
+                            { firing = [ 1200, 1290, 1380, 1470 ]
+                            , impacts = [ 2640, 2770, 2900, 3030 ]
+                            }
+                    )
+                ++ expect "a damaged tank formation makes one trench contact per shot even when it deals no damage"
+                    (tankVolleyTimes damagedTankTrenchShot
+                        == Just
+                            { firing = [ 1200, 1290 ]
+                            , impacts = [ 2460, 2590 ]
+                            }
+                    )
+                ++ expect "the trench loss marker holds after the final tank impact"
+                    (panelForShots [ tankTrenchHit ]
+                        |> Maybe.map (closesAt 4260)
+                        |> (==) (Just True)
                     )
                 ++ expect "continuing a combined exchange does not open another theater"
                     (Maybe.andThen TurnPlayback.combat resumed
@@ -3585,7 +3656,7 @@ mergedImpactChecks fixture =
                 withOverkill =
                     show (withTargetHit overkill hidden :: mixedHits) [ killingShot ]
 
-                presentsMixedHits : List CombatHealth -> TurnPlayback.Panel -> Bool
+                presentsMixedHits : List TurnPlayback.TargetHit -> TurnPlayback.Panel -> Bool
                 presentsMixedHits expected panel =
                     case panel.encounter of
                         TurnPlayback.Impact impact ->
@@ -3596,7 +3667,7 @@ mergedImpactChecks fixture =
                         _ ->
                             False
 
-                presentedMixedHits : List CombatHealth -> Maybe TurnPlayback.Playback -> Bool
+                presentedMixedHits : List TurnPlayback.TargetHit -> Maybe TurnPlayback.Playback -> Bool
                 presentedMixedHits expected playback =
                     (playback
                         |> Maybe.andThen TurnPlayback.panels
@@ -3629,6 +3700,58 @@ mergedImpactChecks fixture =
 
                         _ ->
                             False
+
+                trench : Unit
+                trench =
+                    fixture.target
+                        |> Unit.setKind Kind.Infantry
+                        |> Unit.setEntrenchment Entrenchment.Entrenched
+
+                trenchHit : Int -> IndirectImpact -> IndirectImpact
+                trenchHit beforeHp impact =
+                    { impact
+                        | target =
+                            Just
+                                { unit = trench
+                                , health =
+                                    { before = { current = beforeHp, maximum = 16 }
+                                    , after = { current = beforeHp - 1, maximum = 16 }
+                                    }
+                                }
+                    }
+
+                trenchVolley : Maybe TurnPlayback.Playback
+                trenchVolley =
+                    show
+                        [ trenchHit 16 smaller
+                        , trenchHit 15 visible
+                        ]
+                        []
+
+                mixedTrenchVolley : Maybe TurnPlayback.Playback
+                mixedTrenchVolley =
+                    show
+                        [ trenchHit 16 hidden
+                        , trenchHit 15 visible
+                        ]
+                        []
+
+                confirmedTrenchVolley : Maybe TurnPlayback.Playback
+                confirmedTrenchVolley =
+                    let
+                        landing : IndirectImpact
+                        landing =
+                            trenchHit 16 visible
+
+                        trenchShot : Shot
+                        trenchShot =
+                            { confirmed | target = trench, damage = 1 }
+                                |> Shot.setTargetHealth
+                                    { before = { current = 16, maximum = 16 }
+                                    , after = { current = 15, maximum = 16 }
+                                    }
+                    in
+                    show [ landing ] [ trenchShot ]
 
                 expect : String -> Bool -> List String
                 expect label passed =
@@ -3699,9 +3822,53 @@ mergedImpactChecks fixture =
                         == Just Nothing
                     )
                 , expect "a concealed hit and visible kill preserve both health drops in one landing scene"
-                    (presentedMixedHits [ wound, kill ] mixed)
+                    (presentedMixedHits
+                        [ { health = wound, attackerId = Nothing }
+                        , { health = kill, attackerId = Just secondGun.id }
+                        ]
+                        mixed
+                    )
                 , expect "an extra shell adds a follow-through impact to the same scene after the kill"
-                    (presentedMixedHits [ wound, kill, overkill ] withOverkill && extraImpactFollows)
+                    (presentedMixedHits
+                        [ { health = wound, attackerId = Nothing }
+                        , { health = kill, attackerId = Just secondGun.id }
+                        , { health = overkill, attackerId = Nothing }
+                        ]
+                        withOverkill
+                        && extraImpactFollows
+                    )
+                , expect "grouped trench volleys use each observed gun formation's shot count"
+                    (times trenchVolley
+                        == Just [ 1520, 1870, 1960, 2050, 2140 ]
+                        && impactTimes trenchVolley
+                        == Just [ 2780, 2960, 3090, 3220, 3350 ]
+                        && soundsBetween { before = 0, after = 1520 } trenchVolley
+                        == [ Audio.fieldGunFire ]
+                        && soundsBetween { before = 1520, after = 2140 } trenchVolley
+                        == List.repeat 4 Audio.fieldGunFire
+                        && soundsBetween { before = 2140, after = 6000 } trenchVolley
+                        == List.repeat 5 Audio.combatImpact
+                    )
+                , expect "a concealed trench hit retains its impact without an extra muzzle cue"
+                    (times mixedTrenchVolley
+                        == Just [ 1520, 1610, 1700, 1790 ]
+                        && impactTimes mixedTrenchVolley
+                        == Just [ 2430, 2610, 2740, 2870, 3000 ]
+                        && soundsBetween { before = 0, after = 1790 } mixedTrenchVolley
+                        == List.repeat 4 Audio.fieldGunFire
+                        && soundsBetween { before = 1790, after = 6000 } mixedTrenchVolley
+                        == List.repeat 5 Audio.combatImpact
+                    )
+                , expect "a confirmed indirect trench volley gives one contact for each visible gun crew's shot"
+                    (times confirmedTrenchVolley
+                        == Just [ 1520, 1610, 1700, 1790 ]
+                        && impactTimes confirmedTrenchVolley
+                        == Just [ 2430, 2560, 2690, 2820 ]
+                        && soundsBetween { before = 0, after = 1790 } confirmedTrenchVolley
+                        == List.repeat 4 Audio.fieldGunFire
+                        && soundsBetween { before = 1790, after = 6000 } confirmedTrenchVolley
+                        == List.repeat 4 Audio.combatImpact
+                    )
                 ]
 
 
@@ -4770,10 +4937,10 @@ combatTheaterChecks =
             (counts == [ 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4 ])
         , expect "partial trench damage and previously empty trenches produce no new skull hold"
             (trenchEndAt 16 12 == 0 && trenchEndAt 10 8 == 0 && trenchEndAt 10 10 == 0)
-        , expect "a lost trench holds through its final staggered impact and brief skull"
-            (trenchEndAt 16 10 == 2190)
+        , expect "a lost trench holds through its impact and brief skull"
+            (trenchEndAt 16 10 == 1950)
         , expect "final trench destruction and simultaneous trench losses finish before the persistent skull"
-            (trenchEndAt 10 0 == 2310 && trenchEndAt 16 0 == 2670)
+            (trenchEndAt 10 0 == 1950 && trenchEndAt 16 0 == 1950)
         , expect "infantry keeps a four-HP gun team and six two-HP riflemen, including partial groups"
             (List.map (CombatFormation.figureCount CombatInfantry.SmallArms Kind.Infantry) (List.range 0 16)
                 == [ 0, 1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7 ]

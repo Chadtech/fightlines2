@@ -180,8 +180,8 @@ boardingPassengers units truckId drafts =
 
 
 {-| Shared berths available for freight after existing cargo and planned
-boarding. Planned passenger exits free space before freight loads. Blocked exits
-are accounted for by the server when the turn resolves.
+boarding. Planned exits free space before freight loads. The server accounts
+for blocked exits when the turn resolves.
 -}
 cargoRoom : List Unit -> Unit -> List PlannedOrder -> Int
 cargoRoom units truck drafts =
@@ -196,15 +196,27 @@ cargoRoom units truck drafts =
             boardingPassengers units truck.id drafts
                 |> List.length
     in
-    max 0 (truck.cargoCapacity - passengers + unloadingPassengers truck.id drafts - Unit.freightCount truck - incoming)
+    max 0
+        (truck.cargoCapacity
+            - passengers
+            - Unit.freightCount truck
+            - incoming
+            + unloadingBerths truck.id drafts
+        )
 
 
-unloadingPassengers : UnitId -> List PlannedOrder -> Int
-unloadingPassengers truckId drafts =
+unloadingBerths : UnitId -> List PlannedOrder -> Int
+unloadingBerths truckId drafts =
+    let
+        departingCargo : PlannedOrder -> Int
+        departingCargo order =
+            List.length (PlannedOrder.unloads order)
+                + List.length (PlannedOrder.crateUnloads order)
+    in
     drafts
-        |> List.filter (\order -> order.unitId == truckId)
-        |> List.concatMap PlannedOrder.unloads
-        |> List.length
+        |> ListUtil.find (\order -> order.unitId == truckId)
+        |> Maybe.map departingCargo
+        |> Maybe.withDefault 0
 
 
 receivingLoad : List Unit -> Unit -> List PlannedOrder -> Bool
@@ -553,7 +565,7 @@ boardingSpace units mover target drafts =
                     alreadyAboard + Unit.freightCount truck + incomingPassengers + movingPassenger
             in
             (occupiedBeforeUnloading <= truck.cargoCapacity)
-                && (occupiedBeforeUnloading - unloadingPassengers truck.id drafts + plannedCrates <= truck.cargoCapacity)
+                && (occupiedBeforeUnloading - unloadingBerths truck.id drafts + plannedCrates <= truck.cargoCapacity)
 
         compatible : Bool
         compatible =

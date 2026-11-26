@@ -1448,7 +1448,7 @@ battlefieldView model =
             , selected = inspectionPosition model
             , selectedUnitId = selectedUnit model |> Maybe.map .id
             , facingUnits = facingUnits model
-            , showCombatFacing = Features.enabled Features.CombatFacing model.shared.features
+            , combatFacingStyle = Features.combatFacingStyle model.shared.features
             , presentation = presentation
             }
 

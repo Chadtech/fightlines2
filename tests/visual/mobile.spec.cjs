@@ -342,7 +342,81 @@ for (const order of ['move', 'attack move']) {
     await page.getByRole('button', { name: 'revoke order', exact: true }).tap();
     await expect(saved).toHaveCount(0);
     await expect(dimmedSprite).toHaveCount(0);
+    if (order === 'move') {
+      await test.step('holding at the selection rail reveals a reachable tile', async () => {
+        await checkTouchEdgePan(page, battlefield, orders);
+      });
+    }
   });
+}
+
+async function checkTouchEdgePan(page, battlefield, orders) {
+  const navigation = page.getByLabel('battlefield navigation', { exact: true });
+  const rail = page.getByRole('complementary', { name: 'selection panel' });
+  const previousWidth = (await battlefield.boundingBox()).width;
+  await navigation.focus();
+  await page.keyboard.press('Home');
+  await expect.poll(async () => (await battlefield.boundingBox()).width).toBeLessThan(previousWidth / 1.9);
+  const overview = await battlefield.boundingBox();
+  await battlefield.getByRole('button', { name: /tank 11\b/ }).tap();
+  await orders.getByRole('button', { name: 'move', exact: true }).tap();
+
+  const originAt = bounds => ({
+    x: bounds.x + 4.5 * bounds.width / 17,
+    y: bounds.y + 8.5 * bounds.height / 17,
+  });
+  const anchor = { x: originAt(overview).x, y: page.viewportSize().height / 2 };
+  const pinch = distance => [-distance, distance].map((offset, id) => ({
+    x: anchor.x + offset, y: anchor.y, id,
+  }));
+  const railLeft = (await rail.boundingBox()).x;
+  const destination = battlefield.getByRole('button', { name: 'move to (8, 8)', exact: true });
+  const preview = battlefield.locator('polyline[stroke-width="1.5"]');
+  const saved = battlefield.locator('polyline[stroke-dasharray="2 1"]');
+  const destinationEndpoint = / 136,136$/;
+  const session = await page.context().newCDPSession(page);
+  const touch = (type, touchPoints = []) =>
+    session.send('Input.dispatchTouchEvent', { type, touchPoints });
+
+  try {
+    await touch('touchStart', pinch(18));
+    await touch('touchMove', pinch(90));
+    await touch('touchEnd');
+    await expect.poll(async () => (await battlefield.boundingBox()).width).toBeGreaterThan(overview.width * 4.9);
+    const zoomed = await battlefield.boundingBox();
+    expect((await destination.boundingBox()).x).toBeGreaterThan(railLeft);
+
+    // Elm measures animation-frame deltas with Date.now.
+    await page.clock.setSystemTime(await page.evaluate(() => Date.now()));
+    const origin = originAt(zoomed);
+    await touch('touchStart', [origin]);
+    await touch('touchMove', [{ x: railLeft - 5, y: origin.y }]);
+    // The preview must reach the hidden tile without another touch event.
+    await expect.poll(() => preview.getAttribute('points', { timeout: 100 }), {
+      intervals: [16, 32, 50],
+    }).toMatch(destinationEndpoint);
+    await expect.poll(async () => {
+      const bounds = await destination.boundingBox();
+      return bounds.x + bounds.width / 2;
+    }).toBeLessThan(railLeft - 60);
+
+    const revealed = await destination.boundingBox();
+    await touch('touchMove', [{ x: revealed.x + revealed.width / 2, y: origin.y }]);
+    await expect(preview).toHaveAttribute('points', destinationEndpoint);
+    const panAfterMovingInward = await battlefield.evaluate(async element => {
+      const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+      await frame();
+      const left = element.getBoundingClientRect().left;
+      for (let index = 0; index < 4; index++) await frame();
+      return element.getBoundingClientRect().left - left;
+    });
+    expect(panAfterMovingInward).toBe(0);
+    expect((await battlefield.boundingBox()).width).toBe(zoomed.width);
+    await touch('touchEnd');
+    await expect(saved).toHaveAttribute('points', destinationEndpoint);
+  } finally {
+    await session.detach();
+  }
 }
 
 test('touch follows the visible tiles on a tilted board', interaction, async ({ page }) => {

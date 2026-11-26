@@ -1,5 +1,6 @@
 module Fightlines.Page.GameLoadFailed exposing
-    ( Model
+    ( Failure(..)
+    , Model
     , Msg
     , init
     , setShared
@@ -9,7 +10,6 @@ module Fightlines.Page.GameLoadFailed exposing
     )
 
 import Analytics
-import ApiRequest
 import Effect
     exposing
         ( Eff
@@ -18,18 +18,13 @@ import Fightlines.GameOrigin
     exposing
         ( GameOrigin
         )
-import Fightlines.Page.GamePage as GamePage
 import Fightlines.Route as Route
-import Graphql.Http
 import Html.Styled as H
     exposing
         ( Html
         )
 import Html.Styled.Attributes as A
-import LobbyId
-    exposing
-        ( LobbyId
-        )
+import LobbyId exposing (LobbyId)
 import Shared
 import Style as S
 import View.Aria as Aria
@@ -46,14 +41,21 @@ import View.CardHeader as CardHeader
 
 type alias Model =
     { shared : Shared.Model
-    , id : LobbyId
-    , origin : GameOrigin
-    , error : String
+    , failure : Failure
     }
 
 
+type Failure
+    = GameNotFound
+    | RequestFailed
+        { id : LobbyId
+        , origin : GameOrigin
+        , message : String
+        }
+
+
 type Msg
-    = RetryButtonClicked
+    = RetryButtonClicked LobbyId GameOrigin
     | ReturnHomeButtonClicked
 
 
@@ -63,17 +65,10 @@ type Msg
 ----------------------------------------------------------------
 
 
-init :
-    Shared.Model
-    -> LobbyId
-    -> GameOrigin
-    -> Graphql.Http.Error GamePage.Flags
-    -> Model
-init shared id origin error =
+init : Shared.Model -> Failure -> Model
+init shared failure =
     { shared = shared
-    , id = id
-    , origin = origin
-    , error = ApiRequest.errorMessage error
+    , failure = failure
     }
 
 
@@ -97,7 +92,7 @@ setShared shared model =
 track : Msg -> Analytics.Event
 track msg =
     case msg of
-        RetryButtonClicked ->
+        RetryButtonClicked _ _ ->
             Analytics.noData "retry clicked"
 
         ReturnHomeButtonClicked ->
@@ -107,10 +102,10 @@ track msg =
 update : Msg -> Model -> Eff Msg
 update msg model =
     case msg of
-        RetryButtonClicked ->
+        RetryButtonClicked id origin ->
             Route.navigate
                 model.shared.deployment
-                (Route.Game model.id model.origin)
+                (Route.Game id origin)
 
         ReturnHomeButtonClicked ->
             Route.navigate model.shared.deployment Route.Home
@@ -124,6 +119,40 @@ update msg model =
 
 view : Model -> List (Html Msg)
 view model =
+    let
+        content :
+            { heading : String
+            , message : String
+            , retry : List (Html Msg)
+            }
+        content =
+            case model.failure of
+                GameNotFound ->
+                    { heading = "game not found"
+                    , message = "the game may have ended or the link may be incorrect."
+                    , retry = []
+                    }
+
+                RequestFailed failure ->
+                    { heading = "game unavailable"
+                    , message = failure.message
+                    , retry =
+                        [ Button.secondary "retry"
+                            (RetryButtonClicked failure.id failure.origin)
+                            |> Button.toHtml
+                        ]
+                    }
+
+        home : List (Html Msg)
+        home =
+            [ Button.primary "return home" ReturnHomeButtonClicked
+                |> Button.toHtml
+            ]
+
+        actions : List (Html Msg)
+        actions =
+            home ++ content.retry
+    in
     [ H.div
         [ A.css
             [ S.flex1
@@ -141,7 +170,7 @@ view model =
             [ [ H.p
                     [ Aria.role Aria.Status
                     ]
-                    [ H.text model.error
+                    [ H.text content.message
                     ]
               , H.div
                     [ A.css
@@ -150,15 +179,11 @@ view model =
                         , S.flexWrap
                         ]
                     ]
-                    [ Button.primary "return home" ReturnHomeButtonClicked
-                        |> Button.toHtml
-                    , Button.secondary "retry" RetryButtonClicked
-                        |> Button.toHtml
-                    ]
+                    actions
               ]
                 |> Card.toHtml
                     (Card.simple
-                        |> Card.withHeader (CardHeader.simple "lobby unavailable")
+                        |> Card.withHeader (CardHeader.simple content.heading)
                     )
             ]
         ]

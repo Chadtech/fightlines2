@@ -25,6 +25,7 @@ import Api.Enum.TurnEventKind as TurnEventKind
 import Api.Enum.UnitKind as UnitKind
 import Api.Mutation
 import Api.Object
+import Api.Object.GameEntry as GameEntryApi
 import Api.Object.GameSnapshot as SnapshotApi
 import Api.Object.Scenario as Scenario
 import Api.Query
@@ -130,7 +131,6 @@ import Game.View.Chat as ChatView
 import Game.View.CombatTheater as CombatTheater
 import Game.View.InspectionHelp as InspectionHelp
 import Game.View.LoadingNotice as LoadingNotice
-import Game.View.MovementRoute as MovementRoute
 import Game.View.RotationChoices as RotationChoices
 import Game.View.TurnControls as TurnControls
 import Game.View.UnitDeath as UnitDeath
@@ -179,9 +179,13 @@ import View.RequestError as RequestError
 ----------------------------------------------------------------
 
 
+{-| The mobile rail occludes touch destinations while the full surface
+still determines board scale and playback framing.
+-}
 type alias BattlefieldViewport =
     { origin : Point
     , camera : Camera.Viewport
+    , mobileRailInset : Float
     }
 
 
@@ -321,11 +325,12 @@ type Msg
     | ChatOverlayExpired Int
     | ChatScrollCompleted (Result Browser.Dom.Error ())
     | CombatEnterPressed
-    | InspectorSizeReceived Browser.Dom.Element (Result Browser.Dom.Error Browser.Dom.Element)
+    | InspectorSizeReceived { battlefield : Browser.Dom.Element, mobile : Bool } (Result Browser.Dom.Error Browser.Dom.Element)
     | ControlsSizeReceived { battlefield : Browser.Dom.Element, inspector : Browser.Dom.Element } (Result Browser.Dom.Error Browser.Dom.Element)
     | CameraReturnFinished
     | BattlefieldMsg Battlefield.Msg
     | BattlefieldNavigationMsg BattlefieldNavigation.Msg
+    | RouteEdgeFrameElapsed Float
     | OrderMenuMsg OrderMenu.Msg
     | GameMenuMsg GameMenu.Msg
     | SettingsMsg Settings.Msg
@@ -500,18 +505,22 @@ init shared origin flags =
         |> E.andThen (scheduleInactivity shared.now 0)
 
 
-load : LobbyId -> Graphql.Http.Request Flags
+load : LobbyId -> Graphql.Http.Request (Maybe Flags)
 load id =
     let
-        toFlags : Snapshot -> List Chat.Message -> Result String Flags
-        toFlags snapshot messages =
-            Matchup.fromPlayers snapshot.battlefield.players
-                |> Result.map (Flags snapshot messages)
+        matchupSelection : SelectionSet Matchup Api.Object.GameSnapshot
+        matchupSelection =
+            BattlefieldSnapshot.playersSelection
+                |> SS.mapOrFail Matchup.fromPlayers
+
+        entrySelection : SelectionSet Flags Api.Object.GameEntry
+        entrySelection =
+            SS.succeed Flags
+                |> SS.with (GameEntryApi.snapshot snapshotSelection)
+                |> SS.with (GameEntryApi.messages Chat.selection)
+                |> SS.with (GameEntryApi.snapshot matchupSelection)
     in
-    SS.succeed toFlags
-        |> SS.with (Api.Query.game { id = LobbyId.toString id } snapshotSelection)
-        |> SS.with (Chat.query id 0)
-        |> SS.mapOrFail identity
+    Api.Query.gameEntry { id = LobbyId.toString id } entrySelection
         |> ApiRequest.queryRequest
 
 
@@ -711,48 +720,6 @@ acknowledgeTurnIntroduction model =
     model
         |> mapCurrentTurn CurrentTurn.acknowledgeIntroduction
         |> resumeChatOverlay (showTurnIntroduction model)
-
-
-{-| Save the chosen load count on an existing truck order, retaining its route and passenger exits.
--}
-saveCrateLoading :
-    UnitId
-    -> Int
-    -> OrderPlanning.Model
-    -> InvariantCheck OrderPlanning.InvariantViolation OrderPlanning.Model
-saveCrateLoading id count state =
-    let
-        retainsOrder : PlannedOrder -> Bool
-        retainsOrder order =
-            order.unitId /= id
-
-        loadingOrder : PlannedOrder -> PlannedOrder
-        loadingOrder order =
-            { unitId = id
-            , action =
-                PlannedOrder.SupplyTransfer
-                    { route = PlannedOrder.path order
-                    , destination = PlannedOrder.destination order
-                    , handling = PlannedOrder.LoadingCrates count
-                    , passengers = PlannedOrder.unloads order
-                    }
-            }
-    in
-    case state of
-        OrderPlanning.OrdinaryPlanning drafts ->
-            case ListUtil.find (\order -> order.unitId == id) drafts.orders of
-                Just order ->
-                    OrderPlanning.OrdinaryPlanning
-                        { orders = loadingOrder order :: List.filter retainsOrder drafts.orders
-                        , selection = Just (Inspecting (UnitInspection id))
-                        }
-                        |> IC.happy
-
-                Nothing ->
-                    IC.violated (OrderPlanning.LoadingOrderNotFound id) state
-
-        _ ->
-            IC.happy state
 
 
 depotLoadingRoom : Model -> Unit -> Int
@@ -1261,6 +1228,33 @@ plannedUnloadRoutes model =
             List.filterMap route (PlannedOrder.unloads plan)
     in
     List.concatMap truckUnloads (plannedOrders model)
+
+
+plannedFreightUnloads :
+    List Unit
+    -> List PlannedOrder
+    -> List Battlefield.FreightUnload
+plannedFreightUnloads units =
+    let
+        truckUnloads : PlannedOrder -> List Battlefield.FreightUnload
+        truckUnloads order =
+            let
+                resolveExit :
+                    PlannedOrder.CrateUnload
+                    -> Maybe Battlefield.FreightUnload
+                resolveExit exit =
+                    freightStock units order.unitId exit.cargoIndex
+                        |> Maybe.map
+                            (\stock ->
+                                { kind = stock.kind
+                                , origin = PlannedOrder.destination order
+                                , destination = exit.destination
+                                }
+                            )
+            in
+            List.filterMap resolveExit (PlannedOrder.crateUnloads order)
+    in
+    List.concatMap truckUnloads
 
 
 focusedOrder : Model -> Maybe UnitOrder.MenuOption
@@ -2040,6 +2034,66 @@ remeasureWorkspace model =
     )
 
 
+setMeasuredBattlefield :
+    Browser.Dom.Element
+    -> { camera : Camera.Viewport, mobileRailInset : Float }
+    -> Model
+    -> Model
+setMeasuredBattlefield battlefield measured model =
+    model
+        |> setBattlefieldViewport
+            (Just
+                { origin =
+                    { x = battlefield.element.x
+                    , y = battlefield.element.y
+                    }
+                , camera = measured.camera
+                , mobileRailInset = measured.mobileRailInset
+                }
+            )
+        |> updatePlaybackCamera 0
+
+
+setMobileBattlefieldSize :
+    Browser.Dom.Element
+    -> Maybe Browser.Dom.Element
+    -> Model
+    -> Model
+setMobileBattlefieldSize ({ element } as battlefield) inspector model =
+    let
+        railInset : Float
+        railInset =
+            case inspector of
+                Just rail ->
+                    let
+                        coversMap : Bool
+                        coversMap =
+                            (rail.element.width > 0)
+                                && (rail.element.height > 0)
+                                && (rail.element.x + rail.element.width > element.x)
+                                && (rail.element.y < element.y + element.height)
+                                && (rail.element.y + rail.element.height > element.y)
+                    in
+                    if coversMap then
+                        clamp 0 element.width (element.x + element.width - rail.element.x)
+
+                    else
+                        0
+
+                Nothing ->
+                    0
+    in
+    model
+        |> setMeasuredBattlefield battlefield
+            { camera =
+                { size = { x = element.width, y = element.height }
+                , bottomInset = 0
+                , rightInset = 0
+                }
+            , mobileRailInset = railInset
+            }
+
+
 resetMobileTab : Maybe UnitId -> Model -> Model
 resetMobileTab previousUnitId model =
     let
@@ -2793,36 +2847,24 @@ update lobbyId msg model =
         BattlefieldSizeReceived result ->
             case result of
                 Ok battlefield ->
+                    let
+                        mobile : Bool
+                        mobile =
+                            isMobileView model
+                    in
                     if (battlefield.element.width <= 0) || (battlefield.element.height <= 0) then
                         E.withOut model
 
-                    else if isMobileView model then
-                        let
-                            viewport : Camera.Viewport
-                            viewport =
-                                { size =
-                                    { x = battlefield.element.width
-                                    , y = battlefield.element.height
-                                    }
-                                , bottomInset = 0
-                                , rightInset = 0
-                                }
-                        in
+                    else if mobile && (currentSelection model == Nothing) then
                         model
-                            |> setBattlefieldViewport
-                                (Just
-                                    { origin = { x = battlefield.element.x, y = battlefield.element.y }
-                                    , camera = viewport
-                                    }
-                                )
-                            |> updatePlaybackCamera 0
+                            |> setMobileBattlefieldSize battlefield Nothing
                             |> E.withOut
 
                     else
                         ( model
                         , E.measure
                             BattlefieldWorkspace.inspectorHtmlId
-                            (InspectorSizeReceived battlefield)
+                            (InspectorSizeReceived { battlefield = battlefield, mobile = mobile })
                         )
 
                 Err error ->
@@ -2833,51 +2875,69 @@ update lobbyId msg model =
                             )
                         |> E.withOut
 
-        InspectorSizeReceived battlefield result ->
-            case result of
-                Ok inspector ->
-                    ( model
-                    , E.measure BattlefieldWorkspace.controlsHtmlId
-                        (ControlsSizeReceived { battlefield = battlefield, inspector = inspector })
-                    )
+        InspectorSizeReceived { battlefield, mobile } result ->
+            if mobile /= isMobileView model then
+                E.withOut model
 
-                Err error ->
-                    model
-                        |> mapShared
-                            (Shared.addError
-                                (Just (Error.BattlefieldMeasurementFailed error))
+            else if mobile && (currentSelection model == Nothing) then
+                model
+                    |> setMobileBattlefieldSize battlefield Nothing
+                    |> E.withOut
+
+            else
+                case result of
+                    Ok inspector ->
+                        if mobile then
+                            if battlefield.viewport == inspector.viewport then
+                                model
+                                    |> setMobileBattlefieldSize battlefield (Just inspector)
+                                    |> E.withOut
+
+                            else
+                                E.withOut model
+
+                        else
+                            ( model
+                            , E.measure BattlefieldWorkspace.controlsHtmlId
+                                (ControlsSizeReceived { battlefield = battlefield, inspector = inspector })
                             )
-                        |> E.withOut
+
+                    Err error ->
+                        model
+                            |> mapShared
+                                (Shared.addError
+                                    (Just (Error.BattlefieldMeasurementFailed error))
+                                )
+                            |> E.withOut
 
         ControlsSizeReceived measured result ->
-            case result of
-                Ok measuredControls ->
-                    let
-                        viewport : Camera.Viewport
-                        viewport =
-                            BattlefieldWorkspace.viewport
-                                { battlefield = measured.battlefield
-                                , inspector = measured.inspector
-                                , controls = measuredControls
-                                }
-                    in
-                    model
-                        |> setBattlefieldViewport
-                            (Just
-                                { origin = { x = measured.battlefield.element.x, y = measured.battlefield.element.y }
-                                , camera = viewport
-                                }
-                            )
-                        |> updatePlaybackCamera 0
-                        |> E.withOut
+            if isMobileView model then
+                E.withOut model
 
-                Err error ->
-                    model
-                        |> mapShared
-                            (Shared.addError
-                                (Just (Error.BattlefieldMeasurementFailed error))
-                            )
-                        |> E.withOut
+            else
+                case result of
+                    Ok measuredControls ->
+                        let
+                            viewport : Camera.Viewport
+                            viewport =
+                                BattlefieldWorkspace.viewport
+                                    { battlefield = measured.battlefield
+                                    , inspector = measured.inspector
+                                    , controls = measuredControls
+                                    }
+                        in
+                        model
+                            |> setMeasuredBattlefield measured.battlefield
+                                { camera = viewport, mobileRailInset = 0 }
+                            |> E.withOut
+
+                    Err error ->
+                        model
+                            |> mapShared
+                                (Shared.addError
+                                    (Just (Error.BattlefieldMeasurementFailed error))
+                                )
+                            |> E.withOut
 
         PanLeftKeyPressed ->
             model
@@ -2948,6 +3008,11 @@ update lobbyId msg model =
 
                 BattlefieldNavigation.WindowVisibilityChanged _ ->
                     E.withOut traced
+
+        RouteEdgeFrameElapsed elapsedMs ->
+            model
+                |> panTouchRoute elapsedMs
+                |> E.withOut
 
         UnloadUnitToggled id checked ->
             model
@@ -3029,8 +3094,7 @@ update lobbyId msg model =
                 Just _ ->
                     model
                         |> mapCheckedPlanning
-                            (OrderPlanning.dismissDialog
-                                >> saveCrateLoading id count
+                            (OrderPlanning.confirmDepotLoading id count
                                 >> IC.andThen (OrderPlanning.promptDismountedOrders model.map model.units)
                             )
                         |> resetMobileTab (selectedUnitId model)
@@ -3555,38 +3619,138 @@ handleBattlefieldTouch input model =
         next =
             navigateBattlefield (always touched.navigation) model
 
-        routeAt :
-            (Coordinate -> Model -> Model)
-            -> Point
-            -> Model
-            -> Model
-        routeAt action point state =
-            case ( pathPreview state, state.battlefieldViewport ) of
-                ( Just _, Just viewport ) ->
-                    Camera.coordinateAt
-                        (Battlefield.projection state.shared.features)
-                        viewport.camera.size
-                        state.map
-                        (BattlefieldNavigation.camera state.navigation)
-                        { x = point.x - viewport.origin.x
-                        , y = point.y - viewport.origin.y
-                        }
-                        |> Maybe.map (\position -> action position state)
-                        |> Maybe.withDefault state
-
-                _ ->
-                    state
-
         traceContact : BattlefieldNavigation.TouchRoute -> Model -> Model
         traceContact contact =
             case contact of
                 BattlefieldNavigation.TraceAt point ->
-                    routeAt previewTile point
+                    applyTouchRoute previewTile point
 
                 BattlefieldNavigation.ReleaseAt point ->
-                    routeAt selectTile point
+                    applyTouchRoute selectTile point
     in
     List.foldl traceContact next touched.route
+
+
+relativeTouchPoint : BattlefieldViewport -> Point -> Point
+relativeTouchPoint viewport point =
+    { x = point.x - viewport.origin.x
+    , y = point.y - viewport.origin.y
+    }
+
+
+touchRouteCoordinate :
+    Model
+    -> BattlefieldViewport
+    -> Point
+    -> Maybe Coordinate
+touchRouteCoordinate model viewport contact =
+    let
+        point : Point
+        point =
+            relativeTouchPoint viewport contact
+
+        visibleRight : Float
+        visibleRight =
+            viewport.camera.size.x / 2 - viewport.mobileRailInset
+    in
+    if point.x < visibleRight then
+        Camera.coordinateAt
+            (Battlefield.projection model.shared.features)
+            viewport.camera.size
+            model.map
+            (BattlefieldNavigation.camera model.navigation)
+            point
+
+    else
+        Nothing
+
+
+applyTouchRoute :
+    (Coordinate -> Model -> Model)
+    -> Point
+    -> Model
+    -> Model
+applyTouchRoute action point model =
+    case ( pathPreview model, model.battlefieldViewport ) of
+        ( Just _, Just viewport ) ->
+            touchRouteCoordinate model viewport point
+                |> Maybe.map (\position -> action position model)
+                |> Maybe.withDefault model
+
+        _ ->
+            model
+
+
+routeEdgePan :
+    Model
+    ->
+        Maybe
+            { contact : Point
+            , viewport : BattlefieldViewport
+            , pan : Camera.EdgePan
+            }
+routeEdgePan model =
+    case ( BattlefieldNavigation.tracingTouch model.navigation, model.battlefieldViewport ) of
+        ( Just contact, Just viewport ) ->
+            let
+                canPan : Bool
+                canPan =
+                    isMobileView model
+                        && (pathPreview model /= Nothing)
+                        && not (hasDialog model)
+
+                fullSurface : Camera.Viewport
+                fullSurface =
+                    viewport.camera
+            in
+            if canPan then
+                Camera.edgePan
+                    (Battlefield.projection model.shared.features)
+                    { fullSurface | rightInset = viewport.mobileRailInset }
+                    model.map
+                    (BattlefieldNavigation.camera model.navigation)
+                    (relativeTouchPoint viewport contact)
+                    |> Maybe.map (\pan -> { contact = contact, viewport = viewport, pan = pan })
+
+            else
+                Nothing
+
+        _ ->
+            Nothing
+
+
+panTouchRoute : Float -> Model -> Model
+panTouchRoute elapsedMs model =
+    case routeEdgePan model of
+        Just { contact, viewport, pan } ->
+            let
+                offset : Point
+                offset =
+                    Camera.advanceEdgePan elapsedMs
+                        pan
+                        (BattlefieldNavigation.camera model.navigation)
+
+                next : Model
+                next =
+                    navigateBattlefield (BattlefieldNavigation.setOffset offset) model
+
+                previousTile : Maybe Coordinate
+                previousTile =
+                    touchRouteCoordinate model viewport contact
+            in
+            case touchRouteCoordinate next viewport contact of
+                Just tile ->
+                    if previousTile == Just tile then
+                        next
+
+                    else
+                        previewTile tile next
+
+                Nothing ->
+                    next
+
+        Nothing ->
+            model
 
 
 handleScreenSize : ScreenSize -> Model -> ( Model, Eff Msg )
@@ -4514,6 +4678,9 @@ playAudio msg model =
         CameraReturnFinished ->
             Audio.none
 
+        RouteEdgeFrameElapsed _ ->
+            Audio.none
+
         BattlefieldMsg battlefieldMsg ->
             case battlefieldMsg of
                 Battlefield.PanLeftClicked ->
@@ -5141,6 +5308,9 @@ track msg =
         BattlefieldNavigationMsg _ ->
             Analytics.none
 
+        RouteEdgeFrameElapsed _ ->
+            Analytics.none
+
         OrderMenuMsg _ ->
             Analytics.none
 
@@ -5382,7 +5552,7 @@ battlefieldView model =
             , selected = selectedPosition model
             , selectedUnitId = selectedUnit model |> Maybe.map .id
             , facingUnits = List.filter (unitShowsFacing model) model.units |> List.map .id
-            , showCombatFacing = Features.enabled Features.CombatFacing model.shared.features
+            , combatFacingStyle = Features.combatFacingStyle model.shared.features
             , presentation = presentation
             }
 
@@ -5425,10 +5595,16 @@ battlefieldPresentation model =
                 }
 
         Nothing ->
+            let
+                orders : List PlannedOrder
+                orders =
+                    plannedOrders model
+            in
             Battlefield.Viewing
                 { saved =
-                    { orders = plannedOrders model
+                    { orders = orders
                     , unloadRoutes = plannedUnloadRoutes model
+                    , freightUnloads = plannedFreightUnloads model.units orders
                     }
                 , interaction = battlefieldInteraction model
                 }
@@ -5438,10 +5614,21 @@ battlefieldInteraction : Model -> Battlefield.Interaction
 battlefieldInteraction model =
     case unloadPlanning model.currentTurn.phase of
         Just unloading ->
+            let
+                purpose : Battlefield.DestinationPurpose
+                purpose =
+                    case unloading.cargo of
+                        UnloadCargo.Passenger _ ->
+                            Battlefield.UnloadExit
+
+                        UnloadCargo.Crate index ->
+                            unloadingStock model.units unloading.truck index
+                                |> Maybe.map (.kind >> Battlefield.FreightExit)
+                                |> Maybe.withDefault Battlefield.UnloadExit
+            in
             Battlefield.ChoosingDestination
                 { options = unloading.options
-                , action = "unload at"
-                , purpose = MovementRoute.Travel
+                , purpose = purpose
                 , path = pathPreview model |> Maybe.map .path |> Maybe.withDefault []
                 }
 
@@ -5451,27 +5638,17 @@ battlefieldInteraction model =
                     case selection.interaction of
                         ChoosingMove planning ->
                             let
-                                purpose : MovementRoute.Purpose
+                                purpose : Battlefield.DestinationPurpose
                                 purpose =
                                     case planning.purpose of
                                         MovePlanning.NormalMove ->
-                                            MovementRoute.Travel
+                                            Battlefield.MoveDestination
 
                                         MovePlanning.AttackMove ->
-                                            MovementRoute.Attack
-
-                                action : String
-                                action =
-                                    case planning.purpose of
-                                        MovePlanning.NormalMove ->
-                                            "move to"
-
-                                        MovePlanning.AttackMove ->
-                                            "attack move to"
+                                            Battlefield.AttackMoveDestination
                             in
                             Battlefield.ChoosingDestination
                                 { options = planning.options
-                                , action = action
                                 , purpose = purpose
                                 , path = planning.preview.path
                                 }
@@ -6010,18 +6187,18 @@ selectionView layout model =
 
 unloadingStock : List Unit -> UnloadingTruck -> Int -> Maybe Supply.CargoStock
 unloadingStock units truck index =
-    unloadingCargoStock units truck
+    freightStock units (UnloadingTruck.unitId truck) index
+
+
+freightStock : List Unit -> UnitId -> Int -> Maybe Supply.CargoStock
+freightStock units truckId index =
+    freightCargo units truckId
         |> List.drop index
         |> List.head
 
 
-unloadingCargoStock : List Unit -> UnloadingTruck -> List Supply.CargoStock
-unloadingCargoStock units truck =
-    let
-        truckId : UnitId
-        truckId =
-            UnloadingTruck.unitId truck
-    in
+freightCargo : List Unit -> UnitId -> List Supply.CargoStock
+freightCargo units truckId =
     units
         |> ListUtil.find (\unit -> unit.id == truckId)
         |> Maybe.andThen .resources
@@ -6702,7 +6879,7 @@ unloadCargoChecklist map units ownPlayer movementRules crates visibleTiles choic
 
         stock : List Supply.CargoStock
         stock =
-            unloadingCargoStock units choice.truck
+            freightCargo units (UnloadingTruck.unitId choice.truck)
 
         unavailableCargo : List UnloadCargo
         unavailableCargo =
@@ -6824,6 +7001,9 @@ freightHandlingSummary handling =
 
         PlannedOrder.LoadingCrates count ->
             "load " ++ String.fromInt count
+
+        PlannedOrder.LoadingCratesAfterFuelUnload count _ ->
+            "unload fuel, load " ++ String.fromInt count
 
         PlannedOrder.UnloadingCrates exits ->
             "unload " ++ String.fromInt (List.length exits)
@@ -7807,6 +7987,15 @@ subscriptions model =
 
             else
                 Time.every 1000 PlanningErrorReportTick
+
+        routeEdgeFrames : Sub Msg
+        routeEdgeFrames =
+            case routeEdgePan model of
+                Just _ ->
+                    Browser.Events.onAnimationFrameDelta RouteEdgeFrameElapsed
+
+                Nothing ->
+                    Sub.none
     in
     Sub.batch
         [ ScreenSize.subscription WindowResized
@@ -7821,4 +8010,5 @@ subscriptions model =
             |> Sub.map CurrentTurnMsg
         , BattlefieldNavigation.subscriptions model.navigation
             |> Sub.map BattlefieldNavigationMsg
+        , routeEdgeFrames
         ]

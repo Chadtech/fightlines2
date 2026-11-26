@@ -43,7 +43,7 @@ toHtml observation stock =
         description =
             "refills "
                 ++ Supply.resourceLabel stock.kind
-                ++ " on or beside this square before upkeep, while stock lasts. save a truck move or hold on this square to choose whether to pick it up, if there is cargo room."
+                ++ " for either side on or beside this square before upkeep, while stock lasts. save a truck move or hold on this square to choose whether to pick it up, if there is cargo room."
 
         observationDetails : List (Html msg)
         observationDetails =

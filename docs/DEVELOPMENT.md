@@ -222,6 +222,10 @@ chosen final facing appears on arrival. Opposing units
 show markers only while visible on the battlefield. Older recordings show only
 the cues they captured.
 
+The **outlined combat facing** switch also starts off. It uses a deeper
+chevron and a dark outline for cardinal and diagonal attack moves. It enables
+facing markers on its own and takes priority when both switches are on.
+
 The minimal battlefield layout is automatic. See
 [touch navigation and narrow layouts](../ARCHITECTURE.md#touch-navigation-and-narrow-layouts)
 for how the shared viewport state drives it and the

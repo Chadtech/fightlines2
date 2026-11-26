@@ -73,6 +73,7 @@ type alias SupplyPlan =
 
 type SupplyHandling
     = LoadingCrates Int
+    | LoadingCratesAfterFuelUnload Int (List CrateUnload)
     | UnloadingCrates (List CrateUnload)
     | PickingUpGroundFreight ResourceKind
 
@@ -392,6 +393,9 @@ loadingCrates plan =
         LoadingCrates count ->
             count
 
+        LoadingCratesAfterFuelUnload count _ ->
+            count
+
         UnloadingCrates _ ->
             0
 
@@ -415,6 +419,9 @@ unloadingCrates : SupplyPlan -> List CrateUnload
 unloadingCrates plan =
     case plan.handling of
         UnloadingCrates exits ->
+            exits
+
+        LoadingCratesAfterFuelUnload _ exits ->
             exits
 
         LoadingCrates _ ->

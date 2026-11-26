@@ -6,7 +6,7 @@ use crate::{
     combat::chart,
     environment::Environment,
     feedback,
-    game::{self, GameSnapshot},
+    game::{self, GameEntry, GameSnapshot},
     game_activity::InactivityRenewalReason,
     game_archive, lobby,
     lobby_id::LobbyId,
@@ -288,6 +288,11 @@ impl Query {
 
     fn game(context: &Context, id: String) -> FieldResult<GameSnapshot> {
         game::get(context, LobbyId::from_token(id))
+    }
+
+    /// Initial game data, or null when the live session is gone.
+    fn game_entry(context: &Context, id: String) -> FieldResult<Option<GameEntry>> {
+        game::entry(context, LobbyId::from_token(id))
     }
 }
 
@@ -2362,6 +2367,15 @@ mod tests {
                 (body, cookie)
             }};
         }
+        let entry_selection = "{ snapshot { id } messages { text } }";
+        let missing_id = "ffffffffffffffffffffffffffffffff";
+        let (missing, cookie) = execute!(
+            format!("{{ gameEntry(id: {missing_id:?}) {entry_selection} }}"),
+            None
+        );
+        assert_eq!(missing, json!({ "data": { "gameEntry": null } }));
+        assert!(cookie.is_none());
+
         let (invalid, cookie) = execute!(
             format!(
                 "mutation {{ createLobby(name: \"   \", lobbyName: \" Friday Night \" ) {{ {FIELDS} }} }}"
@@ -2411,7 +2425,7 @@ mod tests {
         assert_eq!(visitor["data"]["lobby"]["isMember"], false);
         assert_eq!(visitor["data"]["health"], true);
         let (early, _) = execute!(
-            format!("{{ game(id: \"{id}\") {{ {FIELDS} }} }}"),
+            format!("{{ gameEntry(id: {id:?}) {entry_selection} }}"),
             Some(host.clone())
         );
         assert!(

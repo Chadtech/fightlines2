@@ -1,5 +1,6 @@
 module Game.View.CombatFormation exposing
     ( Animation
+    , Impacts(..)
     , TrenchOccupancy(..)
     , exhaustionEndsAt
     , exhaustionToSvg
@@ -36,10 +37,19 @@ type alias Animation =
     { elapsed : Float
     , impactDelay : Float
     , attack : CombatAttack.Attack
+    , impacts : Impacts
     , armyStyle : Maybe ArmyStyle
     , infantryLoadout : CombatInfantry.Loadout
     , trenchOccupancy : TrenchOccupancy
     }
+
+
+{-| Trench strikes use the theater clock. The damage transition keeps its own
+delay so all casualties from one recorded hit follow the volley together.
+-}
+type Impacts
+    = CasualtyImpacts
+    | TrenchImpacts (List Float)
 
 
 type TrenchOccupancy
@@ -132,7 +142,7 @@ type CasualtyEffect
 
 type Layer
     = Combatants
-    | Impacts
+    | ImpactEffects
     | ExhaustionMarkers
 
 
@@ -221,24 +231,31 @@ placements kind =
 
 combatantToSvg : Int -> Animation -> Appearance -> Svg msg
 combatantToSvg index animation unit =
+    let
+        clock : CombatAttack.FigureClock
+        clock =
+            { elapsed = animation.elapsed
+            , figureIndex = index
+            }
+    in
     case unit.kind of
         Kind.Infantry ->
             case animation.infantryLoadout of
                 CombatInfantry.Bazookas ->
                     CombatBazooka.toSvg
-                        { elapsed = animation.elapsed, figureIndex = index }
+                        clock
                         animation.attack
                         unit
 
                 CombatInfantry.SmallArms ->
                     CombatInfantry.toSvg
-                        { elapsed = animation.elapsed, figureIndex = index }
+                        clock
                         animation.attack
                         unit
 
         _ ->
             CombatAttack.toSvg
-                { elapsed = animation.elapsed, figureIndex = index }
+                clock
                 animation.armyStyle
                 animation.attack
                 unit
@@ -246,12 +263,12 @@ combatantToSvg index animation unit =
 
 toSvg : Animation -> CombatHealth -> Appearance -> List (Svg msg)
 toSvg =
-    layersToSvg ShellImpact Nothing [ Combatants, Impacts ]
+    layersToSvg ShellImpact Nothing [ Combatants, ImpactEffects ]
 
 
 toSvgWithCalibration : Maybe Calibration -> Animation -> CombatHealth -> Appearance -> List (Svg msg)
 toSvgWithCalibration calibration =
-    layersToSvg ShellImpact calibration [ Combatants, Impacts ]
+    layersToSvg ShellImpact calibration [ Combatants, ImpactEffects ]
 
 
 exhaustionPulseDurationMs : Float
@@ -285,6 +302,7 @@ exhaustionToSvg calibration armyStyle elapsed =
         { elapsed = elapsed
         , impactDelay = 0
         , attack = CombatAttack.NotAttacking
+        , impacts = CasualtyImpacts
         , armyStyle = armyStyle
         , infantryLoadout = CombatInfantry.SmallArms
         , trenchOccupancy = Occupied
@@ -372,12 +390,13 @@ trenchPlacements calibration =
 
 trenchLossEndsAt : CombatInfantry.Loadout -> Appearance -> CombatHealth -> Float
 trenchLossEndsAt loadout unit health =
-    if usesTrenches loadout unit then
-        [ trenchLossAt health 0, trenchLossAt health 1 ]
-            |> List.filterMap identity
-            |> List.maximum
-            |> Maybe.map (\startsAt -> startsAt + CombatExplosion.durationMs + trenchMarkerDurationMs)
-            |> Maybe.withDefault 0
+    let
+        lostSegment : Bool
+        lostSegment =
+            trenchSegmentLost health 0 || trenchSegmentLost health 1
+    in
+    if usesTrenches loadout unit && lostSegment then
+        trenchMarkerStartsAt + trenchMarkerDurationMs
 
     else
         0
@@ -388,11 +407,16 @@ trenchMarkerDurationMs =
     650
 
 
+trenchMarkerStartsAt : Float
+trenchMarkerStartsAt =
+    impactStartsAt + CombatExplosion.durationMs
+
+
 {-| Match the four rear and three front hit positions. A segment is lost only
 when all of its health groups are gone; partial damage keeps it occupied.
 -}
-trenchLossAt : CombatHealth -> Int -> Maybe Float
-trenchLossAt health row =
+trenchSegmentLost : CombatHealth -> Int -> Bool
+trenchSegmentLost health row =
     let
         first : Int
         first =
@@ -402,14 +426,6 @@ trenchLossAt health row =
             else
                 4
 
-        last : Int
-        last =
-            if row == 0 then
-                3
-
-            else
-                6
-
         before : Int
         before =
             figureCount CombatInfantry.SmallArms Kind.Infantry health.before.current
@@ -418,11 +434,7 @@ trenchLossAt health row =
         after =
             figureCount CombatInfantry.SmallArms Kind.Infantry health.after.current
     in
-    if (before > first) && (after <= first) then
-        Just (lossStartsAt { surviving = after, index = min last (before - 1) })
-
-    else
-        Nothing
+    (before > first) && (after <= first)
 
 
 trenchToSvg : TrenchOccupancy -> Maybe Calibration -> Float -> CombatHealth -> Appearance -> List (Svg msg)
@@ -454,9 +466,8 @@ trenchToSvg occupancy calibration elapsed health unit =
 
                 lostNow : Bool
                 lostNow =
-                    trenchLossAt health row
-                        |> Maybe.map (\startsAt -> elapsed >= startsAt + CombatExplosion.spriteDisappearsAt)
-                        |> Maybe.withDefault False
+                    trenchSegmentLost health row
+                        && (elapsed >= impactStartsAt + CombatExplosion.spriteDisappearsAt)
 
                 path : String
                 path =
@@ -502,13 +513,6 @@ trenchMarkersToSvg calibration elapsed health unit =
         destroyed =
             health.after.current <= 0
 
-        finalBlastEndsAt : Float
-        finalBlastEndsAt =
-            impactStarts CombatInfantry.SmallArms Kind.Infantry health
-                |> List.maximum
-                |> Maybe.withDefault impactStartsAt
-                |> (+) CombatExplosion.durationMs
-
         marker : String -> Float -> Placement -> Svg msg
         marker name opacity placement =
             let
@@ -543,23 +547,18 @@ trenchMarkersToSvg calibration elapsed health unit =
 
         segmentMarker : Int -> Placement -> List (Svg msg)
         segmentMarker row placement =
-            case trenchLossAt health row of
-                Just startsAt ->
-                    let
-                        age : Float
-                        age =
-                            elapsed - startsAt - CombatExplosion.durationMs
-                    in
-                    if (age >= 0) && (age < trenchMarkerDurationMs) then
-                        [ marker (String.fromInt row) (1 - age / trenchMarkerDurationMs) placement ]
+            let
+                age : Float
+                age =
+                    elapsed - trenchMarkerStartsAt
+            in
+            if trenchSegmentLost health row && (age >= 0) && (age < trenchMarkerDurationMs) then
+                [ marker (String.fromInt row) (1 - age / trenchMarkerDurationMs) placement ]
 
-                    else
-                        []
-
-                Nothing ->
-                    []
+            else
+                []
     in
-    if destroyed && (elapsed >= finalBlastEndsAt + trenchMarkerDurationMs) then
+    if destroyed && (elapsed >= trenchMarkerStartsAt + trenchMarkerDurationMs) then
         [ marker "unit" 1 { x = 28, y = 27, size = 40 } ]
 
     else
@@ -568,8 +567,7 @@ trenchMarkersToSvg calibration elapsed health unit =
             |> List.concat
 
 
-{-| Keep the existing seven infantry hit cues, positioned inside the two trenches.
-Individual losses keep the artwork intact until a whole segment is lost.
+{-| The four rear and three front groups locate the exhaustion markers.
 -}
 trenchImpactPlacements : Maybe Calibration -> List Placement
 trenchImpactPlacements calibration =
@@ -584,19 +582,117 @@ trenchImpactPlacements calibration =
 
                     else
                         [ 0.12, 0.4, 0.68 ]
-
-                soldier : Float -> Placement
-                soldier offset =
-                    { x = placement.x + placement.size * offset
-                    , y = placement.y + placement.size * offset * 0.25
-                    , size = placement.size * 8 / 33.6
-                    }
             in
-            List.map soldier offsets
+            List.map (trenchGroupPlacement placement) offsets
     in
     trenchPlacements calibration
         |> List.indexedMap soldiers
         |> List.concat
+
+
+trenchGroupPlacement : Placement -> Float -> Placement
+trenchGroupPlacement trench offset =
+    { x = trench.x + trench.size * offset
+    , y = trench.y + trench.size * offset * 0.25
+    , size = trench.size * 8 / 33.6
+    }
+
+
+{-| Alternate impacts between the trenches and then use the other end of each
+segment. The artwork and the impacts mirror together when the unit faces left.
+-}
+trenchImpactsToSvg : Maybe Calibration -> Animation -> Appearance -> List Float -> List (Svg msg)
+trenchImpactsToSvg calibration animation unit starts =
+    let
+        positions : List Placement
+        positions =
+            if usesTrenches animation.infantryLoadout unit then
+                let
+                    trenches : List Placement
+                    trenches =
+                        List.reverse (trenchPlacements calibration)
+
+                    near : List Placement
+                    near =
+                        List.map (\trench -> trenchGroupPlacement trench 0.62) trenches
+
+                    far : List Placement
+                    far =
+                        List.map (\trench -> trenchGroupPlacement trench 0.25) trenches
+                in
+                near ++ far
+
+            else
+                formationPlacements animation.infantryLoadout calibration unit
+
+        positionCount : Int
+        positionCount =
+            max 1 (List.length positions)
+
+        burst : { index : Int, age : Float } -> Placement -> Svg msg
+        burst strike placement =
+            let
+                scale : Float
+                scale =
+                    placement.size / UnitSprite.portraitWidth unit
+
+                x : Float
+                x =
+                    let
+                        center : Float
+                        center =
+                            placement.x + placement.size / 2
+                    in
+                    if unit.spriteFacing == SpriteFacing.Left then
+                        96 - center
+
+                    else
+                        center
+
+                y : Float
+                y =
+                    placement.y + scale * 8
+            in
+            Svg.g
+                [ SA.transform
+                    ("translate("
+                        ++ String.fromFloat x
+                        ++ " "
+                        ++ String.fromFloat y
+                        ++ ") scale("
+                        ++ String.fromFloat (impactScale animation.infantryLoadout unit scale)
+                        ++ ")"
+                    )
+                , A.attribute "data-trench-impact" (String.fromInt strike.index)
+                ]
+                [ CombatExplosion.toSvg unit.spriteFacing strike.age ]
+
+        activeBurst : Int -> Float -> Maybe (Svg msg)
+        activeBurst index startsAt =
+            let
+                age : Float
+                age =
+                    animation.elapsed - startsAt
+            in
+            if (age >= 0) && (age < CombatExplosion.durationMs) then
+                positions
+                    |> List.drop (modBy positionCount index)
+                    |> List.head
+                    |> Maybe.map (burst { index = index, age = age })
+
+            else
+                Nothing
+    in
+    List.indexedMap activeBurst starts |> List.filterMap identity
+
+
+impactScale : CombatInfantry.Loadout -> Appearance -> Float -> Float
+impactScale loadout unit scale =
+    if usesTrenches loadout unit then
+        scale * 2.5
+
+    else
+        scale
 
 
 {-| Depth runs from zero at the rear to one at the front. Formation patterns
@@ -819,7 +915,12 @@ layersToSvg effect calibration layers animation health unit =
                 startsAt =
                     case effect of
                         ShellImpact ->
-                            lossStartsAt { surviving = afterCount, index = index }
+                            case animation.impacts of
+                                CasualtyImpacts ->
+                                    lossStartsAt { surviving = afterCount, index = index }
+
+                                TrenchImpacts _ ->
+                                    impactStartsAt
 
                         SupplyExhaustion ->
                             impactStartsAt
@@ -886,14 +987,6 @@ layersToSvg effect calibration layers animation health unit =
                         && (elapsed >= impactStart)
                         && (elapsed < impactStart + CombatExplosion.durationMs)
 
-                impactScale : Float
-                impactScale =
-                    if usesTrenches animation.infantryLoadout unit then
-                        scale * 2.5
-
-                    else
-                        scale
-
                 impact : List (Svg msg)
                 impact =
                     if showingImpact then
@@ -904,7 +997,7 @@ layersToSvg effect calibration layers animation health unit =
                                     ++ " "
                                     ++ String.fromFloat (scale * 8)
                                     ++ ") scale("
-                                    ++ String.fromFloat impactScale
+                                    ++ String.fromFloat (impactScale animation.infantryLoadout unit scale)
                                     ++ ")"
                                 )
                             , A.attribute "data-casualty" (String.fromInt index)
@@ -949,7 +1042,7 @@ layersToSvg effect calibration layers animation health unit =
                         Combatants ->
                             sprite
 
-                        Impacts ->
+                        ImpactEffects ->
                             impact
 
                         ExhaustionMarkers ->
@@ -1006,11 +1099,16 @@ layersToSvg effect calibration layers animation health unit =
                     else
                         List.map (renderFigure layer) visiblePlacements
 
-                Impacts ->
+                ImpactEffects ->
                     let
                         impacts : List (Svg msg)
                         impacts =
-                            List.map (renderFigure layer) visiblePlacements
+                            case animation.impacts of
+                                CasualtyImpacts ->
+                                    List.map (renderFigure layer) visiblePlacements
+
+                                TrenchImpacts starts ->
+                                    trenchImpactsToSvg calibration animation unit starts
 
                         markers : List (Svg msg)
                         markers =

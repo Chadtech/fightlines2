@@ -1,4 +1,9 @@
-module Game.BattlefieldSnapshot exposing (Player, Snapshot, selection)
+module Game.BattlefieldSnapshot exposing
+    ( Player
+    , Snapshot
+    , playersSelection
+    , selection
+    )
 
 import Api.Enum.PlayerNumber exposing (PlayerNumber)
 import Api.Object
@@ -51,21 +56,23 @@ type alias Player =
 
 selection : SelectionSet Snapshot Api.Object.GameSnapshot
 selection =
-    let
-        playerSelection : SelectionSet Player Api.Object.GamePlayerView
-        playerSelection =
-            SS.succeed Player
-                |> SS.with PlayerView.name
-                |> SS.with PlayerView.playerNumber
-                |> SS.with PlayerView.isYou
-    in
     SS.succeed Snapshot
         |> SS.with SnapshotApi.name
         |> SS.with SnapshotApi.mapType
-        |> SS.with (SnapshotApi.players playerSelection)
+        |> SS.with playersSelection
         |> SS.with (SnapshotApi.scenario (Scenario.map Map.selection))
         |> SS.with (SnapshotApi.scenario (Scenario.units Unit.selection))
         |> SS.with (SnapshotApi.scenario (Scenario.buildings Building.selection))
         |> SS.with (SnapshotApi.scenario (Scenario.supplyCrates Supply.crateSelection))
         |> SS.with (SnapshotApi.visibleTiles Coordinate.selection)
         |> SS.with (SnapshotApi.scenario (Scenario.unitStats UnitStats.selection))
+
+
+playersSelection : SelectionSet (List Player) Api.Object.GameSnapshot
+playersSelection =
+    SnapshotApi.players
+        (SS.succeed Player
+            |> SS.with PlayerView.name
+            |> SS.with PlayerView.playerNumber
+            |> SS.with PlayerView.isYou
+        )

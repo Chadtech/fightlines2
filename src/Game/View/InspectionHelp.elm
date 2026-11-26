@@ -177,7 +177,7 @@ dialog config help =
                 CargoHelp ->
                     H.p
                         []
-                        [ H.text "supplies refill provisions; fuel drums refill vehicles before upkeep, while stock lasts" ]
+                        [ H.text "at turn end, carried crates supply the truck, its passengers, and adjacent friendly units. carried fuel drums refuel the truck and adjacent friendly vehicles." ]
 
                 BuildingHelp building ->
                     H.p
@@ -410,12 +410,12 @@ in any engagement it finds itself in. trucks can carry supply crates, fuel drums
 
 supplyExplanation : String
 supplyExplanation =
-    "units use supplies for attacking and they also consume a small amount of supplies each turn. They consume more supplies per turn when engaged in an attacking move, compared to sitting idle or moving. Some units, such as infantry, consume supplies by moving as well. at 0 supplies, units becomes exhausted and cannot fight. After two turns of exhaustion, units perish. units can replenish their supplies by standing next to supply depots, supply crates, or trucks containing supply crates."
+    "units use supplies for attacking and they also consume a small amount of supplies each turn. they consume more supplies per turn when engaged in an attacking move, compared to sitting idle or moving. some units, such as infantry, consume supplies by moving as well. at 0 supplies, units become exhausted and cannot fight. after two turns of exhaustion, units perish. units can replenish their supplies on or beside a supply depot or ground crate, or beside a friendly truck carrying crates."
 
 
 fuelExplanation : String
 fuelExplanation =
-    "some units, such as tanks and trucks, consume fuel by moving. When these units run out of fuel they cannot move and remain stuck where they are. units can replenish their fuel by standing next to fuel depots, fuel drums, or trucks containing fuel drums."
+    "tanks and trucks consume fuel by moving. when these units run out of fuel, they cannot move. vehicles can replenish fuel on or beside a fuel depot or ground drums, or beside a friendly truck carrying drums."
 
 
 terrainDescription : Terrain -> String

@@ -1,8 +1,10 @@
 module Game.View.Battlefield exposing
     ( Args
     , DestinationArgs
+    , DestinationPurpose(..)
     , DirectionArgs
     , DirectionPurpose(..)
+    , FreightUnload
     , IndirectTargetArgs
     , Interaction(..)
     , Msg(..)
@@ -25,6 +27,7 @@ module Game.View.Battlefield exposing
 
 import Api.Enum.Direction exposing (Direction)
 import Api.Enum.PlayerNumber exposing (PlayerNumber)
+import Api.Enum.ResourceKind as ResourceKind exposing (ResourceKind)
 import Api.Enum.SpriteFacing exposing (SpriteFacing)
 import Api.Enum.UnitKind as UnitKind
 import Css
@@ -109,6 +112,18 @@ type alias UnloadRoute =
     }
 
 
+type alias FreightUnload =
+    { kind : ResourceKind
+    , origin : Coordinate
+    , destination : Coordinate
+    }
+
+
+type FreightUnloadStage
+    = AvailableExit
+    | PlannedExit Coordinate
+
+
 type Msg
     = PanLeftClicked
     | PanRightClicked
@@ -190,6 +205,7 @@ emptySavedOverlays : SavedOverlays
 emptySavedOverlays =
     { orders = []
     , unloadRoutes = []
+    , freightUnloads = []
     }
 
 
@@ -779,16 +795,182 @@ navigationIconButton glyph label msg =
 
 at : Coordinate -> List (Svg msg) -> Svg msg
 at position children =
+    Svg.g [ tileTransform position ] children
+
+
+tileTransform : Coordinate -> Svg.Attribute msg
+tileTransform position =
+    SA.transform
+        ("translate("
+            ++ String.fromInt (position.x * 16)
+            ++ " "
+            ++ String.fromInt (position.y * 16)
+            ++ ")"
+        )
+
+
+freightFrameInset : Float
+freightFrameInset =
+    0.4
+
+
+freightFrameFarEdge : Float
+freightFrameFarEdge =
+    16 - freightFrameInset
+
+
+freightUnloadMarker :
+    Set Coordinate.Key
+    -> FreightUnloadStage
+    -> ResourceKind
+    -> Coordinate
+    -> Svg Msg
+freightUnloadMarker passengerExitKeys stage kind destination =
+    let
+        markerAttribute : String
+        markerAttribute =
+            case stage of
+                AvailableExit ->
+                    "data-freight-unload-preview"
+
+                PlannedExit _ ->
+                    "data-freight-unload"
+
+        connector : List (Svg Msg)
+        connector =
+            case stage of
+                AvailableExit ->
+                    []
+
+                PlannedExit origin ->
+                    [ freightUnloadConnector origin destination ]
+
+        borderDashes : String
+        borderDashes =
+            case stage of
+                AvailableExit ->
+                    "none"
+
+                PlannedExit _ ->
+                    "1 1"
+
+        frame : Svg Msg
+        frame =
+            let
+                inset : String
+                inset =
+                    String.fromFloat freightFrameInset
+
+                side : String
+                side =
+                    String.fromFloat (freightFrameFarEdge - freightFrameInset)
+            in
+            Svg.rect
+                [ SA.x inset
+                , SA.y inset
+                , SA.width side
+                , SA.height side
+                , SA.fill "none"
+                , SA.stroke S.yellow5Str
+                , SA.strokeWidth "0.75"
+                , SA.strokeDasharray borderDashes
+                ]
+                []
+
+        glyphTransform : String
+        glyphTransform =
+            if Set.member (Coordinate.key destination) passengerExitKeys then
+                "translate(8 2.4) scale(0.9)"
+
+            else
+                "translate(8 8) scale(1.25)"
+
+        glyph : Svg Msg
+        glyph =
+            Svg.g
+                [ SA.transform glyphTransform ]
+                [ UnitCargo.freightExitGlyph kind |> StyledSvg.toUnstyled ]
+
+        children : List (Svg Msg)
+        children =
+            connector ++ [ glyph, frame ]
+    in
     Svg.g
-        [ SA.transform
-            ("translate("
-                ++ String.fromInt (position.x * 16)
-                ++ " "
-                ++ String.fromInt (position.y * 16)
-                ++ ")"
-            )
+        [ tileTransform destination
+        , HA.attribute markerAttribute
+            (String.toLower (ResourceKind.toString kind))
+        , SA.pointerEvents "none"
+        , Aria.svgHidden True
         ]
         children
+
+
+freightUnloadConnector : Coordinate -> Coordinate -> Svg Msg
+freightUnloadConnector origin destination =
+    let
+        source : Point
+        source =
+            { x = toFloat ((origin.x - destination.x) * 16 + 8)
+            , y = toFloat ((origin.y - destination.y) * 16 + 8)
+            }
+
+        frameEdge : Float -> String
+        frameEdge value =
+            clamp freightFrameInset freightFrameFarEdge value
+                |> String.fromFloat
+    in
+    Svg.line
+        [ SA.x1 (String.fromFloat source.x)
+        , SA.y1 (String.fromFloat source.y)
+        , SA.x2 (frameEdge source.x)
+        , SA.y2 (frameEdge source.y)
+        , SA.stroke S.yellow5Str
+        , SA.strokeWidth "0.8"
+        , SA.strokeDasharray "1 1"
+        ]
+        []
+
+
+plannedFreightUnloadMarker :
+    Set Coordinate.Key
+    -> FreightUnload
+    -> Svg Msg
+plannedFreightUnloadMarker passengerExitKeys unload =
+    freightUnloadMarker passengerExitKeys
+        (PlannedExit unload.origin)
+        unload.kind
+        unload.destination
+
+
+previewFreightUnloads :
+    Set Coordinate.Key
+    -> Interaction
+    -> List (Svg Msg)
+previewFreightUnloads passengerExitKeys boardInteraction =
+    case boardInteraction of
+        ChoosingDestination { purpose, options } ->
+            case purpose of
+                FreightExit kind ->
+                    let
+                        preview : Movement.Option -> Svg Msg
+                        preview option =
+                            freightUnloadMarker passengerExitKeys
+                                AvailableExit
+                                kind
+                                option.destination
+                    in
+                    List.map preview options
+
+                _ ->
+                    []
+
+        _ ->
+            []
+
+
+unloadRouteDestination : UnloadRoute -> Coordinate
+unloadRouteDestination route =
+    Direction.step route.origin route.direction
 
 
 savedCoverage : Size -> List Unit -> List PlannedOrder -> List (Svg Msg)
@@ -826,7 +1008,7 @@ type alias Args =
     , selected : Maybe Coordinate
     , selectedUnitId : Maybe UnitId
     , facingUnits : List UnitId
-    , showCombatFacing : Bool
+    , combatFacingStyle : Maybe Features.CombatFacingStyle
     , presentation : Presentation
     }
 
@@ -852,6 +1034,7 @@ type alias OrdersView =
 type alias SavedOverlays =
     { orders : List PlannedOrder
     , unloadRoutes : List UnloadRoute
+    , freightUnloads : List FreightUnload
     }
 
 
@@ -870,10 +1053,16 @@ type Interaction
 
 type alias DestinationArgs =
     { options : List Movement.Option
-    , action : String
-    , purpose : MovementRoute.Purpose
+    , purpose : DestinationPurpose
     , path : List Coordinate
     }
+
+
+type DestinationPurpose
+    = MoveDestination
+    | AttackMoveDestination
+    | UnloadExit
+    | FreightExit ResourceKind
 
 
 type alias IndirectTargetArgs =
@@ -936,6 +1125,18 @@ toSvg args =
         unloads =
             saved.unloadRoutes
 
+        passengerExitKeys : Set Coordinate.Key
+        passengerExitKeys =
+            unloads
+                |> List.map (unloadRouteDestination >> Coordinate.key)
+                |> Set.fromList
+
+        plannedFreightExitKeys : Set Coordinate.Key
+        plannedFreightExitKeys =
+            saved.freightUnloads
+                |> List.map (.destination >> Coordinate.key)
+                |> Set.fromList
+
         movingPositions : List { unitId : UnitId, position : Point }
         movingPositions =
             TurnPlayback.movingPositions animation
@@ -951,24 +1152,6 @@ toSvg args =
         terrainFilter : Coordinate -> String
         terrainFilter =
             boardTileFilter visiblePositions (isChoosingDestination boardInteraction) reachablePositions selected
-
-        targetOutline : Coordinate -> Svg Msg
-        targetOutline destination =
-            at destination
-                [ Svg.rect
-                    [ SA.x "1"
-                    , SA.y "1"
-                    , SA.width "14"
-                    , SA.height "14"
-                    , SA.fill "none"
-                    , SA.stroke S.yellow5Str
-                    , SA.strokeWidth "0.5"
-                    , SA.strokeDasharray "1 1"
-                    , SA.pointerEvents "none"
-                    , Aria.svgHidden True
-                    ]
-                    []
-                ]
 
         crateView : Supply.GroundCrate -> Svg Msg
         crateView crate =
@@ -1137,7 +1320,9 @@ toSvg args =
 
                 showFacing : Bool
                 showFacing =
-                    args.showCombatFacing && not (Unit.isDying unit) && not choosingFacing
+                    (args.combatFacingStyle /= Nothing)
+                        && not (Unit.isDying unit)
+                        && not choosingFacing
             in
             if not showFacing then
                 Nothing
@@ -1167,7 +1352,15 @@ toSvg args =
 
         combatFacingLayers : { wash : Svg Msg, edges : Svg Msg }
         combatFacingLayers =
-            List.filterMap Tuple.second unitsWithFacing |> CombatFacingView.layers
+            case args.combatFacingStyle of
+                Just style ->
+                    List.filterMap Tuple.second unitsWithFacing
+                        |> CombatFacingView.layers style
+
+                Nothing ->
+                    { wash = Svg.text ""
+                    , edges = Svg.text ""
+                    }
 
         facingView : ( Unit, Maybe CombatFacingView.Cue ) -> Maybe (Svg Msg)
         facingView ( unit, cue ) =
@@ -1344,15 +1537,20 @@ toSvg args =
             let
                 destination : Coordinate
                 destination =
-                    Direction.step route.origin route.direction
+                    unloadRouteDestination route
 
                 isSelected : Bool
                 isSelected =
                     args.selectedUnitId == Just route.unitId
 
+                emphasizeWithLargerDiamond : Bool
+                emphasizeWithLargerDiamond =
+                    isSelected
+                        && not (Set.member (Coordinate.key destination) plannedFreightExitKeys)
+
                 markerPoints : String
                 markerPoints =
-                    if isSelected then
+                    if emphasizeWithLargerDiamond then
                         "8,3 13,8 8,13 3,8"
 
                     else
@@ -1549,11 +1747,13 @@ toSvg args =
             , [ SvgLazy.lazy2 fogShading args.map args.visibleTiles
               , interactionMovement args.map paths boardInteraction
               ]
-            , List.concatMap (PlannedOrder.crateUnloads >> List.map (.destination >> targetOutline)) paths
             , [ combatFacingLayers.edges ]
             , List.filterMap unitView unitsWithFacing
             , facingCoverage
-            , [ unloadOverlay, shotOverlay ]
+            , [ unloadOverlay ]
+            , List.map (plannedFreightUnloadMarker passengerExitKeys) saved.freightUnloads
+            , previewFreightUnloads passengerExitKeys boardInteraction
+            , [ shotOverlay ]
             , [ recordedOrders ]
             , selection
             , rotationOverlay
@@ -2112,7 +2312,10 @@ interactionTileTargets : Map -> Interaction -> Svg Msg
 interactionTileTargets map boardInteraction =
     case boardInteraction of
         ChoosingDestination destination ->
-            SvgLazy.lazy3 movementTileTargets map destination.options destination.action
+            SvgLazy.lazy3 movementTileTargets
+                map
+                destination.options
+                (destinationActionLabel destination.purpose)
 
         ChoosingIndirectTarget target ->
             SvgLazy.lazy3 indirectTileTargets map target.origin target.range
@@ -2124,6 +2327,22 @@ interactionTileTargets map boardInteraction =
 inspectionTileTargets : Map -> Svg Msg
 inspectionTileTargets map =
     tileTargets map [] "inspect"
+
+
+destinationActionLabel : DestinationPurpose -> String
+destinationActionLabel purpose =
+    case purpose of
+        MoveDestination ->
+            "move to"
+
+        AttackMoveDestination ->
+            "attack move to"
+
+        UnloadExit ->
+            "unload at"
+
+        FreightExit kind ->
+            "unload " ++ Supply.cargoLabel kind ++ " at"
 
 
 movementTileTargets : Map -> List Movement.Option -> String -> Svg Msg
@@ -2156,7 +2375,21 @@ interactionMovement : Map -> List PlannedOrder -> Interaction -> Svg Msg
 interactionMovement map orders boardInteraction =
     case boardInteraction of
         ChoosingDestination destination ->
-            SvgLazy.lazy4 destinationMovement destination.options orders destination.purpose destination.path
+            let
+                routePurpose : MovementRoute.Purpose
+                routePurpose =
+                    case destination.purpose of
+                        AttackMoveDestination ->
+                            MovementRoute.Attack
+
+                        _ ->
+                            MovementRoute.Travel
+            in
+            SvgLazy.lazy4 destinationMovement
+                destination.options
+                orders
+                routePurpose
+                destination.path
 
         ChoosingIndirectTarget target ->
             SvgLazy.lazy4 indirectMovement map target.origin target.range orders

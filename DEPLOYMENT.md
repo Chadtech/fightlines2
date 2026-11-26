@@ -316,11 +316,13 @@ production assets, and start it again. Keep runtime storage in place.
 The versioned helpers in `tools/deployment/` start a new server alongside older
 releases. Public page URLs remain stable across updates. Caddy serves entry
 pages from the current deployment and resolves `/lobby/<id>` and `/game/<id>`
-to their owning process without redirects. Each document privately pins its API,
-scripts, and assets to its release. A draining process
-admits no new lobbies or queue joins; existing invite lobbies can still join and
-start. An unmatched queue player moves to the current release, while a completed
-pairing remains on its original release.
+to their owning process without redirects. Browser navigation to a well-formed
+link for an unknown session returns the current release's app document with
+HTTP 404.
+Each document privately pins its API, scripts, and assets to its release.
+A draining process admits no new lobbies or queue joins. Existing invite
+lobbies can still join and start. An unmatched queue player moves to the current
+release, while a completed pairing remains on its original release.
 
 A release retires once its registry is empty, including the normal 16-minute
 postgame window, or at its fixed drain deadline. The default maximum drain time

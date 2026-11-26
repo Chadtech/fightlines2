@@ -10,6 +10,7 @@ import Api.Enum.ResourceKind as ResourceKind exposing (ResourceKind)
 import Api.Enum.SpriteFacing as SpriteFacing
 import Api.Enum.Terrain as TerrainApi
 import Api.Enum.UnitKind as Kind exposing (UnitKind)
+import Api.InputObject as InputObject
 import Error
 import Game.Building as Building exposing (Building)
 import Game.CombatRules as CombatRules exposing (CombatRules)
@@ -38,6 +39,7 @@ import Game.UnitId as UnitId exposing (UnitId)
 import Game.UnitOrder as UnitOrder
 import Game.UnitResources as UnitResources exposing (UnitResources)
 import Game.UnloadCargo as UnloadCargo
+import Graphql.OptionalArgument as OptionalArgument
 import InvariantCheck as IC exposing (InvariantCheck)
 import Platform
 
@@ -1021,6 +1023,100 @@ cargoLoadingChecks infantryId truckId passengerId =
         spare =
             OrderPlanning.skipUnloading spareFixture.map spareFixture.units spareFixture.supplyCrates spareFixture.buildings (hold spareFixture) |> fixtureValue
 
+        fuelTruck : Unit
+        fuelTruck =
+            truck [ freight ResourceKind.Supply, freight ResourceKind.Fuel ]
+                |> Unit.setOnMap { x = 2, y = 1 }
+
+        destination : Coordinate
+        destination =
+            { x = 3, y = 1 }
+
+        exit : Coordinate
+        exit =
+            { x = 3, y = 2 }
+
+        planFuelUnload : BoardFixture -> OrderPlanning.Model
+        planFuelUnload fixture =
+            OrderPlanning.init
+                |> OrderPlanning.selectUnit
+                    fixture.map
+                    fixture.units
+                    fixture.ownPlayer
+                    fixture.movementRules
+                    fixture.supplyCrates
+                    fixture.buildings
+                    truckId
+                |> IC.andThen
+                    (OrderPlanning.applyOrder
+                        fixture.map
+                        fixture.units
+                        fixture.ownPlayer
+                        fixture.movementRules
+                        fixture.supplyCrates
+                        fixture.buildings
+                        UnitOrder.Move
+                    )
+                |> IC.andThen
+                    (OrderPlanning.selectTile
+                        fixture.map
+                        fixture.units
+                        fixture.ownPlayer
+                        fixture.movementRules
+                        fixture.supplyCrates
+                        fixture.buildings
+                        destination
+                    )
+                |> IC.map (OrderPlanning.toggleUnloadCargo (UnloadCargo.Crate 1) True)
+                |> IC.andThen
+                    (OrderPlanning.confirmPassengers
+                        fixture.map
+                        fixture.units
+                        fixture.ownPlayer
+                        fixture.movementRules
+                        fixture.supplyCrates
+                        fixture.buildings
+                    )
+                |> IC.andThen
+                    (OrderPlanning.chooseUnloadSquare
+                        fixture.map
+                        fixture.units
+                        fixture.ownPlayer
+                        fixture.movementRules
+                        fixture.supplyCrates
+                        fixture.buildings
+                        exit
+                    )
+                |> fixtureValue
+
+        supplyFixture : BoardFixture
+        supplyFixture =
+            context BuildingKind.Supply [ fuelTruck ]
+
+        fuelUnload : OrderPlanning.Model
+        fuelUnload =
+            planFuelUnload supplyFixture
+
+        savedFuelUnload : OrderPlanning.Model
+        savedFuelUnload =
+            OrderPlanning.confirmDepotLoading truckId 1 fuelUnload
+                |> fixtureValue
+
+        combinedInput : Maybe InputObject.UnitOrderInput
+        combinedInput =
+            OrderPlanning.submissionDrafts savedFuelUnload
+                |> Maybe.andThen
+                    (\drafts ->
+                        OrderPlanning.submissionOrders
+                            supplyFixture.map
+                            supplyFixture.units
+                            supplyFixture.ownPlayer
+                            drafts.orders
+                            |> fixtureValue
+                            |> List.head
+                    )
+                |> Maybe.map PlannedOrder.toInput
+
         fortressFixture : BoardFixture
         fortressFixture =
             context BuildingKind.Fortress [ truck [] ]
@@ -1037,6 +1133,45 @@ cargoLoadingChecks infantryId truckId passengerId =
                 == 2
                 && PlannedTransport.boardingPassengers reservedFixture.units truckId (OrderPlanning.orders reserved)
                 == [ infantryId ]
+            )
+        , expect "an arriving full truck can use a fuel drum exit to load a supply crate"
+            (case fuelUnload of
+                OrderPlanning.ChoosingCrates id source _ ->
+                    (id == truckId)
+                        && (source.kind == ResourceKind.Supply)
+                        && (PlannedTransport.cargoRoom supplyFixture.units fuelTruck (OrderPlanning.orders fuelUnload) == 1)
+
+                _ ->
+                    False
+            )
+        , expect "submission includes the truck route, depot load, and original fuel drum exit"
+            (case combinedInput of
+                Just input ->
+                    (input.unitId == UnitId.toString truckId)
+                        && (input.path == List.map InputObject.buildCoordinateInput [ { x = 2, y = 1 }, destination ])
+                        && (input.loadCrates == OptionalArgument.Present 1)
+                        && (input.crateUnloads
+                                == OptionalArgument.Present
+                                    [ InputObject.buildCrateUnloadInput
+                                        { cargoIndex = 1
+                                        , destination = InputObject.buildCoordinateInput exit
+                                        }
+                                    ]
+                           )
+
+                Nothing ->
+                    False
+            )
+        , expect "declining depot loading keeps the truck route and fuel drum exit"
+            (OrderPlanning.confirmDepotLoading truckId 0 fuelUnload
+                |> fixtureValue
+                |> OrderPlanning.orders
+                |> (==) (OrderPlanning.orders fuelUnload)
+            )
+        , expect "unloading a fuel drum at a fuel depot keeps the unload-only order"
+            (context BuildingKind.Fuel [ fuelTruck ]
+                |> planFuelUnload
+                |> skipsLoading
             )
         , expect "a truck with one free berth still offers depot loading"
             (case spare of

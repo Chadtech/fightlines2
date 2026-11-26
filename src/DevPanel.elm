@@ -195,7 +195,7 @@ featuresView features =
             [ S.col
             , S.g3
             , S.minW0
-            , S.overflowAuto
+            , S.minH0
             ]
         ]
         [ H.p
@@ -203,8 +203,14 @@ featuresView features =
             [ H.text "features saved on this device. the first checked army style applies to your board units." ]
         , H.div
             [ A.css
-                [ S.col
+                [ S.bgNightwood3
+                , S.indentStrong
+                , S.p3
+                , S.col
                 , S.g3
+                , S.flex1
+                , S.minH0
+                , S.overflowAuto
                 ]
             ]
             (List.map (featureCheckbox features) Features.all)

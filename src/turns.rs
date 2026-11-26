@@ -831,9 +831,6 @@ pub fn validate(
         {
             return Err("only on-map trucks can handle freight.");
         }
-        if load_crates > 0 && !crate_inputs.is_empty() {
-            return Err("choose loading or unloading crates for this turn.");
-        }
         if let Some(kind) = input.pickup_ground_freight {
             if load_crates > 0 || !crate_inputs.is_empty() {
                 return Err(
@@ -851,34 +848,6 @@ pub fn validate(
                 .any(|freight| freight.position == destination && freight.stock.kind == kind)
             {
                 return Err("ground pickup requires matching visible freight at the destination.");
-            }
-        }
-        if load_crates > 0 {
-            if load_crates + supplies::occupied_berths(scenario, unit) - unloads.len()
-                > unit.cargo_capacity() as usize
-            {
-                return Err("the truck has no room for these crates.");
-            }
-            let nearby: Vec<_> = planning_scenario
-                .buildings
-                .iter()
-                .filter(|depot| {
-                    destination == depot.position
-                        && !depot.is_destroyed()
-                        && depot.kind.resource_kind().is_some()
-                })
-                .collect();
-            let unknown_stock = nearby.iter().any(|depot| !depot.stock_visible);
-            let known_stock: i32 = nearby.iter().map(|depot| depot.stock.current).sum();
-            let capacity = nearby
-                .first()
-                .and_then(|depot| depot.kind.resource_kind())
-                .map(|kind| supplies::rules().cargo_capacity(kind));
-            let enough_stock = capacity.is_some_and(|capacity| {
-                known_stock > (load_crates.saturating_sub(1) as i32) * capacity
-            });
-            if nearby.is_empty() || (!unknown_stock && !enough_stock) {
-                return Err("loading cargo requires a stocked depot at the destination.");
             }
         }
         let mut crate_unloads: Vec<CrateUnload> = Vec::new();
@@ -909,10 +878,52 @@ pub fn validate(
                 destination: exit,
             });
         }
+        if load_crates > 0 {
+            let nearby: Vec<_> = planning_scenario
+                .buildings
+                .iter()
+                .filter(|depot| {
+                    destination == depot.position
+                        && !depot.is_destroyed()
+                        && depot.kind.resource_kind().is_some()
+                })
+                .collect();
+            let depot_kind = nearby.first().and_then(|depot| depot.kind.resource_kind());
+            if !crate_unloads.is_empty()
+                && (depot_kind != Some(ResourceKind::Supply)
+                    || crate_unloads.iter().any(|unload| {
+                        unit.supply_cargo
+                            .get(unload.cargo_index)
+                            .is_none_or(|cargo| cargo.kind != ResourceKind::Fuel)
+                    }))
+            {
+                return Err("only fuel drum unloads can combine with supply depot loading.");
+            }
+            let occupied_after_unloading =
+                supplies::occupied_berths(scenario, unit) - unloads.len() - crate_unloads.len();
+            if occupied_after_unloading + load_crates > unit.cargo_capacity() as usize {
+                return Err("the truck has no room for these crates.");
+            }
+            let unknown_stock = nearby.iter().any(|depot| !depot.stock_visible);
+            let known_stock: i32 = nearby.iter().map(|depot| depot.stock.current).sum();
+            let capacity = depot_kind.map(|kind| supplies::rules().cargo_capacity(kind));
+            let enough_stock = capacity.is_some_and(|capacity| {
+                known_stock > (load_crates.saturating_sub(1) as i32) * capacity
+            });
+            if nearby.is_empty() || (!unknown_stock && !enough_stock) {
+                return Err("loading cargo requires a stocked depot at the destination.");
+            }
+        }
         let supply = if let Some(kind) = input.pickup_ground_freight {
             SupplyOrder::PickUpGroundFreight {
                 position: destination,
                 kind,
+            }
+        } else if load_crates > 0 && !crate_unloads.is_empty() {
+            SupplyOrder::UnloadFuelAndLoadSupplies {
+                position: destination,
+                unloads: crate_unloads,
+                load_crates,
             }
         } else if load_crates > 0 {
             SupplyOrder::LoadCrates(load_crates)
@@ -1074,10 +1085,12 @@ pub fn validate(
             .iter()
             .filter(|load| load.truck == order.unit_id)
             .count();
-        // Boarding happens before unloading; freight loads after passenger exits.
+        // Boarding happens before unloading; freight loads after passenger and freight exits.
         let occupied_before_unloading = supplies::occupied_berths(scenario, truck) + incoming;
-        let occupied_after_loading = occupied_before_unloading - order.unloads().len()
-            + order.supply().map_or(0, SupplyOrder::loading_count);
+        let occupied_after_dismounting = occupied_before_unloading - order.unloads().len();
+        let occupied_after_loading = order.supply().map_or(occupied_after_dismounting, |supply| {
+            supply.occupied_berths_after(occupied_after_dismounting)
+        });
         if incoming > 0
             && (occupied_before_unloading > truck.cargo_capacity() as usize
                 || occupied_after_loading > truck.cargo_capacity() as usize)
@@ -5793,6 +5806,65 @@ mod tests {
             frames.last().fixture()?.supply_crates,
             scenario.supply_crates
         );
+        Ok(())
+    }
+
+    #[test]
+    fn truck_unloads_fuel_drums_then_loads_supplies_at_its_destination() -> TestResult<()> {
+        for blocked_exit in [false, true] {
+            let mut scenario = Scenario::combined_arms_fixture().fixture()?;
+            scenario.map = Map::from_ascii(".....\n..#..\n.....").fixture()?;
+            scenario
+                .units
+                .retain(|unit| unit.id() == "4" || unit.id() == "9");
+            let depot_position = Coordinate::new(2, 0);
+            scenario.buildings.first_mut().fixture()?.position = depot_position;
+            let truck = vehicle(&mut scenario, "4")?;
+            truck.move_to(Coordinate::new(1, 0));
+            truck.supply_cargo = vec![supplies::CargoStock::new(ResourceKind::Fuel, 512); 2];
+            let enemy_position = if blocked_exit {
+                Coordinate::new(2, 1)
+            } else {
+                Coordinate::new(4, 2)
+            };
+            vehicle(&mut scenario, "9")?.move_to(enemy_position);
+
+            let mut first = holds(&scenario, PlayerNumber::Player1)?;
+            set_path(&mut first, "4", &[(1, 0), (2, 0)])?;
+            let truck_order = first.first_mut().fixture()?;
+            truck_order.crate_unloads = Some(vec![
+                CrateUnloadInput {
+                    cargo_index: 0,
+                    destination: CoordinateInput { x: 3, y: 0 },
+                },
+                CrateUnloadInput {
+                    cargo_index: 1,
+                    destination: CoordinateInput { x: 2, y: 1 },
+                },
+            ]);
+            truck_order.load_crates = Some(2);
+            let second = holds(&scenario, PlayerNumber::Player2)?;
+            let mut turns = Turns::default();
+            turns.submit(&mut scenario, PlayerNumber::Player1, 1, first)?;
+            turns.submit(&mut scenario, PlayerNumber::Player2, 1, second)?;
+
+            let truck = vehicle(&mut scenario, "4")?;
+            assert_eq!(truck.board_position(), Some(depot_position));
+            assert_eq!(truck.supply_cargo.len(), 2);
+            let loaded = if blocked_exit { 1 } else { 2 };
+            assert_eq!(
+                truck
+                    .supply_cargo
+                    .iter()
+                    .filter(|cargo| cargo.kind == ResourceKind::Supply)
+                    .count(),
+                loaded
+            );
+            assert_eq!(scenario.supply_crates.len(), loaded);
+            assert!(scenario.supply_crates.iter().any(|cargo| {
+                cargo.position == Coordinate::new(3, 0) && cargo.stock.kind == ResourceKind::Fuel
+            }));
+        }
         Ok(())
     }
 

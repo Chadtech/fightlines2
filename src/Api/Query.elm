@@ -268,3 +268,17 @@ game :
     -> SelectionSet decodesTo RootQuery
 game requiredArgs____ object____ =
     Object.selectionForCompositeField "game" [ Argument.required "id" requiredArgs____.id Encode.string ] object____ Basics.identity
+
+
+type alias GameEntryRequiredArguments =
+    { id : String }
+
+
+{-| Initial game data, or null when the live session is gone.
+-}
+gameEntry :
+    GameEntryRequiredArguments
+    -> SelectionSet decodesTo Api.Object.GameEntry
+    -> SelectionSet (Maybe decodesTo) RootQuery
+gameEntry requiredArgs____ object____ =
+    Object.selectionForCompositeField "gameEntry" [ Argument.required "id" requiredArgs____.id Encode.string ] object____ (Basics.identity >> Decode.nullable)

@@ -177,6 +177,7 @@ def main():
                 raise AssertionError(f'{path} should return {expected}')
             except urllib.error.HTTPError as error:
                 assert error.code == expected, (path, error.code)
+                return error.read().decode(errors='replace')
         start('b')
         if args.serve:
             print(f'Open {origin} in two browser profiles. Admin password: local-rehearsal-only')
@@ -222,7 +223,10 @@ def main():
         assert request(host, origin + '/_releases/b/release-marker.txt')[1] == 'b'
         for path in ['/_routing', '/_releases/a/_routing', '/_releases/b/_routing', '/lobby/invalid/maps', '/game/invalid']:
             assert_status(path, 404)
-        assert_status('/game/' + 'f' * 32, 404, {'X-Fightlines-Upstream': '127.0.0.1:1'})
+        missing_id = 'f' * 32
+        for path in [f'/game/{missing_id}', f'/lobby/{missing_id}', f'/lobby/{missing_id}/maps']:
+            document = assert_status(path, 404, {'X-Fightlines-Upstream': '127.0.0.1:1'})
+            assert '<base href="/_releases/b/">' in document
         # A broken ownership registry must fail closed, even with a forged target.
         registry_path = runtime / 'registry.json'
         registry_bytes = registry_path.read_bytes()

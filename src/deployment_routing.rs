@@ -1,13 +1,22 @@
 //! Resolve stable session pages for Caddy. Game requests retain the release's
 //! document base; no deployment selection belongs in public page URLs.
-use crate::{deployment_id::DeploymentId, lobby_id::LobbyId, store::Store};
+use crate::{
+    accepts_html, deployment_id::DeploymentId, frontend_document, lobby_id::LobbyId, store::Store,
+};
 use actix_web::{
     HttpRequest, HttpResponse,
-    http::header::{CACHE_CONTROL, HeaderValue},
+    http::{
+        Method, StatusCode,
+        header::{CACHE_CONTROL, HeaderValue},
+    },
     web,
 };
 use serde::Deserialize;
-use std::{collections::BTreeMap, fs, io, path::Path};
+use std::{
+    collections::BTreeMap,
+    fs, io,
+    path::{Path, PathBuf},
+};
 
 #[derive(Deserialize)]
 struct Registry {
@@ -84,7 +93,11 @@ fn resolve(root: &Path, id: &LobbyId) -> io::Result<Destination> {
     }
 }
 
-pub async fn route(request: HttpRequest, store: web::Data<Store>) -> HttpResponse {
+pub async fn route(
+    request: HttpRequest,
+    store: web::Data<Store>,
+    frontend: web::Data<PathBuf>,
+) -> HttpResponse {
     // Caddy blocks this endpoint publicly, including beneath private release
     // bases. Also refuse direct non-loopback connections to the process.
     if !request
@@ -104,6 +117,12 @@ pub async fn route(request: HttpRequest, store: web::Data<Store>) -> HttpRespons
     let Some(id) = id else {
         return HttpResponse::NotFound().finish();
     };
+    let forwarded_method = request
+        .headers()
+        .get("X-Forwarded-Method")
+        .and_then(|value| value.to_str().ok());
+    let document_navigation =
+        forwarded_method == Some(Method::GET.as_str()) && accepts_html(&request);
     let root = deployment.routing_root().to_owned();
     let destination = match web::block(move || resolve(&root, &id)).await {
         Ok(destination) => destination,
@@ -114,6 +133,14 @@ pub async fn route(request: HttpRequest, store: web::Data<Store>) -> HttpRespons
             .insert_header(("X-Fightlines-Upstream", format!("127.0.0.1:{port}")))
             .finish(),
         Ok(Destination::Retired) => HttpResponse::Gone().body("this session has ended."),
+        Ok(Destination::Unknown) if document_navigation => {
+            // Caddy returns the app shell so Elm can show the missing session.
+            let mut document = frontend_document(&frontend.join("index.html"), &request);
+            if document.status().is_success() {
+                *document.status_mut() = StatusCode::NOT_FOUND;
+            }
+            document
+        }
         Ok(Destination::Unknown) => HttpResponse::NotFound().body("this session does not exist."),
         Err(error) => {
             tracing::error!(event = "session_routing_failed", error = %error, "session ownership could not be resolved");
@@ -129,7 +156,12 @@ pub async fn route(request: HttpRequest, store: web::Data<Store>) -> HttpRespons
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{FixtureValue, TestResult};
+    use crate::{
+        deployment::Deployment,
+        seed::Seed,
+        test_support::{FixtureValue, TestResult},
+    };
+    use actix_web::{App, test as web_test};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     const ID: &str = "0123456789abcdef0123456789abcdef";
@@ -188,6 +220,90 @@ mod tests {
         assert!(resolve(&root, &id).is_err());
         fs::write(&owner, "\"../secret\"")?;
         assert!(resolve(&root, &id).is_err());
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[actix_web::test]
+    async fn unknown_session_navigation_gets_the_current_document_without_an_upstream() -> TestResult
+    {
+        let root = std::env::temp_dir().join(format!(
+            "fightlines-session-routing-http-{}-{}",
+            std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
+        ));
+        let frontend = root.join("public");
+        let releases = root.join("deployments");
+        fs::create_dir_all(&frontend)?;
+        fs::write(
+            frontend.join("index.html"),
+            "<!-- deployment-base: replaced by the server with a <base> tag -->",
+        )?;
+        let deployment = Deployment::open(
+            DeploymentId::try_from("b".to_owned())?,
+            releases.clone(),
+            &frontend,
+        )?;
+        let app = web_test::init_service(
+            App::new()
+                .app_data(web::Data::new(
+                    Store::new(Seed::new([7; 32])).with_deployment(Some(deployment)),
+                ))
+                .app_data(web::Data::new(frontend))
+                .route("/_routing", web::get().to(route)),
+        )
+        .await;
+        let peer = "127.0.0.1:8100".parse()?;
+        let game_path = format!("/game/{ID}?from=match-making");
+        let request = |path: &str, method: &str, accept: &str| {
+            web_test::TestRequest::get()
+                .uri("/_routing")
+                .peer_addr(peer)
+                .insert_header(("X-Forwarded-Uri", path))
+                .insert_header(("X-Forwarded-Method", method))
+                .insert_header(("Accept", accept))
+                .to_request()
+        };
+        for path in [
+            &game_path,
+            &format!("/lobby/{ID}"),
+            &format!("/lobby/{ID}/maps"),
+        ] {
+            let response = web_test::call_service(&app, request(path, "GET", "text/html")).await;
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+            assert_eq!(response.headers().get(CACHE_CONTROL).fixture()?, "no-store");
+            assert_eq!(
+                response.headers().get("Content-Type").fixture()?,
+                "text/html; charset=utf-8"
+            );
+            assert!(!response.headers().contains_key("X-Fightlines-Upstream"));
+            assert_eq!(
+                web_test::read_body(response).await,
+                "<base href=\"/_releases/b/\">"
+            );
+        }
+        for (method, accept) in [("GET", "application/json"), ("POST", "text/html")] {
+            let response = web_test::call_service(&app, request(&game_path, method, accept)).await;
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+            assert!(!response.headers().contains_key("X-Fightlines-Upstream"));
+            assert_eq!(
+                web_test::read_body(response).await,
+                "this session does not exist."
+            );
+        }
+        fs::create_dir_all(releases.join(".session-owners"))?;
+        fs::write(releases.join(".session-owners").join(ID), "\"a\"")?;
+        fs::write(
+            releases.join("registry.json"),
+            r#"{"current":"b","releases":{"a":{"port":8101,"running":false},"b":{"port":8101,"running":true}}}"#,
+        )?;
+        let response = web_test::call_service(&app, request(&game_path, "GET", "text/html")).await;
+        assert_eq!(response.status(), StatusCode::GONE);
+        assert!(!response.headers().contains_key("X-Fightlines-Upstream"));
+        assert_eq!(
+            web_test::read_body(response).await,
+            "this session has ended."
+        );
         fs::remove_dir_all(root)?;
         Ok(())
     }

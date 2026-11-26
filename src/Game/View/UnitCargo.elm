@@ -1,5 +1,6 @@
 module Game.View.UnitCargo exposing
-    ( freightToSvg
+    ( freightExitGlyph
+    , freightToSvg
     , styles
     , toSvg
     )
@@ -82,18 +83,6 @@ badgeView kind count =
                 else
                     []
 
-            background : String
-            background =
-                case kind of
-                    Passengers ->
-                        S.yellow5Str
-
-                    SupplyCrates ->
-                        S.blue1Str
-
-                    FuelDrums ->
-                        S.red1Str
-
             left : Float
             left =
                 case kind of
@@ -106,57 +95,13 @@ badgeView kind count =
                     FuelDrums ->
                         0.74
 
-            graphic : List (Svg msg)
-            graphic =
-                case kind of
-                    Passengers ->
-                        [ Svg.circle
-                            [ SA.cx "1.76"
-                            , SA.cy "1.12"
-                            , SA.r "0.56"
-                            ]
-                            []
-                        , Svg.path
-                            [ SA.d "M0.64 2.96V2.8a1.12 1.12 0 0 1 2.24 0v0.16Z"
-                            ]
-                            []
-                        ]
-
-                    SupplyCrates ->
-                        [ Svg.path
-                            [ SA.d "M0.6 0.8H2.92V2.88H0.6ZM0.6 1.38H2.92M1.18 0.8V2.88M2.34 0.8V2.88"
-                            , SA.fill "none"
-                            , SA.stroke S.nightwood3Str
-                            , SA.strokeWidth "0.24"
-                            ]
-                            []
-                        ]
-
-                    FuelDrums ->
-                        [ Svg.path
-                            [ SA.d "M0.8 1.1Q1.76 0.5 2.72 1.1V2.6Q1.76 3.2 0.8 2.6ZM0.8 1.1Q1.76 1.7 2.72 1.1M0.8 1.85H2.72"
-                            , SA.fill "none"
-                            , SA.stroke S.nightwood3Str
-                            , SA.strokeWidth "0.24"
-                            ]
-                            []
-                        ]
-
             artwork : List (Svg msg)
             artwork =
-                [ Svg.rect
-                    [ SA.width (String.fromFloat width)
-                    , SA.height "3.52"
-                    , SA.fill background
-                    , SA.stroke S.nightwood3Str
-                    , SA.strokeWidth "0.2"
-                    ]
-                    []
-                ]
+                badgeArtwork kind width
 
             content : List (Svg msg)
             content =
-                artwork ++ graphic ++ countMarker
+                artwork ++ countMarker
         in
         Svg.g
             [ SA.transform
@@ -180,6 +125,118 @@ badgeView kind count =
             , Aria.hidden True
             ]
             content
+
+
+badgeArtwork : CargoKind -> Float -> List (Svg msg)
+badgeArtwork kind width =
+    let
+        glyph : List (Svg msg)
+        glyph =
+            cargoGlyph kind
+                { color = S.nightwood3Str
+                , width = "0.24"
+                }
+    in
+    Svg.rect
+        [ SA.width (String.fromFloat width)
+        , SA.height "3.52"
+        , SA.fill (cargoColor kind)
+        , SA.stroke S.nightwood3Str
+        , SA.strokeWidth "0.2"
+        ]
+        []
+        :: glyph
+
+
+cargoColor : CargoKind -> String
+cargoColor kind =
+    case kind of
+        Passengers ->
+            S.yellow5Str
+
+        SupplyCrates ->
+            S.blue1Str
+
+        FuelDrums ->
+            S.red1Str
+
+
+cargoGlyph :
+    CargoKind
+    -> { color : String, width : String }
+    -> List (Svg msg)
+cargoGlyph kind stroke =
+    case kind of
+        Passengers ->
+            [ Svg.circle
+                [ SA.cx "1.76"
+                , SA.cy "1.12"
+                , SA.r "0.56"
+                ]
+                []
+            , Svg.path
+                [ SA.d "M0.64 2.96V2.8a1.12 1.12 0 0 1 2.24 0v0.16Z"
+                ]
+                []
+            ]
+
+        SupplyCrates ->
+            [ Svg.path
+                [ SA.d "M0.6 0.8H2.92V2.88H0.6ZM0.6 1.38H2.92M1.18 0.8V2.88M2.34 0.8V2.88"
+                , SA.fill "none"
+                , SA.stroke stroke.color
+                , SA.strokeWidth stroke.width
+                ]
+                []
+            ]
+
+        FuelDrums ->
+            [ Svg.path
+                [ SA.d "M0.8 1.1Q1.76 0.5 2.72 1.1V2.6Q1.76 3.2 0.8 2.6ZM0.8 1.1Q1.76 1.7 2.72 1.1M0.8 1.85H2.72"
+                , SA.fill "none"
+                , SA.stroke stroke.color
+                , SA.strokeWidth stroke.width
+                ]
+                []
+            ]
+
+
+{-| A freight symbol centered on the caller's marker position.
+-}
+freightExitGlyph : ResourceKind -> Svg msg
+freightExitGlyph kind =
+    let
+        cargo : CargoKind
+        cargo =
+            case kind of
+                Kind.Supply ->
+                    SupplyCrates
+
+                Kind.Fuel ->
+                    FuelDrums
+
+        glyph : List (Svg msg)
+        glyph =
+            cargoGlyph cargo
+                { color = cargoColor cargo
+                , width = "0.4"
+                }
+    in
+    Svg.g
+        []
+        [ Svg.rect
+            [ SA.x "-1.95"
+            , SA.y "-1.8"
+            , SA.width "3.9"
+            , SA.height "3.6"
+            , SA.rx "0.45"
+            , SA.fill S.nightwood3Str
+            ]
+            []
+        , Svg.g
+            [ SA.transform "scale(1.35) translate(-1.76 -1.76)" ]
+            glyph
+        ]
 
 
 {-| Freight kinds remain distinct, including a truck carrying one of each.

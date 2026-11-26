@@ -1,8 +1,10 @@
 module Features exposing
-    ( Feature(..)
+    ( CombatFacingStyle(..)
+    , Feature(..)
     , Model
     , all
     , armyStyle
+    , combatFacingStyle
     , enabled
     , encodePreference
     , init
@@ -30,7 +32,13 @@ type Feature
     | BoardTilt
     | CrtBattlefield
     | CombatFacing
+    | OutlinedCombatFacing
     | Army ArmyStyle
+
+
+type CombatFacingStyle
+    = Classic
+    | Outlined
 
 
 type alias Model =
@@ -72,6 +80,7 @@ all =
     , BoardTilt
     , CrtBattlefield
     , CombatFacing
+    , OutlinedCombatFacing
     ]
         ++ List.map Army ArmyStyle.priority
 
@@ -80,6 +89,18 @@ armyStyle : Model -> Maybe ArmyStyle
 armyStyle model =
     ArmyStyle.priority
         |> ListUtil.find (\style -> enabled (Army style) model)
+
+
+combatFacingStyle : Model -> Maybe CombatFacingStyle
+combatFacingStyle model =
+    if enabled OutlinedCombatFacing model then
+        Just Outlined
+
+    else if enabled CombatFacing model then
+        Just Classic
+
+    else
+        Nothing
 
 
 enabled : Feature -> Model -> Bool
@@ -120,6 +141,9 @@ label feature =
         CombatFacing ->
             "combat facing"
 
+        OutlinedCombatFacing ->
+            "outlined combat facing"
+
         Army style ->
             ArmyStyle.label style ++ " army style"
 
@@ -151,6 +175,9 @@ toString feature =
 
         CombatFacing ->
             "combat-facing"
+
+        OutlinedCombatFacing ->
+            "combat-facing-outlined"
 
         Army style ->
             "army-" ++ ArmyStyle.slug style

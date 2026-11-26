@@ -403,19 +403,16 @@ mod tests {
             Some(host.clone())
         );
         assert_eq!(host_message["data"]["sendChat"]["sequence"], 3);
-        let (guest_entry, _) = execute!(
-            &app,
-            format!(
-                "{{ game(id: {id:?}) {{ turnNumber }} chat(id: {id:?}, after: 0) {{ sequence turnNumber text }} }}"
-            ),
-            Some(guest.clone())
+        let entry_query = format!(
+            "{{ gameEntry(id: {id:?}) {{ snapshot {{ turnNumber }} messages {{ sequence turnNumber text }} }} }}"
         );
+        let (guest_entry, _) = execute!(&app, &entry_query, Some(guest.clone()));
         assert!(guest_entry.get("errors").is_none(), "{guest_entry}");
-        let entry_message = guest_entry["data"]["chat"]
-            .as_array()
-            .fixture()?
-            .last()
-            .fixture()?;
+        let entry = &guest_entry["data"]["gameEntry"];
+        assert_eq!(entry["snapshot"]["turnNumber"], 1);
+        let messages = entry["messages"].as_array().fixture()?;
+        assert_eq!(messages.len(), 3);
+        let entry_message = messages.last().fixture()?;
         assert_eq!(entry_message["text"], "welcome to the game");
         assert_eq!(entry_message["turnNumber"], 1);
         let (visitor, visitor_cookie) =
@@ -424,12 +421,9 @@ mod tests {
         assert_eq!(visitor["data"]["sendChat"]["sequence"], 4);
         assert_eq!(visitor["data"]["sendChat"]["sender"], "visitor");
         assert!(visitor["data"]["sendChat"]["playerNumber"].is_null());
-        let (hidden, _) = execute!(
-            &app,
-            format!("{{ game(id: {id:?}) {{ turnNumber }} }}"),
-            visitor_cookie
-        );
+        let (hidden, _) = execute!(&app, &entry_query, visitor_cookie);
         assert!(hidden.get("errors").is_some());
+        assert_eq!(hidden["data"], json!({ "gameEntry": null }));
         let (history, _) = execute!(
             &app,
             format!("{{ chat(id: {id:?}, after: 0) {{ sequence text }} }}"),

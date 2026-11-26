@@ -1,12 +1,15 @@
 module Game.Camera exposing
     ( Camera
+    , EdgePan
     , Projection(..)
     , Viewport
+    , advanceEdgePan
     , anchor
     , boardTransform
     , boardWidth
     , centerOn
     , coordinateAt
+    , edgePan
     , frame
     , keepVisible
     , setOffset
@@ -49,6 +52,18 @@ type alias Bounds =
     , right : Float
     , top : Float
     , bottom : Float
+    }
+
+
+type alias EdgePan =
+    { horizontal : EdgeAxis
+    , vertical : EdgeAxis
+    }
+
+
+type alias EdgeAxis =
+    { speedPxPerMs : Float
+    , remainingPx : Float
     }
 
 
@@ -317,6 +332,132 @@ coordinateAt projection size map camera point =
 
     else
         Nothing
+
+
+{-| Find the pan available under a contact in the visible viewport's edge
+band. Contact, camera offset and bounds are relative to the full surface's
+center. Stop in each direction once the corresponding map edge is visible.
+-}
+edgePan :
+    Projection
+    -> Viewport
+    -> Map
+    -> Camera
+    -> Point
+    -> Maybe EdgePan
+edgePan projection viewport map camera contact =
+    let
+        visible : Bounds
+        visible =
+            { left = -viewport.size.x / 2
+            , right = viewport.size.x / 2 - viewport.rightInset
+            , top = -viewport.size.y / 2
+            , bottom = viewport.size.y / 2 - viewport.bottomInset
+            }
+
+        inside : Bool
+        inside =
+            (contact.x > visible.left)
+                && (contact.x < visible.right)
+                && (contact.y > visible.top)
+                && (contact.y < visible.bottom)
+    in
+    if inside then
+        let
+            mapBounds : Bounds
+            mapBounds =
+                projectBounds projection
+                    map
+                    { left = 0
+                    , right = toFloat map.width - 1
+                    , top = 0
+                    , bottom = toFloat map.height - 1
+                    }
+
+            tilePixels : Float
+            tilePixels =
+                boardPixels projection map viewport.size
+                    * camera.zoom
+                    / toFloat map.width
+
+            horizontal : EdgeAxis
+            horizontal =
+                edgeAxis
+                    { start = visible.left
+                    , end = visible.right
+                    , mapStart = camera.offset.x + mapBounds.left * tilePixels
+                    , mapEnd = camera.offset.x + mapBounds.right * tilePixels
+                    , contact = contact.x
+                    }
+
+            vertical : EdgeAxis
+            vertical =
+                edgeAxis
+                    { start = visible.top
+                    , end = visible.bottom
+                    , mapStart = camera.offset.y + mapBounds.top * tilePixels
+                    , mapEnd = camera.offset.y + mapBounds.bottom * tilePixels
+                    , contact = contact.y
+                    }
+
+            canPan : EdgeAxis -> Bool
+            canPan axis =
+                (axis.remainingPx > 0) && (axis.speedPxPerMs /= 0)
+        in
+        if canPan horizontal || canPan vertical then
+            Just { horizontal = horizontal, vertical = vertical }
+
+        else
+            Nothing
+
+    else
+        Nothing
+
+
+edgeAxis :
+    { start : Float
+    , end : Float
+    , mapStart : Float
+    , mapEnd : Float
+    , contact : Float
+    }
+    -> EdgeAxis
+edgeAxis axis =
+    let
+        bandPx : Float
+        bandPx =
+            min 36 ((axis.end - axis.start) / 2)
+
+        nearStart : Float
+        nearStart =
+            clamp 0 1 (1 - (axis.contact - axis.start) / bandPx)
+
+        nearEnd : Float
+        nearEnd =
+            clamp 0 1 (1 - (axis.end - axis.contact) / bandPx)
+    in
+    { speedPxPerMs = 0.32 * (nearStart - nearEnd)
+    , remainingPx =
+        if nearStart > 0 then
+            max 0 (axis.start - axis.mapStart)
+
+        else
+            max 0 (axis.mapEnd - axis.end)
+    }
+
+
+advanceEdgePan : Float -> EdgePan -> Camera -> Point
+advanceEdgePan elapsedMs pan camera =
+    let
+        distance : EdgeAxis -> Float
+        distance axis =
+            clamp -axis.remainingPx
+                axis.remainingPx
+                (axis.speedPxPerMs * clamp 0 32 elapsedMs)
+    in
+    { x = camera.offset.x + distance pan.horizontal
+    , y = camera.offset.y + distance pan.vertical
+    }
 
 
 centerOn :

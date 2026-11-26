@@ -7,6 +7,7 @@ module Game.View.CombatFacing exposing
 
 import Api.Enum.Direction as Direction exposing (Direction)
 import Api.Enum.PlayerNumber as PlayerNumber exposing (PlayerNumber)
+import Features exposing (CombatFacingStyle(..))
 import Game.CombatFacing as CombatFacing exposing (CombatFacing)
 import Game.UnitId as UnitId exposing (UnitId)
 import Html.Attributes as HA
@@ -52,9 +53,10 @@ label cue =
 
 
 layers :
-    List Cue
+    CombatFacingStyle
+    -> List Cue
     -> { wash : Svg msg, edges : Svg msg }
-layers cues =
+layers style cues =
     let
         attacking : List Cue
         attacking =
@@ -72,7 +74,7 @@ layers cues =
                     ]
     in
     { wash = wash
-    , edges = Keyed.node "g" layerAttributes (List.map (keyed edgeCue) cues)
+    , edges = Keyed.node "g" layerAttributes (List.map (keyed (edgeCue style)) cues)
     }
 
 
@@ -97,8 +99,8 @@ cueAttributes cue =
     ]
 
 
-edgeCue : Cue -> Svg msg
-edgeCue cue =
+edgeCue : CombatFacingStyle -> Cue -> Svg msg
+edgeCue style cue =
     let
         facing : CombatFacing
         facing =
@@ -112,10 +114,35 @@ edgeCue cue =
         isChevron =
             facing.attackMove && (List.length facing.directions == 1)
 
+        outlined : Bool
+        outlined =
+            (style == Outlined) && facing.attackMove
+
+        appearance :
+            { chevron : String
+            , corner : String
+            , strokeWidth : String
+            , lineCap : String
+            }
+        appearance =
+            if outlined then
+                { chevron = "M 1.15 .7 L 8 -2.1 L 14.85 .7"
+                , corner = "7.8,.25 17.35,-1.35 15.75,8.2"
+                , strokeWidth = ".9"
+                , lineCap = "round"
+                }
+
+            else
+                { chevron = "M .64 .55 L 8 -.9 L 15.36 .55"
+                , corner = "8,0 16,0 16,8"
+                , strokeWidth = ".6"
+                , lineCap = "butt"
+                }
+
         path : String
         path =
             if isChevron then
-                "M .64 .55 L 8 -.9 L 15.36 .55"
+                appearance.chevron
 
             else
                 "M .2 .2 H 15.8"
@@ -134,13 +161,26 @@ edgeCue cue =
                 Just direction ->
                     [ Svg.polyline
                         [ SA.transform (rotation direction)
-                        , SA.points "8,0 16,0 16,8"
+                        , SA.points appearance.corner
                         ]
                         []
                     ]
 
                 Nothing ->
                     List.map edge facing.directions
+
+        outline : List (Svg msg)
+        outline =
+            if outlined then
+                [ Svg.g
+                    [ SA.stroke S.gray0Str
+                    , SA.strokeWidth "1.77"
+                    ]
+                    markers
+                ]
+
+            else
+                []
 
         action : String
         action =
@@ -155,11 +195,12 @@ edgeCue cue =
         [ Svg.g
             [ SA.fill "none"
             , SA.stroke color
-            , SA.strokeWidth ".6"
+            , SA.strokeWidth appearance.strokeWidth
+            , SA.strokeLinecap appearance.lineCap
             , SA.strokeLinejoin "round"
             , HA.attribute "data-combat-facing" action
             ]
-            markers
+            (outline ++ markers)
         ]
 
 

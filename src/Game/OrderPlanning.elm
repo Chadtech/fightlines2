@@ -11,6 +11,7 @@ module Game.OrderPlanning exposing
     , choosingDirection
     , choosingIndirectFire
     , clearTargetPreview
+    , confirmDepotLoading
     , confirmGroundPickup
     , confirmPassengers
     , confirmPath
@@ -67,6 +68,7 @@ module Game.OrderPlanning exposing
 
 import Api.Enum.Direction exposing (Direction)
 import Api.Enum.PlayerNumber exposing (PlayerNumber)
+import Api.Enum.ResourceKind as ResourceKind
 import Api.Enum.UnitKind as Kind
 import Game.Building as Building
     exposing
@@ -562,6 +564,64 @@ dismissDialog model =
 
         _ ->
             model
+
+
+confirmDepotLoading :
+    UnitId
+    -> Int
+    -> Model
+    -> InvariantCheck InvariantViolation Model
+confirmDepotLoading id count model =
+    case model of
+        ChoosingCrates truckId _ drafts ->
+            if id /= truckId then
+                IC.happy model
+
+            else if count == 0 then
+                IC.happy
+                    (OrdinaryPlanning
+                        { drafts | selection = Just (Inspecting (UnitInspection id)) }
+                    )
+
+            else
+                case ListUtil.find (\order -> order.unitId == id) drafts.orders of
+                    Just order ->
+                        let
+                            handling : PlannedOrder.SupplyHandling
+                            handling =
+                                case PlannedOrder.crateUnloads order of
+                                    [] ->
+                                        PlannedOrder.LoadingCrates count
+
+                                    exits ->
+                                        PlannedOrder.LoadingCratesAfterFuelUnload count exits
+
+                            loading : PlannedOrder
+                            loading =
+                                { unitId = id
+                                , action =
+                                    PlannedOrder.SupplyTransfer
+                                        { route = PlannedOrder.path order
+                                        , destination = PlannedOrder.destination order
+                                        , passengers = PlannedOrder.unloads order
+                                        , handling = handling
+                                        }
+                                }
+                        in
+                        IC.happy
+                            (OrdinaryPlanning
+                                { orders =
+                                    loading
+                                        :: List.filter (\other -> other.unitId /= id) drafts.orders
+                                , selection = Just (Inspecting (UnitInspection id))
+                                }
+                            )
+
+                    Nothing ->
+                        IC.violated (LoadingOrderNotFound id) model
+
+        _ ->
+            IC.happy model
 
 
 confirmGroundPickup : Model -> InvariantCheck InvariantViolation Model
@@ -1757,8 +1817,8 @@ saveIndirectFire map units target model =
 
 
 {-| A saved truck order offers the ground load or depot at its own destination.
-The truck must have a free berth after accounting for planned boarding.
-Crate unloading already owns freight handling and cannot combine with loading.
+The truck must have a free berth after planned boarding and exits.
+A fuel drum drop can free a berth for loading at a supply depot.
 -}
 offerCrateLoading :
     List Unit
@@ -1773,14 +1833,32 @@ offerCrateLoading units supplyCrates depots order drafts =
         atDestination depot =
             depot.position == PlannedOrder.destination order
 
+        truck : Maybe Unit
+        truck =
+            ListUtil.find (\unit -> unit.id == order.unitId) units
+
         hasFreeBerth : Unit -> Bool
         hasFreeBerth unit =
-            (unit.id == order.unitId)
-                && (PlannedTransport.cargoRoom units unit drafts.orders > 0)
+            PlannedTransport.cargoRoom units unit drafts.orders > 0
 
         hasCargoRoom : Bool
         hasCargoRoom =
-            List.any hasFreeBerth units
+            Maybe.map hasFreeBerth truck == Just True
+
+        stock : List Supply.CargoStock
+        stock =
+            truck
+                |> Maybe.andThen .resources
+                |> Maybe.map .supplyCargo
+                |> Maybe.withDefault []
+
+        unloadsFuel : PlannedOrder.CrateUnload -> Bool
+        unloadsFuel unload =
+            stock
+                |> List.drop unload.cargoIndex
+                |> List.head
+                |> Maybe.map .kind
+                |> (==) (Just ResourceKind.Fuel)
 
         destinationDepot : Maybe LoadingSource
         destinationDepot =
@@ -1805,16 +1883,25 @@ offerCrateLoading units supplyCrates depots order drafts =
                         Nothing ->
                             OrdinaryPlanning drafts
     in
-    case order.action of
-        PlannedOrder.SupplyTransfer _ ->
-            OrdinaryPlanning drafts
+    if not hasCargoRoom then
+        OrdinaryPlanning drafts
 
-        _ ->
-            if hasCargoRoom then
+    else
+        case order.action of
+            PlannedOrder.SupplyTransfer { handling } ->
+                case ( handling, destinationDepot ) of
+                    ( PlannedOrder.UnloadingCrates exits, Just source ) ->
+                        if (source.kind == ResourceKind.Supply) && List.all unloadsFuel exits then
+                            ChoosingCrates order.unitId source drafts
+
+                        else
+                            OrdinaryPlanning drafts
+
+                    _ ->
+                        OrdinaryPlanning drafts
+
+            _ ->
                 offerGroundOrDepot destinationDepot
-
-            else
-                OrdinaryPlanning drafts
 
 
 offerTruckLoading :

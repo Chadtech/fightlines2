@@ -41,6 +41,7 @@ import Game.TurnPlayback as TurnPlayback
         , ImpactEncounter
         , MapView(..)
         , Panel
+        , TargetHit
         )
 import Game.Unit as Unit exposing (Unit)
 import Game.Unit.HitPoints exposing (HitPoints)
@@ -102,6 +103,7 @@ type alias AttackTiming =
 type alias TimedDamage =
     { health : CombatHealth
     , impactDelay : Float
+    , trenchImpacts : List Float
     }
 
 
@@ -296,17 +298,53 @@ attackFor panel unit =
                 CombatAttack.NotAttacking
 
         Impact impact ->
-            if List.any (\attacker -> attacker.unit.id == unit.id) impact.attackers then
-                CombatAttack.Attacking { startsAt = CombatAttack.anticipationMs }
+            let
+                staggerMs : Float
+                staggerMs =
+                    if isTrenchLanding impact then
+                        trenchShotStaggerMs
 
-            else
-                CombatAttack.NotAttacking
+                    else
+                        0
+
+                findAttack : Float -> List Attacker -> CombatAttack.Attack
+                findAttack startsAt attackers =
+                    case attackers of
+                        [] ->
+                            CombatAttack.NotAttacking
+
+                        attacker :: rest ->
+                            if attacker.unit.id == unit.id then
+                                CombatAttack.Attacking { startsAt = startsAt }
+
+                            else
+                                findAttack (startsAt + staggerMs) rest
+            in
+            findAttack CombatAttack.anticipationMs impact.attackers
 
         Sabotage _ ->
             CombatAttack.NotAttacking
 
         Exhaustion _ ->
             CombatAttack.NotAttacking
+
+
+{-| Give simultaneous recorded shells separate presentation beats.
+-}
+trenchShotStaggerMs : Float
+trenchShotStaggerMs =
+    350
+
+
+isEntrenchedInfantry : Unit -> Bool
+isEntrenchedInfantry unit =
+    (unit.kind == UnitKind.Infantry)
+        && (unit.entrenchment == Entrenchment.Entrenched)
+
+
+isTrenchLanding : ImpactEncounter -> Bool
+isTrenchLanding impact =
+    Maybe.map (.unit >> isEntrenchedInfantry) impact.target == Just True
 
 
 infantryLoadout : Panel -> Unit -> CombatInfantry.Loadout
@@ -581,17 +619,17 @@ participantImpactStarts panel =
     case panel.encounter of
         Exchange exchange ->
             let
-                starts : List Float
-                starts =
-                    formationImpactStarts panel exchange.attacker exchange.attackerHealth
-                        ++ formationImpactStarts panel exchange.target exchange.targetHealth
+                starts : Unit -> CombatHealth -> List Float
+                starts unit health =
+                    exchangeDamage panel unit health |> scheduledImpacts panel unit
             in
-            List.map ((+) delay) starts
+            starts exchange.target exchange.targetHealth
+                ++ starts exchange.attacker exchange.attackerHealth
 
         Impact impact ->
             case impact.target of
                 Just observed ->
-                    targetDamageStages panel observed impact.targetHits
+                    targetDamageStages panel observed impact
                         |> List.concatMap (damageImpactStarts panel observed.unit)
 
                 Nothing ->
@@ -609,24 +647,127 @@ formationImpactStarts panel unit health =
     CombatFormation.impactStarts (infantryLoadout panel unit) unit.kind health
 
 
+participantImpactDelay : Panel -> Unit -> Float
+participantImpactDelay panel unit =
+    let
+        returnHitInTrench : Bool
+        returnHitInTrench =
+            case panel.encounter of
+                Exchange exchange ->
+                    exchange.targetFired
+                        && (unit.id == exchange.attacker.id)
+                        && isEntrenchedInfantry exchange.attacker
+                        && isEntrenchedInfantry exchange.target
+
+                _ ->
+                    False
+
+        delay : Float
+        delay =
+            attackDelay panel
+    in
+    if returnHitInTrench then
+        delay + trenchShotStaggerMs
+
+    else
+        delay
+
+
+exchangeDamage : Panel -> Unit -> CombatHealth -> TimedDamage
+exchangeDamage panel unit health =
+    let
+        incomingFire : Maybe Attacker
+        incomingFire =
+            case panel.encounter of
+                Exchange exchange ->
+                    if unit.id == exchange.target.id then
+                        Just { unit = exchange.attacker, health = exchange.attackerHealth.before }
+
+                    else if exchange.targetFired && (unit.id == exchange.attacker.id) then
+                        Just { unit = exchange.target, health = exchange.targetHealth.before }
+
+                    else
+                        Nothing
+
+                _ ->
+                    Nothing
+
+        trenchShots : Int
+        trenchShots =
+            if isEntrenchedInfantry unit then
+                Maybe.map trenchImpactCount incomingFire |> Maybe.withDefault 0
+
+            else
+                0
+    in
+    timedDamage { health = health, delay = participantImpactDelay panel unit, trenchShots = trenchShots }
+
+
+{-| An observed tank or gun formation lands one strike per firing figure.
+-}
+trenchImpactCount : Attacker -> Int
+trenchImpactCount observed =
+    let
+        kind : UnitKind
+        kind =
+            observed.unit.kind
+    in
+    if (kind == UnitKind.Tank) || (kind == UnitKind.FieldGun) then
+        CombatFormation.figureCount CombatInfantry.SmallArms kind observed.health.current
+
+    else
+        1
+
+
+{-| Apply the whole recorded health change on the last contact in the volley.
+-}
+timedDamage : { health : CombatHealth, delay : Float, trenchShots : Int } -> TimedDamage
+timedDamage config =
+    let
+        impactStaggerMs : Float
+        impactStaggerMs =
+            130
+
+        offsets : List Float
+        offsets =
+            List.range 0 (config.trenchShots - 1)
+                |> List.map (\index -> toFloat index * impactStaggerMs)
+    in
+    { health = config.health
+    , impactDelay = config.delay + (List.maximum offsets |> Maybe.withDefault 0)
+    , trenchImpacts = List.map ((+) (CombatAttack.anticipationMs + config.delay)) offsets
+    }
+
+
+scheduledImpacts : Panel -> Unit -> TimedDamage -> List Float
+scheduledImpacts panel unit damage =
+    case damage.trenchImpacts of
+        [] ->
+            formationImpactStarts panel unit damage.health
+                |> List.map ((+) damage.impactDelay)
+
+        starts ->
+            starts
+
+
 damageImpactStarts : Panel -> Unit -> TimedDamage -> List Float
 damageImpactStarts panel unit damage =
-    case formationImpactStarts panel unit damage.health of
+    case scheduledImpacts panel unit damage of
         [] ->
             [ CombatAttack.anticipationMs + damage.impactDelay ]
 
         starts ->
-            List.map ((+) damage.impactDelay) starts
+            starts
 
 
 {-| Use the same clock for every shell. Leave enough time for each formation
 change to settle before the next shell lands on the surviving figures.
 -}
-targetDamageStages : Panel -> Target -> List CombatHealth -> List TimedDamage
-targetDamageStages panel target hits =
+targetDamageStages : Panel -> Target -> ImpactEncounter -> List TimedDamage
+targetDamageStages panel target impact =
     let
-        addStage : CombatHealth -> List TimedDamage -> List TimedDamage
-        addStage health previous =
+        addStage : TargetHit -> List TimedDamage -> List TimedDamage
+        addStage hit previous =
             let
                 delay : Float
                 delay =
@@ -636,14 +777,30 @@ targetDamageStages panel target hits =
 
                         Nothing ->
                             attackDelay panel
-            in
-            { health = health, impactDelay = delay } :: previous
-    in
-    case hits of
-        [] ->
-            addStage target.health []
 
-        _ ->
+                observedAttacker : Maybe Attacker
+                observedAttacker =
+                    ListUtil.find (\attacker -> Just attacker.unit.id == hit.attackerId) impact.attackers
+
+                trenchShots : Int
+                trenchShots =
+                    if isEntrenchedInfantry target.unit then
+                        Maybe.map trenchImpactCount observedAttacker |> Maybe.withDefault 1
+
+                    else
+                        0
+
+                stage : TimedDamage
+                stage =
+                    timedDamage { health = hit.health, delay = delay, trenchShots = trenchShots }
+            in
+            stage :: previous
+    in
+    case impact.targetHits of
+        [] ->
+            addStage { health = target.health, attackerId = Nothing } []
+
+        hits ->
             List.foldl addStage [] hits |> List.reverse
 
 
@@ -693,7 +850,7 @@ participantsEndAt panel =
                 endsAt unit health =
                     trenchLossEndsAt panel
                         unit
-                        { health = health, impactDelay = attackDelay panel }
+                        (exchangeDamage panel unit health)
             in
             case panel.encounter of
                 Exchange exchange ->
@@ -703,7 +860,7 @@ participantsEndAt panel =
                 Impact impact ->
                     case impact.target of
                         Just observed ->
-                            targetDamageStages panel observed impact.targetHits
+                            targetDamageStages panel observed impact
                                 |> List.map (trenchLossEndsAt panel observed.unit)
                                 |> List.maximum
                                 |> Maybe.withDefault 0
@@ -913,7 +1070,7 @@ theaterView calibrations options armyStyle players frame map panel =
                             portrait
                                 scenery
                                 panel
-                                (singlePortraitDamage panel exchange.attackerHealth)
+                                (singlePortraitDamage panel attacker exchange.attackerHealth)
                                 (attacker
                                     |> Unit.setSpriteFacing facing
                                 )
@@ -923,7 +1080,7 @@ theaterView calibrations options armyStyle players frame map panel =
                             portrait
                                 scenery
                                 panel
-                                (singlePortraitDamage panel exchange.targetHealth)
+                                (singlePortraitDamage panel target exchange.targetHealth)
                                 (target
                                     |> Unit.setSpriteFacing facing
                                 )
@@ -1286,7 +1443,7 @@ fullscreenSceneWidth =
 
 
 {-| Each grid cell bounds its scene. Portraits give the artwork a smaller
-container so the readiness text below it can use its natural height.
+container so captions and readiness text can use their natural height.
 -}
 fullscreenScene : Html Msg -> Html Msg
 fullscreenScene artwork =
@@ -1472,6 +1629,7 @@ impactAttacker scenery panel attacker facing =
     portrait scenery
         panel
         (singlePortraitDamage panel
+            unit
             { before = attacker.health, after = attacker.health }
         )
         (unit
@@ -1558,7 +1716,7 @@ impactTarget visibleTiles scenery panel impact facing =
             in
             portrait scenery
                 panel
-                (targetPortraitDamage panel target impact.targetHits)
+                (targetPortraitDamage panel target impact)
                 (unit
                     |> Unit.setSpriteFacing facing
                 )
@@ -1819,27 +1977,36 @@ buildingPortrait scenery panel building description artwork =
         terrain : Terrain
         terrain =
             Map.terrainAt scenery.map building.position
+
+        name : String
+        name =
+            Building.kindLabel building.kind
+
+        meter : Html Msg
+        meter =
+            healthBar (name ++ " health") Nothing building.hp
     in
     H.div
-        [ A.css
-            [ S.relative
-            , S.when scenery.mobile
-                [ fullscreenSceneWidth
-                , S.mAuto
-                ]
+        [ A.class portraitClass
+        , A.css
+            [ S.col
+            , S.g2
             ]
         ]
-        [ scene
-            (Just (backdropPath scenery.map.theme terrain))
-            (rumbleTransform panel)
-            description
-            artwork
-        , healthBarOverlay
-            (healthBar
-                (Building.kindLabel building.kind ++ " health")
-                Nothing
-                building.hp
-            )
+        [ H.div
+            [ A.class portraitArtClass ]
+            [ scene
+                (Just (backdropPath scenery.map.theme terrain))
+                (rumbleTransform panel)
+                description
+                artwork
+            ]
+        , portraitCaption
+            [ meter
+            , H.span
+                []
+                [ H.text name ]
+            ]
         ]
 
 
@@ -2048,15 +2215,7 @@ participantCaption mobile panel damage unit player =
         healthBarOverlay meter
 
     else
-        H.div
-            [ A.css
-                [ S.col
-                , S.bgNightwood3
-                , S.indentStrong
-                , S.textAlignCenter
-                , S.shrink0
-                ]
-            ]
+        portraitCaption
             [ meter
             , H.span
                 [ A.title player.name
@@ -2072,6 +2231,20 @@ participantCaption mobile panel damage unit player =
                 []
                 [ H.text unitName ]
             ]
+
+
+portraitCaption : List (Html Msg) -> Html Msg
+portraitCaption content =
+    H.div
+        [ A.css
+            [ S.col
+            , S.bgNightwood3
+            , S.indentStrong
+            , S.textAlignCenter
+            , S.shrink0
+            ]
+        ]
+        content
 
 
 healthBarOverlay : Html Msg -> Html Msg
@@ -2158,19 +2331,22 @@ trenchOccupancy appearance panel unit =
         CombatFormation.Occupied
 
 
-singlePortraitDamage : Panel -> CombatHealth -> PortraitDamage
-singlePortraitDamage panel health =
-    { stage = { health = health, impactDelay = attackDelay panel }
-    , groundImpacts = []
-    }
+singlePortraitDamage : Panel -> Unit -> CombatHealth -> PortraitDamage
+singlePortraitDamage panel unit health =
+    let
+        stage : TimedDamage
+        stage =
+            exchangeDamage panel unit health
+    in
+    { stage = stage, groundImpacts = stage.trenchImpacts }
 
 
-targetPortraitDamage : Panel -> Target -> List CombatHealth -> PortraitDamage
-targetPortraitDamage panel target hits =
+targetPortraitDamage : Panel -> Target -> ImpactEncounter -> PortraitDamage
+targetPortraitDamage panel target impact =
     let
         targetStages : List TimedDamage
         targetStages =
-            targetDamageStages panel target hits
+            targetDamageStages panel target impact
 
         selectStage : TimedDamage -> TimedDamage -> TimedDamage
         selectStage next current =
@@ -2182,22 +2358,22 @@ targetPortraitDamage panel target hits =
             else
                 current
 
-        groundImpact : TimedDamage -> Maybe Float
-        groundImpact stage =
-            if List.isEmpty (formationImpactStarts panel target.unit stage.health) then
-                Just (CombatAttack.anticipationMs + stage.impactDelay)
+        groundImpacts : TimedDamage -> List Float
+        groundImpacts stage =
+            if List.isEmpty (scheduledImpacts panel target.unit stage) then
+                [ CombatAttack.anticipationMs + stage.impactDelay ]
 
             else
-                Nothing
+                stage.trenchImpacts
     in
     case targetStages of
         first :: later ->
             { stage = List.foldl selectStage first later
-            , groundImpacts = List.filterMap groundImpact targetStages
+            , groundImpacts = List.concatMap groundImpacts targetStages
             }
 
         [] ->
-            singlePortraitDamage panel target.health
+            singlePortraitDamage panel target.unit target.health
 
 
 portraitScene : Scenery -> Panel -> PortraitDamage -> Unit -> Html Msg
@@ -2220,15 +2396,28 @@ portraitScene scenery panel damage unit =
             else
                 UnitSprite.appearance unit
 
+        loadout : CombatInfantry.Loadout
+        loadout =
+            infantryLoadout panel unit
+
         animation : CombatFormation.Animation
         animation =
             { elapsed = panel.elapsed
             , impactDelay = damage.stage.impactDelay
             , attack = attackFor panel unit
+            , impacts = impacts
             , armyStyle = armyStyleFor scenery unit
-            , infantryLoadout = infantryLoadout panel unit
+            , infantryLoadout = loadout
             , trenchOccupancy = trenchOccupancy appearance panel unit
             }
+
+        impacts : CombatFormation.Impacts
+        impacts =
+            if isEntrenchedInfantry unit then
+                CombatFormation.TrenchImpacts damage.groundImpacts
+
+            else
+                CombatFormation.CasualtyImpacts
 
         path : String
         path =
@@ -2292,9 +2481,14 @@ portraitScene scenery panel damage unit =
 
         groundBursts : List (Svg Msg)
         groundBursts =
-            List.filterMap
-                (\startsAt -> landingBurst 1 (panel.elapsed - startsAt))
-                damage.groundImpacts
+            case impacts of
+                CombatFormation.TrenchImpacts _ ->
+                    []
+
+                CombatFormation.CasualtyImpacts ->
+                    List.filterMap
+                        (\startsAt -> landingBurst 1 (panel.elapsed - startsAt))
+                        damage.groundImpacts
     in
     scene (Just path) transform description (formation ++ groundBursts)
 
@@ -2318,6 +2512,7 @@ preview calibration path hitPoints unit =
             { elapsed = 0
             , impactDelay = 0
             , attack = CombatAttack.NotAttacking
+            , impacts = CombatFormation.CasualtyImpacts
             , armyStyle = Nothing
             , infantryLoadout = CombatInfantry.SmallArms
             , trenchOccupancy = CombatFormation.Occupied

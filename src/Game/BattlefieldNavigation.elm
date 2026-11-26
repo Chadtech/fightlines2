@@ -25,6 +25,7 @@ module Game.BattlefieldNavigation exposing
     , suppressesClick
     , touch
     , touchWithRoute
+    , tracingTouch
     , update
     , zoomIn
     , zoomOut
@@ -90,9 +91,16 @@ type alias TouchRelease =
 
 
 type TouchGesture
-    = SingleTouch DragMode PointerGesture
+    = SingleTouch TouchContact
     | Pinching Pinch
     | AwaitingTouchRelease
+
+
+type alias TouchContact =
+    { mode : DragMode
+    , pointer : PointerGesture
+    , point : Point
+    }
 
 
 type TouchRoute
@@ -181,11 +189,25 @@ suppressesClick model =
         MouseGesture gesture ->
             PointerGesture.suppressesClick gesture
 
-        TouchGesture (SingleTouch _ gesture) ->
-            PointerGesture.suppressesClick gesture
+        TouchGesture (SingleTouch contact) ->
+            PointerGesture.suppressesClick contact.pointer
 
         TouchGesture _ ->
             True
+
+
+tracingTouch : Model -> Maybe Point
+tracingTouch model =
+    case model.gesture of
+        TouchGesture (SingleTouch { mode, pointer, point }) ->
+            if (mode == TraceRoute) && PointerGesture.suppressesClick pointer then
+                Just point
+
+            else
+                Nothing
+
+        _ ->
+            Nothing
 
 
 panLeft : Model -> Model
@@ -251,7 +273,7 @@ touchWithRoute :
     -> TouchInput
     -> Model
     -> TouchUpdate
-touchWithRoute mode input model =
+touchWithRoute startMode input model =
     let
         navigation : Model
         navigation =
@@ -262,7 +284,7 @@ touchWithRoute mode input model =
                             model
 
                         _ ->
-                            startTouch mode points model
+                            startTouch startMode points model
 
                 TouchMoved points ->
                     moveTouch points model
@@ -276,9 +298,9 @@ touchWithRoute mode input model =
         route : List TouchRoute
         route =
             case model.gesture of
-                TouchGesture (SingleTouch TraceRoute gesture) ->
-                    if suppressesClick navigation then
-                        tracedContacts input gesture
+                TouchGesture (SingleTouch { mode, pointer }) ->
+                    if (mode == TraceRoute) && suppressesClick navigation then
+                        tracedContacts input pointer
 
                     else
                         []
@@ -375,8 +397,13 @@ drag dragMode point model =
         MouseGesture gesture ->
             move MouseGesture gesture
 
-        TouchGesture (SingleTouch mode gesture) ->
-            move (SingleTouch mode >> TouchGesture) gesture
+        TouchGesture (SingleTouch contact) ->
+            let
+                movedContact : PointerGesture -> Gesture
+                movedContact pointer =
+                    TouchGesture (SingleTouch { contact | point = point, pointer = pointer })
+            in
+            move movedContact contact.pointer
 
         TouchGesture _ ->
             model
@@ -426,9 +453,17 @@ startTouch mode points model =
             model |> setGesture (TouchGesture (Pinching (pinch { first = first, second = second })))
 
         [ point ] ->
-            model
-                |> setGesture
-                    (TouchGesture (SingleTouch mode (PointerGesture.press { start = point, origin = model.offset })))
+            let
+                contact : TouchContact
+                contact =
+                    { mode = mode
+                    , pointer =
+                        PointerGesture.press
+                            { start = point, origin = model.offset }
+                    , point = point
+                    }
+            in
+            model |> setGesture (TouchGesture (SingleTouch contact))
 
         [] ->
             model
@@ -437,8 +472,8 @@ startTouch mode points model =
 moveTouch : List Point -> Model -> Model
 moveTouch points model =
     case ( model.gesture, points ) of
-        ( TouchGesture (SingleTouch mode _), [ point ] ) ->
-            drag mode point model
+        ( TouchGesture (SingleTouch contact), [ point ] ) ->
+            drag contact.mode point model
 
         ( TouchGesture (Pinching previous), first :: second :: _ ) ->
             let
@@ -464,18 +499,18 @@ moveTouch points model =
 endTouch : TouchRelease -> Model -> Model
 endTouch touches model =
     case ( model.gesture, touches.remaining ) of
-        ( TouchGesture (SingleTouch mode gesture), [] ) ->
+        ( TouchGesture (SingleTouch contact), [] ) ->
             let
                 moved : Model
                 moved =
                     case touches.released of
                         [ point ] ->
                             model
-                                |> setGesture (MouseGesture gesture)
-                                |> drag mode point
+                                |> setGesture (MouseGesture contact.pointer)
+                                |> drag contact.mode point
 
                         _ ->
-                            model |> setGesture (MouseGesture gesture)
+                            model |> setGesture (MouseGesture contact.pointer)
             in
             finish moved
 
@@ -497,7 +532,7 @@ endTouch touches model =
 ----------------------------------------------------------------
 
 
-{-| Route tracing keeps the camera fixed while retaining click suppression.
+{-| Mouse route tracing retains click suppression while keeping the camera fixed.
 -}
 update : DragMode -> Msg -> Model -> Model
 update dragMode msg model =

@@ -366,6 +366,14 @@ fn frontend_document(index: &Path, request: &actix_web::HttpRequest) -> HttpResp
     }
 }
 
+fn accepts_html(request: &actix_web::HttpRequest) -> bool {
+    Accept::parse(request).is_ok_and(|accept| {
+        accept
+            .iter()
+            .any(|item| item.item.essence_str() == "text/html" && item.quality > Quality::ZERO)
+    })
+}
+
 // Existing files take priority. Elm owns all remaining player-page routes.
 fn player_frontend(frontend: &Path) -> Files {
     let index = frontend.join("index.html");
@@ -380,12 +388,7 @@ fn player_frontend(frontend: &Path) -> Files {
                         .iter()
                         .any(|prefix| path.starts_with(prefix));
                 let api_path = path.starts_with("/graphql");
-                let accepts_html = Accept::parse(&request).is_ok_and(|accept| {
-                    accept.iter().any(|item| {
-                        item.item.essence_str() == "text/html" && item.quality > Quality::ZERO
-                    })
-                });
-                let response = if accepts_html && !asset_path && !api_path {
+                let response = if accepts_html(request.request()) && !asset_path && !api_path {
                     frontend_document(&index, request.request())
                 } else {
                     HttpResponse::NotFound().finish()

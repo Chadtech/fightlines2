@@ -67,7 +67,11 @@ imagePaths =
     List.map path [ "red", "blue" ]
 
 
-toSvg : { elapsed : Float, figureIndex : Int } -> CombatAttack.Attack -> Appearance -> Svg msg
+toSvg :
+    CombatAttack.FigureClock
+    -> CombatAttack.Attack
+    -> Appearance
+    -> Svg msg
 toSvg clock attack unit =
     let
         frame : Int

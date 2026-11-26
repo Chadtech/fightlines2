@@ -1,5 +1,6 @@
 module Game.View.CombatAttack exposing
     ( Attack(..)
+    , FigureClock
     , anticipationMs
     , endsAt
     , firingTimes
@@ -28,6 +29,15 @@ The starting time belongs to the formation; each figure adds its own stagger.
 type Attack
     = NotAttacking
     | Attacking { startsAt : Float }
+
+
+{-| Each figure uses the same elapsed theater time in milliseconds. Its index
+in the formation selects its animation timing and can select its pose.
+-}
+type alias FigureClock =
+    { elapsed : Float
+    , figureIndex : Int
+    }
 
 
 anticipationMs : Float
@@ -152,7 +162,7 @@ amazonTankPath team =
 
 
 toSvg :
-    { elapsed : Float, figureIndex : Int }
+    FigureClock
     -> Maybe ArmyStyle
     -> Attack
     -> Appearance

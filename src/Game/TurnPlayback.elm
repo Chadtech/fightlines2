@@ -12,6 +12,7 @@ module Game.TurnPlayback exposing
     , Panel
     , Playback
     , Presentation(..)
+    , TargetHit
     , acknowledgeLoss
     , activeEncounter
     , cameraPositions
@@ -125,15 +126,21 @@ type Encounter
 
 {-| One landing scene combines target and building damage while retaining every
 observed firing participant. Concealed origins have no entry in attackers.
-The target retains the full health change, and targetHits retains each shell's
-transition in presentation order.
+The target retains the full health change. Target hits retain each shell's
+transition and observed shooter in presentation order.
 -}
 type alias ImpactEncounter =
     { destination : Coordinate
     , attackers : List IndirectImpact.Attacker
     , target : Maybe IndirectImpact.Target
-    , targetHits : List CombatHealth
+    , targetHits : List TargetHit
     , building : Maybe IndirectImpact.BuildingImpact
+    }
+
+
+type alias TargetHit =
+    { health : CombatHealth
+    , attackerId : Maybe UnitId
     }
 
 
@@ -740,9 +747,17 @@ mergeLanding impact landings =
         attackers =
             impact.attacker |> Maybe.map List.singleton |> Maybe.withDefault []
 
-        targetHits : List CombatHealth
+        targetHits : List TargetHit
         targetHits =
-            impact.target |> Maybe.map (.health >> List.singleton) |> Maybe.withDefault []
+            case impact.target of
+                Just target ->
+                    [ { health = target.health
+                      , attackerId = Maybe.map (.unit >> .id) impact.attacker
+                      }
+                    ]
+
+                Nothing ->
+                    []
 
         sameTile : ImpactEncounter -> Bool
         sameTile existing =
@@ -756,12 +771,12 @@ mergeLanding impact landings =
             , -health.after.current
             )
 
-        mergedTargetHits : ImpactEncounter -> List CombatHealth
+        mergedTargetHits : ImpactEncounter -> List TargetHit
         mergedTargetHits existing =
             case ( existing.target, impact.target ) of
                 ( Just earlier, Just later ) ->
                     if earlier.unit.id == later.unit.id then
-                        List.sortBy hitOrder (existing.targetHits ++ targetHits)
+                        List.sortBy (.health >> hitOrder) (existing.targetHits ++ targetHits)
 
                     else
                         existing.targetHits

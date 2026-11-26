@@ -466,6 +466,7 @@ checks lobbyId friendlyId enemyId shared =
                             Just
                                 { origin = { x = 0, y = 0 }
                                 , camera = viewport
+                                , mobileRailInset = 0
                                 }
                     }
                         |> GamePage.setUnits

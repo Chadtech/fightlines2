@@ -95,6 +95,13 @@ pub struct GameSnapshot {
     visible_tiles: Vec<Coordinate>,
 }
 
+/// The authorized snapshot and chat history used to enter a live game.
+#[derive(GraphQLObject)]
+pub struct GameEntry {
+    snapshot: GameSnapshot,
+    messages: Vec<ChatMessage>,
+}
+
 /// Public roster entry; `is_you` compares the player with the requesting session.
 /// Session credentials are never included in this response.
 #[derive(GraphQLObject)]
@@ -810,9 +817,27 @@ impl GameSnapshot {
 }
 
 pub fn get(context: &Context, id: LobbyId) -> FieldResult<GameSnapshot> {
-    let entry = context.store.entry(&id)?.ok_or_else(|| {
-        FieldError::from("This lobby no longer exists. Create a new lobby from the home page.")
-    })?;
+    read_game(context, id, Game::view)?.ok_or_else(|| "this game no longer exists.".into())
+}
+
+pub fn entry(context: &Context, id: LobbyId) -> FieldResult<Option<GameEntry>> {
+    read_game(context, id, |game, session| {
+        let snapshot = game.view(session)?;
+        Ok(GameEntry {
+            snapshot,
+            messages: game.chat_messages(0),
+        })
+    })
+}
+
+fn read_game<T>(
+    context: &Context,
+    id: LobbyId,
+    project: impl FnOnce(&Game, Option<&SessionToken>) -> FieldResult<T>,
+) -> FieldResult<Option<T>> {
+    let Some(entry) = context.store.entry(&id)? else {
+        return Ok(None);
+    };
     let mut entry = entry.lock().map_err(|_| {
         tracing::error!(
             event = "server_state_lock_unavailable",
@@ -822,12 +847,12 @@ pub fn get(context: &Context, id: LobbyId) -> FieldResult<GameSnapshot> {
         server_log::internal_error("The server state is unavailable.")
     })?;
     let game = match &mut *entry {
-        GameRegistry::Closed => return error("this game no longer exists."),
+        GameRegistry::Closed => return Ok(None),
         GameRegistry::Lobby(_) => return error("The host has not started the game yet."),
         GameRegistry::Game(game) => game,
     };
     game.expire_inactive(Instant::now())?;
-    game.view(context.identity().as_ref())
+    project(game, context.identity().as_ref()).map(Some)
 }
 
 pub fn require_player_view(context: &Context, id: &LobbyId) -> FieldResult<()> {

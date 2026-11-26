@@ -3,14 +3,9 @@
 ## doing now
 
 ## Bugs
-- Choosing to unload fuel drum when I land on a supply depot seems to preclude picking up supply crates
-- Depot and fortress health bar is not very visible
-- Number of shots on trench should match the number of hits
-- No visual feedback on where a crate will be dropped from truck on game board
-- When a game doesn't exist the error is "this conversation doesn't exist". Kind of confusing.
-- Why didn't my tank fire back in learned-ai-test-7?
 
 ## Immediately
+- multiple forest, hill, and mountain tiles so that they can blend into each other when side by side
 - invite match makers to play against ai
 - Frontend AI engine
 - Tutorial missions

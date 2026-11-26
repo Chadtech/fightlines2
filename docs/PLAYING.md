@@ -145,11 +145,12 @@ by urgency, travel distance, and the time a ride would save. Supplies can go to
 infantry, field guns, tanks, or other trucks; fuel can go to either vehicle kind.
 Urgent shortages outrank preparing an escort for a healthy tank, and trucks avoid
 duplicating an assigned job. Trucks collect freight, return for more when empty,
-and replenish adjacent units through the normal resource rules. They can carry
-infantry and field guns toward supply points or fights, share useful rides, mix
-passengers with freight, and choose separate legal unload squares. Infantry can
-prepare an ambush after unloading; field guns act on the following turn. Transports
-avoid known enemy firing ranges and can unload early when threatened or immobile.
+and replenish adjacent friendly units through the normal resource rules. They
+can carry infantry and field guns toward supply points or fights, share useful
+rides, mix passengers with freight, and choose separate legal unload squares.
+Infantry can prepare an ambush after unloading; field guns act on the following
+turn. Transports avoid known enemy firing ranges and can unload early when
+threatened or immobile.
 Vehicles reserve fuel to reach a depot,
 ground fuel, or a planned fuel-truck rendezvous; low-fuel tanks seek the nearest
 reachable refill instead of always returning to base. This planning cannot
@@ -248,6 +249,8 @@ Plus/minus zoom without requiring battlefield focus; Home resets the view while 
 On a phone, drag with one finger to pan or use two fingers to pan and zoom.
 After choosing **move** or **attack move**, drag one finger along the route and
 lift it on a reachable destination, or tap a highlighted destination directly.
+Hold your drag near the edge of the visible map to pan and reveal more tiles
+at the same zoom.
 For **attack move**, choose the final facing after setting the route.
 In the phone layout, portrait shows a rotate prompt. In landscape, the
 selected unit opens a scrollable rail on the right over the full-width map.
@@ -458,13 +461,13 @@ burgundy badge with an ivory skull; selecting the unit shows how many turns rema
 to resupply. Enemy resource warnings and countdowns remain concealed.
 
 Supply depots start with 768 supplies, enough to fill three 256-supply crates.
-At the end of each turn, after movement, transport, and combat, depots and ground
-crates automatically replenish living units on their square or one cardinally
-adjacent square, regardless of player. Crates remain neutral when carried and supply either player,
-including the truck and its passengers. Replenishment has no per-turn transfer
-limit: sources deliver until nearby units reach their provision capacity or stock
-runs out. Distribution proceeds one supply at a time through
-recipients in stable ID order, rotating the first recipient each turn.
+At the end of each turn, after movement, transport, and combat, supply sources
+automatically replenish living units on their square or one cardinally adjacent
+square. Depots and ground crates supply either side. Carried crates supply the
+truck, its passengers, and adjacent units on the truck's side. Sources deliver
+until eligible units reach their provision capacity or stock runs out.
+Distribution proceeds one supply at a time through recipients in stable ID
+order, rotating the first recipient each turn.
 Replenishment happens before upkeep, so supplies arriving this turn can avert
 exhaustion. They cannot fund movement or firing earlier in that turn.
 Combat deaths cannot be rescued. Supply sources never refill one another;
@@ -475,16 +478,18 @@ dialog asking how many crates to load, with compact **none**, **1**, and **2**
 buttons for the available loads. The depot stock appears above the choices;
 quantities and two cargo fill bars sit below each numbered button. Partial
 loads fill only part of a bar. Unavailable counts are omitted.
-Choosing none or dismissing the dialog keeps the move without loading. Holding on
-a depot also offers this choice. Trucks with no free cargo berths skip the loading
+Choosing **none** keeps the planned move and unloads. Holding on a depot also
+offers this choice. Trucks with no free cargo berths skip the loading
 dialog and keep their saved orders. Saving a truck move or hold on visible ground
 freight with a free cargo berth opens a **pick up supply crate** or **pick up fuel drums**
 dialog. Choose **pick up** to collect it when the turn resolves, or **leave on ground**
 to keep the route without collecting it. Escape also leaves it on the ground.
 Either player can collect neutral freight, and its remaining stock is preserved.
 Full trucks leave the freight on the ground.
-Passenger unloads free berths for freight loading in the same turn. If an exit is
-blocked, only freight that fits alongside passengers still aboard is loaded.
+Passenger unloads free berths for freight loading in the same turn. A truck can
+also unload fuel drums beside a supply depot and load supply crates in that turn.
+If an exit is blocked, the truck loads only what fits alongside the cargo still
+aboard.
 Loading is always explicit and shares cargo capacity with passengers. Each
 crate takes up to 256 supplies from the depot; the last crate may be partially
 filled. Moving or holding a loaded truck opens the shared **unload** checklist.
@@ -492,11 +497,16 @@ Select passengers, crates, or both, then choose their adjacent squares on the ma
 Cargo choices are disabled when the selected cargo cannot all be placed. Passengers
 need distinct free squares and sufficient supplies; crates may share squares with
 allied units and passenger exits, but not other crates or enemies.
-The inspector shows crate stock. Gold dotted squares mark planned crate exits. Loading and crate
-unloading cannot be combined in one turn. Revoke the truck order to clear the
-whole plan. A blocked truck or a crate exit occupied by an enemy or another crate
-leaves cargo aboard; competing loaders alternate player priority by turn and may receive less than planned
-when depot stock runs out. Passing a depot never automatically loads cargo.
+The inspector shows freight stock. Gold square outlines with a supply crate or
+fuel drum symbol mark the available exits. The symbol sits in the center, or above
+the infantry diamond on a shared square. Once chosen, the square's outline becomes
+dotted and a dotted line connects it to the truck's planned position.
+Supply crate unloading and depot loading take separate turns. Picking up ground
+freight takes a separate turn from unloading freight. Revoke the truck order to
+clear the whole plan. A blocked truck or a freight exit occupied by an enemy or
+other freight leaves cargo aboard. Competing loaders alternate player priority by
+turn and may receive less than planned when depot stock runs out. Passing a depot
+never automatically loads cargo.
 
 Click a depot to see its illustration, supply stock gauge, and terrain in the
 right panel, with depot and stock explanations behind info markers. Ground crates
@@ -740,8 +750,10 @@ finite stock, using the same rotating distribution priority as supply depots.
 Fuel depots offer a **load fuel drums** dialog with the same available-load
 choices and fuel quantities.
 Each drum stack occupies one berth and holds up to 1024 fuel, drawn from depot
-stock. Ground and carried drums refill nearby vehicles before upkeep, retain
-remaining fuel when picked up or unloaded, and disappear when empty.
+stock. Drums on the ground refill nearby vehicles from either side. Carried
+drums refill the truck and adjacent friendly vehicles. Drums refill vehicles
+before upkeep, retain remaining fuel when picked up or unloaded, and disappear
+when empty.
 Fuel depot inspectors and stock bars conceal
 quantities outside sight and show low/empty warnings like supply depots.
 

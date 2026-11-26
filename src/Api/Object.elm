@@ -157,6 +157,10 @@ type Fuel
     = Fuel
 
 
+type GameEntry
+    = GameEntry
+
+
 type GameOutcome
     = GameOutcome
 

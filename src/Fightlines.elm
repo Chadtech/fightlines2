@@ -104,7 +104,7 @@ type Msg
     | LobbyResponseReceived LobbyId LobbyPage.Location (Response LobbyPage.Flags)
     | LobbyLoadFailedMsg LobbyId LobbyLoadFailed.Msg
     | GameMsg LobbyId GamePage.Msg
-    | GameResponseReceived LobbyId (Response GamePage.Flags)
+    | GameResponseReceived LobbyId (Response (Maybe GamePage.Flags))
     | GameLoadFailedMsg LobbyId GameLoadFailed.Msg
     | ReturnHomeButtonClicked
     | HomeMsg Home.Msg
@@ -816,7 +816,7 @@ update msg page =
                 LoadingGame shared currentId origin ->
                     if id == currentId then
                         case result of
-                            Ok flags ->
+                            Ok (Just flags) ->
                                 let
                                     ( model, eff ) =
                                         GamePage.init shared origin flags
@@ -825,9 +825,26 @@ update msg page =
                                 , E.map (GameMsg id) eff
                                 )
 
+                            Ok Nothing ->
+                                ( GameLoadFailed id
+                                    (GameLoadFailed.init
+                                        shared
+                                        GameLoadFailed.GameNotFound
+                                    )
+                                , E.none
+                                )
+
                             Err error ->
                                 ( GameLoadFailed id
-                                    (GameLoadFailed.init shared id origin error)
+                                    (GameLoadFailed.init
+                                        shared
+                                        (GameLoadFailed.RequestFailed
+                                            { id = id
+                                            , origin = origin
+                                            , message = ApiRequest.errorMessage error
+                                            }
+                                        )
+                                    )
                                 , E.none
                                 )
 
