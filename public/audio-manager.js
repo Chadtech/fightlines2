@@ -62,7 +62,7 @@ function createAudioManager(reportError = () => {}, assets = createAssetLoader()
   let channelVolumes = { combat: 100, movement: 100, ambience: 100, interface: 100 };
   let volume = 0.5;
   let muted = false;
-  let resuming = null;
+  let resumeWait = null;
   let generation = 0;
 
   function report(key, error) {
@@ -94,6 +94,18 @@ function createAudioManager(reportError = () => {}, assets = createAssetLoader()
     return pending;
   }
 
+  function createResumeWait() {
+    let resolve;
+    const ready = new Promise(done => { resolve = done; });
+    function finish() {
+      clearTimeout(timeout);
+      resumeWait = null;
+      resolve();
+    }
+    const timeout = setTimeout(finish, maxDelayMs);
+    return { ready, finish };
+  }
+
   async function unlock() {
     if (document.hidden) return;
     try {
@@ -110,12 +122,13 @@ function createAudioManager(reportError = () => {}, assets = createAssetLoader()
         }
       }
       if (context.state !== "running") {
-        if (!resuming) {
-          // Called directly inside a trusted input event, before any await.
-          resuming = context.resume().finally(() => { resuming = null; });
-        }
-        await resuming;
+        // Web Audio can leave resume pending until it is allowed to start.
+        // Retry inside each trusted gesture and let playback wait only briefly.
+        resumeWait ??= createResumeWait();
+        await context.resume();
+        if (context.state !== "running") return;
       }
+      resumeWait?.finish();
       for (const [name, files] of Object.entries(sounds)) {
         const priority = ["affirm", "cancel", "confirm", "chatReceived", "chatSent", "lobbyPlayerJoined", "lobbyPlayerLeft", "matchMakingReady"].includes(name) ? 0 : 2;
         for (const file of files) load(file, priority);
@@ -152,7 +165,7 @@ function createAudioManager(reportError = () => {}, assets = createAssetLoader()
 
   async function startMovement(id, voice) {
     try {
-      if (resuming) await resuming;
+      if (resumeWait) await resumeWait.ready;
       if (context.state !== "running") return;
       const buffer = await load(movementFiles[voice.sound]);
       // A stop, navigation, hide, or newer start cancels pending decoding.
@@ -228,7 +241,7 @@ function createAudioManager(reportError = () => {}, assets = createAssetLoader()
 
   async function startInfantryFire(id, voice) {
     try {
-      if (resuming) await resuming;
+      if (resumeWait) await resumeWait.ready;
       if (context.state !== "running") return;
       const buffer = await load(infantryFireFile);
       if (firingInfantry.get(id) !== voice || document.hidden || muted || context.state !== "running") return;
@@ -333,7 +346,7 @@ function createAudioManager(reportError = () => {}, assets = createAssetLoader()
 
   async function startAmbience(environment, voice) {
     try {
-      if (resuming) await resuming;
+      if (resumeWait) await resumeWait.ready;
       if (context.state !== "running") return;
       const buffer = await load(ambienceFiles[environment]);
       if (ambientVoices.get(environment) !== voice || document.hidden || context.state !== "running") return;
@@ -482,7 +495,7 @@ function createAudioManager(reportError = () => {}, assets = createAssetLoader()
     const requestedAt = performance.now();
     const requestedGeneration = generation;
     try {
-      if (resuming) await resuming;
+      if (resumeWait) await resumeWait.ready;
       if (context.state !== "running") return;
       const buffer = await load(file);
       const now = performance.now();

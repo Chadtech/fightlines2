@@ -12,7 +12,14 @@ function assertSeconds(actual, expected, message) {
   assert.ok(Math.abs(actual - expected) < 1e-9, `${message}: expected ${expected}, received ${actual}`);
 }
 
-function boot({ loadFails = false, decodeFails = false, resumeFails = false, deferredLoad = false, firstLoadHangs = false } = {}) {
+function boot({
+  loadFails = false,
+  decodeFails = false,
+  resumeFails = false,
+  deferredLoad = false,
+  firstLoadHangs = false,
+  firstResumeStalls = false,
+} = {}) {
   const events = {};
   const documentEvents = {};
   const warnings = [];
@@ -33,10 +40,13 @@ function boot({ loadFails = false, decodeFails = false, resumeFails = false, def
       this.destination = {};
       this.currentTime = 0;
       this.decodes = 0;
+      this.resumeAttempts = 0;
       contexts.push(this);
     }
     async resume() {
+      this.resumeAttempts += 1;
       if (resumeFails) throw new Error('resume denied');
+      if (firstResumeStalls && this.resumeAttempts === 1) return new Promise(() => {});
       this.state = 'running';
     }
     createGain() {
@@ -221,6 +231,29 @@ async function main() {
     await mobile.audio.handleEvent({ play: 'affirm' });
     assert.equal(mobile.voices.length, 1, `${pointerType} ${release} unlocks playback`);
   }
+
+  const stalledResume = boot({ firstResumeStalls: true });
+  const moving = { movement: [{ unitId: 'mobile-truck', sound: 'truck' }] };
+  const touch = { isTrusted: true, pointerType: 'touch' };
+  stalledResume.events.touchend(touch);
+  const startingMovement = stalledResume.audio.handleEvent(moving);
+  stalledResume.events.pointerup(touch);
+  assert.equal(stalledResume.contexts[0].resumeAttempts, 2, 'a later tap retries a pending resume');
+  await startingMovement;
+  await stalledResume.audio.handleEvent({ play: 'affirm' });
+  assert.equal(stalledResume.voices.length, 2, 'a successful retry releases pending movement and restores cues');
+  assert.ok(stalledResume.voices.every(voice => voice.started));
+
+  const timedOutResume = boot({ firstResumeStalls: true });
+  timedOutResume.events.touchend(touch);
+  let movementSettled = false;
+  void timedOutResume.audio.handleEvent(moving).then(() => { movementSettled = true; });
+  await new Promise(resolve => setTimeout(resolve, 250));
+  assert.ok(movementSettled, 'a stalled resume releases pending movement after the playback deadline');
+  assert.equal(timedOutResume.voices.length, 0);
+  timedOutResume.events.pointerup(touch);
+  await timedOutResume.audio.handleEvent(moving);
+  assert.equal(timedOutResume.voices.length, 1, 'the next movement snapshot starts after audio recovers');
 
   assert.deepEqual(app.requests, [
     'audio/ui-affirm-switch-v1.ogg',
