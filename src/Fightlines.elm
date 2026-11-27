@@ -40,7 +40,6 @@ import Html.Styled as H
     exposing
         ( Html
         )
-import Html.Styled.Attributes as A
 import Json.Decode as Decode
 import Json.Encode as Encode
 import KeyCmd
@@ -52,7 +51,6 @@ import LocalStorage exposing (LocalStorage)
 import Ports.Js.From as FromJs
 import SessionId
 import Shared
-import Style as S
 import Subscriptions
 import Time
 import Url
@@ -564,9 +562,13 @@ update msg page =
                     page |> E.withOut
 
                 Err error ->
-                    page
-                        |> mapShared (Shared.addError (Just (Error.AnalyticsRecordingFailed error)))
-                        |> E.withOut
+                    if ApiRequest.isSessionGone error then
+                        E.withOut page
+
+                    else
+                        page
+                            |> mapShared (Shared.addError (Just (Error.AnalyticsRecordingFailed error)))
+                            |> E.withOut
 
         DeploymentPollTimerElapsed _ ->
             ( page, E.request DeploymentStatusReceived Deployment.load )

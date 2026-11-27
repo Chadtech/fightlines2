@@ -33,6 +33,13 @@ use std::{
     time::Instant,
 };
 
+pub fn session_not_found(message: &str) -> FieldError {
+    FieldError::new(
+        message,
+        juniper::graphql_value!({ "code": "SESSION_NOT_FOUND" }),
+    )
+}
+
 #[derive(Debug)]
 pub enum DevelopmentError {
     InvalidName,

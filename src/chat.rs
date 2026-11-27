@@ -8,7 +8,7 @@ use crate::{
     server_log,
     session_token::SessionToken,
     storage_budget,
-    store::GameRegistry,
+    store::{self, GameRegistry},
 };
 use juniper::{FieldResult, GraphQLInputObject, GraphQLObject};
 use serde::{Deserialize, Serialize};
@@ -253,10 +253,10 @@ pub fn messages(context: &Context, id: LobbyId, after: i32) -> FieldResult<Vec<C
     let entry = context
         .store
         .entry(&id)?
-        .ok_or("this conversation no longer exists.")?;
+        .ok_or_else(conversation_not_found)?;
     let entry = entry.lock().map_err(|_| unavailable())?;
     Ok(match &*entry {
-        GameRegistry::Closed => return Err("this conversation no longer exists.".into()),
+        GameRegistry::Closed => return Err(conversation_not_found()),
         GameRegistry::Lobby(lobby) => lobby.chat_messages(after),
         GameRegistry::Game(game) => game.chat_messages(after),
     })
@@ -268,7 +268,7 @@ pub fn send(context: &Context, input: SendChatInput) -> FieldResult<ChatMessage>
     let entry = context
         .store
         .entry(&id)?
-        .ok_or("this conversation no longer exists.")?;
+        .ok_or_else(conversation_not_found)?;
     let session = match context.identity() {
         Some(session) => session,
         None => {
@@ -281,7 +281,7 @@ pub fn send(context: &Context, input: SendChatInput) -> FieldResult<ChatMessage>
     };
     let mut entry = entry.lock().map_err(|_| unavailable())?;
     match &mut *entry {
-        GameRegistry::Closed => Err("this conversation no longer exists.".into()),
+        GameRegistry::Closed => Err(conversation_not_found()),
         GameRegistry::Lobby(lobby) => lobby.send_chat(context, session, draft),
         GameRegistry::Game(game) => game.send_chat(session, draft),
     }
@@ -293,6 +293,10 @@ pub fn recording_error(error: std::io::Error) -> juniper::FieldError {
     }
     tracing::error!(event = "chat_record_failed", error = %error, "could not record chat");
     server_log::internal_error("message not sent. please try again.")
+}
+
+fn conversation_not_found() -> juniper::FieldError {
+    store::session_not_found("this conversation no longer exists.")
 }
 
 fn unavailable() -> juniper::FieldError {

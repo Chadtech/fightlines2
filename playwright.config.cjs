@@ -4,7 +4,9 @@ const desktopUrl = 'http://127.0.0.1:4187';
 const mobileUrl = 'http://127.0.0.1:4188';
 const mobileInteractionUrl = 'http://127.0.0.1:4189';
 const laptopUrl = 'http://127.0.0.1:4190';
+const mobileGameSessionUrl = 'http://127.0.0.1:4191';
 const mobileInteraction = /@mobile-interaction/;
+const mobileGameSession = /@mobile-game-session/;
 const mobileLandscape = { viewport: { width: 852, height: 393 }, isMobile: true, hasTouch: true };
 const serverOptions = {
   reuseExistingServer: false,
@@ -52,8 +54,9 @@ module.exports = defineConfig({
   projects: [
     { name: 'desktop', testMatch: '**/desktop.spec.cjs', use: { viewport: { width: 1440, height: 900 } } },
     { name: 'laptop', testMatch: '**/desktop.spec.cjs', use: { viewport: { width: 1280, height: 800 }, baseURL: laptopUrl } },
-    { name: 'mobile-landscape', testMatch: '**/mobile.spec.cjs', grepInvert: mobileInteraction, use: { ...mobileLandscape, baseURL: mobileUrl } },
+    { name: 'mobile-landscape', testMatch: '**/mobile.spec.cjs', grepInvert: [mobileInteraction, mobileGameSession], use: { ...mobileLandscape, baseURL: mobileUrl } },
     { name: 'mobile-interaction', testMatch: '**/mobile.spec.cjs', grep: mobileInteraction, use: { ...mobileLandscape, baseURL: mobileInteractionUrl } },
+    { name: 'mobile-game-session', testMatch: '**/mobile.spec.cjs', grep: mobileGameSession, use: { ...mobileLandscape, baseURL: mobileGameSessionUrl } },
     { name: 'mobile-portrait', testMatch: '**/mobile-portrait.spec.cjs', use: { baseURL: mobileUrl, viewport: { width: 393, height: 852 }, isMobile: true, hasTouch: true } },
   ],
   // Build once, then give each test group its own lobby creation budget.
@@ -77,6 +80,11 @@ module.exports = defineConfig({
       ...serverOptions,
       command: 'node tests/visual/server.cjs 4190',
       url: laptopUrl,
+    },
+    {
+      ...serverOptions,
+      command: 'node tests/visual/server.cjs 4191',
+      url: mobileGameSessionUrl,
     },
   ],
 });

@@ -3,6 +3,7 @@ port module Fightlines.Checks.MobileBattlefield exposing (main)
 import Api.Enum.AmbushShape as AmbushShape
 import Api.Enum.Direction as Direction
 import Api.Enum.Entrenchment as Entrenchment
+import Api.Enum.InactivityRenewalReason as RenewalReason
 import Api.Enum.MapTheme as MapTheme
 import Api.Enum.PlayerNumber as PlayerNumber
 import Api.Enum.SpriteFacing as SpriteFacing
@@ -212,11 +213,44 @@ checks lobbyId friendlyId enemyId shared =
 
         awaitingActivity : GamePage.Model
         awaitingActivity =
-            { ready | inactivity = Inactivity.init shared.now (Inactivity.Enabled (Just 30)) }
+            step
+                (GamePage.PollStatusResponseReceived 0
+                    (Ok
+                        { inactivity = Inactivity.Enabled (Just 30)
+                        , number = 1
+                        , outcome = Nothing
+                        , submitted = False
+                        , opponentSubmitted = False
+                        }
+                    )
+                )
+                ready
 
         leavesInactivityAlone : GamePage.Msg -> Bool
         leavesInactivityAlone msg =
-            (step msg awaitingActivity).inactivity == awaitingActivity.inactivity
+            (step msg awaitingActivity).session == awaitingActivity.session
+
+        acceptsActivityReport : GamePage.Model -> Bool
+        acceptsActivityReport model =
+            let
+                response : GamePage.Msg
+                response =
+                    GamePage.InactivityRenewalResponseReceived
+                        { sequence = 1
+                        , turnNumber = 1
+                        , reason = RenewalReason.UserInteraction
+                        }
+                        (Ok
+                            { inactivity = Inactivity.Enabled Nothing
+                            , number = 1
+                            , outcome = Nothing
+                            , submitted = False
+                            , opponentSubmitted = False
+                            }
+                        )
+            in
+            (Maybe.map Dialog.htmlId (GamePage.dialog model) == Just "game-inactivity-warning")
+                && (GamePage.dialog (step response model) == Nothing)
 
         afterWarningAcknowledgment : GamePage.Model
         afterWarningAcknowledgment =
@@ -753,13 +787,13 @@ checks lobbyId friendlyId enemyId shared =
                 ]
             )
         , expect "selecting a unit renews activity during a warning"
-            (Inactivity.pending (select friendlyId awaitingActivity).inactivity)
+            (acceptsActivityReport (select friendlyId awaitingActivity))
         , expect "typing in chat renews activity during a warning"
-            (Inactivity.pending
-                (step (GamePage.ChatMsg (ChatView.TextChanged "hi")) awaitingActivity).inactivity
+            (acceptsActivityReport
+                (step (GamePage.ChatMsg (ChatView.TextChanged "hi")) awaitingActivity)
             )
         , expect "acknowledging the warning renews activity"
-            (Inactivity.pending afterWarningAcknowledgment.inactivity)
+            (acceptsActivityReport afterWarningAcknowledgment)
         , expect "direct submission retains the missing-orders warning" warnedBeforeSubmission
         , expect "opening an unload checklist queues the passenger rule error without a checkbox event"
             ((Maybe.map Dialog.htmlId (GamePage.dialog unloadWithMissingRule) == Just "unload-passengers")

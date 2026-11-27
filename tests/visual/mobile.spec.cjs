@@ -2,6 +2,7 @@ const { test, expect, openGame, createGame, graphql, snapshot } = require('./hel
 const { checkUnloadedInfantry } = require('./unloaded-infantry.cjs');
 
 const interaction = { tag: '@mobile-interaction' };
+const gameSession = { tag: '@mobile-game-session' };
 
 test('the header identifies each player’s opponent on desktop and mobile', interaction, async ({ page, browser, baseURL }) => {
   const hostName = 's'.repeat(40);
@@ -620,6 +621,127 @@ test('game over opens with the result, report, and actions visible in landscape'
   await returnButton.tap();
   await expect(dialog).toHaveCount(0);
 });
+
+test('home from a finished game leaves without checking status or surrendering', gameSession, async ({ page }) => {
+  await openGame(page);
+  const id = JSON.stringify(page.url().split('/').pop());
+  await graphql(page, `mutation { resignGame(id: ${id}) { id } }`);
+  const result = page.getByRole('dialog', { name: 'game over', exact: true });
+  await result.getByRole('button', { name: 'return to battlefield' }).tap();
+
+  const requests = [];
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/graphql') {
+      requests.push(request.postDataJSON()?.query ?? '');
+    }
+  });
+  await page.getByRole('button', { name: 'menu', exact: true }).tap();
+  await page.getByRole('button', { name: 'home', exact: true }).tap();
+  await expect(page.getByRole('button', { name: 'create a lobby' })).toBeVisible();
+  expect(requests.some(query => /\b(game|resignGame)\s*\(/.test(query))).toBe(false);
+});
+
+const retiredGameTest = test.extend({
+  expectedHttpError: {
+    matches: response =>
+      response.status() === 410 && new URL(response.url()).pathname === '/graphql',
+  },
+});
+
+retiredGameTest('home succeeds when the session retires during surrender', gameSession, async ({ page }) => {
+  await openGame(page);
+  await page.route('**/graphql', route => {
+    const query = route.request().postDataJSON()?.query ?? '';
+    return /\bresignGame\s*\(/.test(query) ? route.fulfill({ status: 410 }) : route.continue();
+  });
+  await page.getByRole('button', { name: 'menu', exact: true }).tap();
+  await page.getByRole('button', { name: 'home', exact: true }).tap();
+  await page.getByRole('button', { name: 'surrender and go home', exact: true }).tap();
+  await expect(page.getByRole('button', { name: 'create a lobby' })).toBeVisible();
+});
+
+retiredGameTest('an initial game load failure still offers retry', gameSession, async ({ page }) => {
+  await openGame(page);
+  await page.route('**/graphql', route => {
+    const query = route.request().postDataJSON()?.query ?? '';
+    return /\bgameEntry\s*\(/.test(query) ? route.fulfill({ status: 410 }) : route.continue();
+  });
+  await page.reload();
+
+  await expect(page.getByText('game unavailable', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'retry', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'return home', exact: true })).toBeVisible();
+});
+
+for (const expired of ['retired release', 'missing session']) {
+  retiredGameTest(`the battlefield stays inspectable after a ${expired}`, gameSession, async ({ page }) => {
+    await page.clock.install();
+    await openGame(page);
+    const gameUrl = page.url();
+    const id = JSON.stringify(gameUrl.split('/').pop());
+    const battlefield = page.getByRole('group', { name: 'battlefield', exact: true });
+    const panel = page.getByRole('complementary', { name: 'selection panel' });
+    const finished = expired === 'missing session';
+    if (finished) {
+      await graphql(page, `mutation { resignGame(id: ${id}) { id } }`);
+      const result = page.getByRole('dialog', { name: 'game over', exact: true });
+      await result.getByRole('button', { name: 'return to battlefield' }).tap();
+    }
+
+    const chat = page.getByRole('button', { name: 'chat', exact: true });
+    await chat.tap();
+    const transcript = page.getByRole('dialog', { name: 'chat', exact: true });
+    await transcript.getByRole('textbox', { name: 'chat message' }).fill('final positions');
+    await transcript.getByRole('button', { name: 'send', exact: true }).tap();
+    await expect(page.getByText('commander: final positions')).toBeVisible();
+
+    const tank = battlefield.getByRole('button', { name: /tank 11$/ });
+    await tank.tap();
+    await expect(panel).toBeVisible();
+    let requests = 0;
+    await page.route('**/graphql', route => {
+      const query = route.request().postDataJSON()?.query ?? '';
+      if (!/\b(game|chat)\s*\(/.test(query)) return route.continue();
+      requests++;
+      if (expired === 'retired release') return route.fulfill({ status: 410 });
+      return route.fulfill({
+        json: { errors: [{
+          message: 'this session no longer exists.',
+          extensions: { code: 'SESSION_NOT_FOUND' },
+        }] },
+      });
+    });
+
+    await expect.poll(() => requests).toBeGreaterThan(0);
+    const status = page.getByRole('button', {
+      name: finished ? 'game over' : 'game unavailable',
+      exact: true,
+    });
+    await expect(status).toBeDisabled();
+    const requestsAfterExpiration = requests;
+    await page.clock.runFor(3000);
+    expect(requests).toBe(requestsAfterExpiration);
+    await expect(page).toHaveURL(gameUrl);
+    await expect(battlefield).toBeVisible();
+    await expect(panel).toBeVisible();
+    await expect(page.getByRole('region', { name: 'unit orders' })).toHaveCount(0);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByRole('alert')).toHaveCount(0);
+
+    await panel.getByRole('button', { name: 'close', exact: true }).tap();
+    await expect(panel).toBeHidden();
+    await tank.tap();
+    await expect(panel).toBeVisible();
+    await chat.tap();
+    await expect(transcript.getByText('commander: final positions')).toBeVisible();
+    await expect(transcript.getByRole('textbox')).toHaveCount(0);
+    await transcript.getByRole('button', { name: 'close', exact: true }).tap();
+
+    await page.getByRole('button', { name: 'menu', exact: true }).tap();
+    await page.getByRole('button', { name: 'home', exact: true }).tap();
+    await expect(page.getByRole('button', { name: 'create a lobby' })).toBeVisible();
+  });
+}
 
 test('game over offers another match after entering through matchmaking', interaction, async ({ page, browser, baseURL }) => {
   const opponent = await browser.newContext({ baseURL });

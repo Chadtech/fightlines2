@@ -46,9 +46,11 @@ Choose **surrender** in the desktop bottom controls or at the left of the mobile
 header to concede, including after submitting orders. Confirm with **surrender**,
 or choose **keep fighting** to return to the battlefield. If you concede, your
 opponent wins and both players see the game-over card.
-Choose **home** in the menu to return to the home screen. In an ongoing game,
-this surrenders first and navigates only after the request succeeds. Finished games
-return home immediately.
+Choose **home** in the menu to return to the home screen. If the game is
+still ongoing, confirm with **surrender and go home**. Finished games return
+home without a surrender prompt. After a game ends, you can keep inspecting
+the final battlefield in the open tab, even after the server removes the
+session.
 
 In production, games against human or AI opponents end if a human player stops
 interacting for two minutes and then lets a 60-second warning expire. Only the

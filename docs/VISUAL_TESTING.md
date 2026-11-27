@@ -25,9 +25,9 @@ explicit setup step, not an implicit download during checks.
 
 Each invocation rebuilds the frontend and debug server once. It starts isolated
 servers on `127.0.0.1:4187` for desktop, `127.0.0.1:4188` for mobile visual
-tests, `127.0.0.1:4189` for tagged mobile interaction tests, and
-`127.0.0.1:4190` for laptop. Each group
-has an independent lobby-creation budget. The servers exit after the run.
+tests, `127.0.0.1:4189` for tagged mobile interaction tests, `127.0.0.1:4190`
+for laptop, and `127.0.0.1:4191` for tagged mobile game-session tests. Each
+server has an independent lobby-creation budget. The servers exit after the run.
 The suite fails if any of these ports is occupied. Run one visual
 invocation at a time. Do not build the same checkout concurrently from another
 terminal.

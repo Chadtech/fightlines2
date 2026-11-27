@@ -3,6 +3,9 @@
 ## doing now
 
 ## Bugs
+- The game was over and I hit "home" but it asked me if I want to surrender and go home
+- I hit "surrender and go home" and I got an error message saying "server returned http 410, your surrender has not been confirmed"
+- I let the game expire and then I came back and saw an error message but I had to close through like 3 error messages
 
 ## Immediately
 - Frontend AI engine

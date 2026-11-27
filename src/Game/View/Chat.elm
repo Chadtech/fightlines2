@@ -10,6 +10,7 @@ module Game.View.Chat exposing
     , notification
     , openKeyDecoder
     , overlay
+    , readOnlyDialog
     )
 
 import Api.Enum.PlayerNumber as PlayerNumber
@@ -141,6 +142,21 @@ dialog layout model composer =
         |> Dialog.form
         |> Dialog.onOpened DialogOpened
         |> Dialog.withOverlay errorOverlay
+
+
+readOnlyDialog : Chat.Model -> Dialog Msg
+readOnlyDialog model =
+    Dialog.make dialogHtmlId
+        "chat"
+        CloseClicked
+        [ transcript FillingTranscript
+            { onScroll = Just HistoryScrolled }
+            model.messages
+        , Button.secondary "close" CloseClicked
+            |> Button.toHtml
+        ]
+        |> Dialog.form
+        |> Dialog.onOpened DialogOpened
 
 
 lobbyPanel : Chat.Model -> Html Msg

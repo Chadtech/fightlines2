@@ -39,6 +39,7 @@ import Audio
 import Browser.Dom
 import Browser.Events
 import Css exposing (Style)
+import Deployment
 import Effect as E
     exposing
         ( Eff
@@ -197,8 +198,7 @@ type alias PlaybackAudio =
 
 
 type alias Model =
-    { inactivity : Inactivity.Model
-    , inactivityWakeAt : Maybe Time.Posix
+    { session : GameSession
     , currentTurn : CurrentTurn.Model
     , feedback : Feedback.Draft
     , chat : Chat.Model
@@ -222,7 +222,6 @@ type alias Model =
     , navigation : BattlefieldNavigation.Model
     , battlefieldViewport : Maybe BattlefieldViewport
     , frame : AnimationFrame.Frame
-    , resigning : Bool
     , menu : Menu
     , inspectionHelp : Maybe InspectionHelp.Help
     , unitStats : List UnitStats
@@ -284,6 +283,21 @@ type Menu
     | FeedbackMenu
     | AboutMenu
     | SettingsMenu Settings.Tab
+
+
+{-| The cached battlefield can outlive its server session. Only the available
+session carries the inactivity timer and pending resignation.
+-}
+type GameSession
+    = SessionAvailable AvailableSession
+    | SessionUnavailable
+
+
+type alias AvailableSession =
+    { inactivity : Inactivity.Model
+    , inactivityWakeAt : Maybe Time.Posix
+    , resigning : Maybe ResignationDestination
+    }
 
 
 type alias RotationSelection =
@@ -384,7 +398,7 @@ type Msg
     | RequestErrorDismissed
     | SubmitResponseReceived Int (ApiRequest.Response Snapshot)
     | CurrentTurnMsg CurrentTurn.Msg
-    | ResignResponseReceived ResignationDestination (ApiRequest.Response Snapshot)
+    | ResignResponseReceived (ApiRequest.Response Snapshot)
     | PollStatusResponseReceived Int (ApiRequest.Response PollStatus)
     | PollResponseReceived (ApiRequest.Response Snapshot)
 
@@ -441,8 +455,12 @@ init shared origin flags =
 
         model : Model
         model =
-            { inactivity = Inactivity.init shared.now flags.snapshot.inactivity
-            , inactivityWakeAt = Nothing
+            { session =
+                SessionAvailable
+                    { inactivity = Inactivity.init shared.now flags.snapshot.inactivity
+                    , inactivityWakeAt = Nothing
+                    , resigning = Nothing
+                    }
             , currentTurn = CurrentTurn.init (turnObservation flags.snapshot)
             , chat = Chat.initGame flags.messages
             , shared =
@@ -478,7 +496,6 @@ init shared origin flags =
                         )
             , battlefieldViewport = Nothing
             , frame = AnimationFrame.first
-            , resigning = False
             , feedback = Feedback.init
             , menu = MenuClosed
             , inspectionHelp = Nothing
@@ -665,9 +682,52 @@ mapNavigation change model =
     setNavigation (change model.navigation) model
 
 
-setResigning : Bool -> Model -> Model
-setResigning resigning model =
-    { model | resigning = resigning }
+availableSession : Model -> Maybe AvailableSession
+availableSession model =
+    case model.session of
+        SessionAvailable session ->
+            Just session
+
+        SessionUnavailable ->
+            Nothing
+
+
+sessionIsAvailable : Model -> Bool
+sessionIsAvailable model =
+    availableSession model /= Nothing
+
+
+setAvailableSession : AvailableSession -> Model -> Model
+setAvailableSession session model =
+    { model | session = SessionAvailable session }
+
+
+mapAvailableSession :
+    (AvailableSession -> AvailableSession)
+    -> Model
+    -> Model
+mapAvailableSession change model =
+    case model.session of
+        SessionAvailable session ->
+            setAvailableSession (change session) model
+
+        SessionUnavailable ->
+            model
+
+
+pendingResignation : Model -> Maybe ResignationDestination
+pendingResignation =
+    availableSession >> Maybe.andThen .resigning
+
+
+setResigning : Maybe ResignationDestination -> Model -> Model
+setResigning resigning =
+    mapAvailableSession (\session -> { session | resigning = resigning })
+
+
+inactivityWakeAt : Model -> Maybe Time.Posix
+inactivityWakeAt =
+    availableSession >> Maybe.andThen .inactivityWakeAt
 
 
 setBattlefieldViewport : Maybe BattlefieldViewport -> Model -> Model
@@ -711,7 +771,10 @@ setSkipTurnIntroduction skip model =
 
 showTurnIntroduction : Model -> Bool
 showTurnIntroduction model =
-    (model.currentTurn.outcome /= Nothing || not model.skipTurnIntroduction)
+    (model.currentTurn.outcome
+        /= Nothing
+        || (sessionIsAvailable model && not model.skipTurnIntroduction)
+    )
         && CurrentTurn.introductionPending model.currentTurn
 
 
@@ -1005,9 +1068,13 @@ deathInFocus model =
 
 planningLocked : Model -> Bool
 planningLocked model =
-    model.currentTurn.outcome
-        /= Nothing
+    not (gameInProgress model)
         || TurnLifecycle.planningLocked model.currentTurn.phase
+
+
+gameInProgress : Model -> Bool
+gameInProgress model =
+    sessionIsAvailable model && (model.currentTurn.outcome == Nothing)
 
 
 unitsWithoutOrders : Model -> List Unit
@@ -1076,7 +1143,7 @@ canSubmitWithKeyboard model =
                         _ ->
                             True
             in
-            idleSelection && not (BattlefieldNavigation.active model.navigation)
+            idleSelection && gameInProgress model && not (BattlefieldNavigation.active model.navigation)
 
         _ ->
             False
@@ -1418,7 +1485,9 @@ applyTurnSnapshot lobbyId snapshot currentTurn model =
 reconcileActivityTurn : Int -> Model -> Model
 reconcileActivityTurn previousTurn model =
     if model.currentTurn.number > previousTurn then
-        { model | inactivity = Inactivity.nextTurn model.inactivity }
+        model
+            |> mapAvailableSession
+                (\session -> { session | inactivity = Inactivity.nextTurn session.inactivity })
 
     else
         model
@@ -1586,15 +1655,21 @@ pollRequest id =
 
 refreshTurn : LobbyId -> Model -> ( Model, Eff Msg )
 refreshTurn lobbyId model =
-    if model.currentTurn.outcome /= Nothing || model.currentTurn.refreshing then
-        model
-            |> E.withOut
+    case model.session of
+        SessionAvailable session ->
+            if (model.currentTurn.outcome /= Nothing) || model.currentTurn.refreshing then
+                E.withOut model
 
-    else
-        ( model
-            |> mapCurrentTurn (CurrentTurn.setRefreshing True)
-        , E.request (PollStatusResponseReceived (Inactivity.sequence model.inactivity)) (pollRequest lobbyId)
-        )
+            else
+                ( model
+                    |> mapCurrentTurn (CurrentTurn.setRefreshing True)
+                , E.request
+                    (PollStatusResponseReceived (Inactivity.sequence session.inactivity))
+                    (pollRequest lobbyId)
+                )
+
+        SessionUnavailable ->
+            E.withOut model
 
 
 pollStatusSelection : SelectionSet PollStatus Api.Object.GameSnapshot
@@ -1902,11 +1977,14 @@ choosingStandGround model =
             False
 
 
+canResign : Model -> Bool
+canResign model =
+    gameInProgress model && (pendingResignation model == Nothing)
+
+
 canSurrender : Model -> Bool
 canSurrender model =
-    canOpenDialog model
-        && not model.resigning
-        && (model.currentTurn.outcome == Nothing)
+    canOpenDialog model && canResign model
 
 
 requestResignation : ResignationDestination -> Model -> ( Model, Eff Msg )
@@ -1919,9 +1997,7 @@ requestResignation destination model =
                     canSurrender model
 
                 GoHome ->
-                    (model.menu == MainMenu)
-                        && not model.resigning
-                        && (model.currentTurn.outcome == Nothing)
+                    (model.menu == MainMenu) && canResign model
     in
     if canRequestResignation then
         ( model
@@ -1939,19 +2015,18 @@ requestResignation destination model =
 resignGame : LobbyId -> ResignationDestination -> Model -> ( Model, Eff Msg )
 resignGame lobbyId destination model =
     let
-        canResign : Bool
-        canResign =
+        canConfirmResignation : Bool
+        canConfirmResignation =
             (model.menu == ConfirmingResignation destination)
-                && not model.resigning
-                && (model.currentTurn.outcome == Nothing)
+                && canResign model
     in
-    if canResign then
+    if canConfirmResignation then
         ( model
-            |> setResigning True
+            |> setResigning (Just destination)
             |> setMenu MenuClosed
         , Api.Mutation.resignGame { id = LobbyId.toString lobbyId } snapshotSelection
             |> ApiRequest.mutationRequest
-            |> E.request (ResignResponseReceived destination)
+            |> E.request ResignResponseReceived
         )
 
     else
@@ -2285,17 +2360,20 @@ turnActivity model =
         submitLocked =
             planningLocked model || isChoosingUnload model || choosingDirection model
     in
-    case model.currentTurn.phase of
-        TurnLifecycle.Submitting _ ->
+    case ( model.session, model.currentTurn.phase ) of
+        ( SessionUnavailable, _ ) ->
+            TurnControls.Locked
+
+        ( SessionAvailable _, TurnLifecycle.Submitting _ ) ->
             TurnControls.Submitting
 
-        TurnLifecycle.WaitingForOpponent _ ->
+        ( SessionAvailable _, TurnLifecycle.WaitingForOpponent _ ) ->
             TurnControls.Waiting
 
-        TurnLifecycle.Playing _ ->
+        ( SessionAvailable _, TurnLifecycle.Playing _ ) ->
             TurnControls.Playing
 
-        TurnLifecycle.Planning _ ->
+        ( SessionAvailable _, TurnLifecycle.Planning _ ) ->
             if submitLocked then
                 TurnControls.Locked
 
@@ -2319,7 +2397,7 @@ applyChatUpdate chat model =
                 E.batch
                     [ chatExpiration next
                     , scrollChatHistory
-                        { mobile = isMobileView model
+                        { fullHistory = fullChatHistory model
                         , devPanelOpen = model.shared.devPanelOpen
                         }
                         chat
@@ -2332,23 +2410,28 @@ applyChatUpdate chat model =
 
 
 chatHistoryVisible : Bool -> Chat.Model -> Bool
-chatHistoryVisible mobile chat =
-    if mobile then
+chatHistoryVisible fullHistory chat =
+    if fullHistory then
         Chat.isOpen chat
 
     else
         Chat.historyVisible chat
 
 
+fullChatHistory : Model -> Bool
+fullChatHistory model =
+    isMobileView model || not (sessionIsAvailable model)
+
+
 scrollChatHistory :
-    { mobile : Bool, devPanelOpen : Bool }
+    { fullHistory : Bool, devPanelOpen : Bool }
     -> Chat.Model
     -> Eff Msg
-scrollChatHistory { mobile, devPanelOpen } chat =
+scrollChatHistory { fullHistory, devPanelOpen } chat =
     let
         canFollow : Bool
         canFollow =
-            chatHistoryVisible mobile chat
+            chatHistoryVisible fullHistory chat
                 && Chat.followsHistory chat
                 && not devPanelOpen
     in
@@ -2385,10 +2468,19 @@ resumeChatOverlay wasPaused model =
 openChat : Model -> ( Model, Eff Msg )
 openChat model =
     if canOpenDialog model then
+        let
+            focus : Eff Msg
+            focus =
+                if sessionIsAvailable model then
+                    E.focus { htmlId = ChatView.inputHtmlId } FocusCompleted
+
+                else
+                    E.none
+        in
         ( model
             |> setCombatEnterHeld False
             |> mapChat Chat.open
-        , E.focus { htmlId = ChatView.inputHtmlId } FocusCompleted
+        , focus
         )
 
     else
@@ -2398,43 +2490,54 @@ openChat model =
 
 sendChat : LobbyId -> Model -> ( Model, Eff Msg )
 sendChat lobbyId model =
-    case Chat.prepareSend model.shared.seed model.chat of
-        Just ( chat, seed, submission ) ->
-            ( model
-                |> setChat (Chat.close chat)
-                |> mapShared (Shared.setSeed seed)
-            , E.batch
-                [ E.request (ChatSendReceived submission) (Chat.sendRequest lobbyId submission)
-                , E.audio Audio.chatSent
-                , E.focus { htmlId = Battlefield.htmlId } FocusCompleted
-                ]
-            )
+    if not (sessionIsAvailable model) then
+        E.withOut model
 
-        Nothing ->
-            model
-                |> E.withOut
+    else
+        case Chat.prepareSend model.shared.seed model.chat of
+            Just ( chat, seed, submission ) ->
+                ( model
+                    |> setChat (Chat.close chat)
+                    |> mapShared (Shared.setSeed seed)
+                , E.batch
+                    [ E.request (ChatSendReceived submission) (Chat.sendRequest lobbyId submission)
+                    , E.audio Audio.chatSent
+                    , E.focus { htmlId = Battlefield.htmlId } FocusCompleted
+                    ]
+                )
+
+            Nothing ->
+                model
+                    |> E.withOut
 
 
 pollChat : LobbyId -> Model -> ( Model, Eff Msg )
 pollChat lobbyId model =
-    case Chat.beginPoll model.chat of
-        Nothing ->
-            model
-                |> E.withOut
+    if not (sessionIsAvailable model) then
+        E.withOut model
 
-        Just chat ->
-            ( model
-                |> setChat chat
-            , Chat.query lobbyId chat.cursor
-                |> ApiRequest.queryRequest
-                |> E.request ChatPollReceived
-            )
+    else
+        case Chat.beginPoll model.chat of
+            Nothing ->
+                model
+                    |> E.withOut
+
+            Just chat ->
+                ( model
+                    |> setChat chat
+                , Chat.query lobbyId chat.cursor
+                    |> ApiRequest.queryRequest
+                    |> E.request ChatPollReceived
+                )
 
 
 inactivityTimerNeeded : Model -> Bool
 inactivityTimerNeeded model =
-    case model.currentTurn.phase of
-        TurnLifecycle.WaitingForOpponent _ ->
+    case ( model.currentTurn.outcome, model.currentTurn.phase ) of
+        ( Just _, _ ) ->
+            False
+
+        ( Nothing, TurnLifecycle.WaitingForOpponent _ ) ->
             False
 
         _ ->
@@ -2453,34 +2556,43 @@ inactivityPresentation model =
         Nothing
 
 
-canRenewInactivity : Model -> Bool
-canRenewInactivity model =
-    (model.currentTurn.outcome == Nothing) && inactivityTimerNeeded model
+inactivitySession : Model -> Maybe AvailableSession
+inactivitySession model =
+    if inactivityTimerNeeded model then
+        availableSession model
+
+    else
+        Nothing
 
 
 scheduleInactivity : Time.Posix -> Int -> Model -> ( Model, Eff Msg )
 scheduleInactivity now minimumDelay model =
-    if (model.inactivityWakeAt == Nothing) && canRenewInactivity model then
-        case Inactivity.reportDelay now (inactivityPresentation model) model.inactivity of
-            Just reportDelay ->
-                let
-                    delay : Int
-                    delay =
-                        max minimumDelay reportDelay
-
-                    wakeAt : Time.Posix
-                    wakeAt =
-                        Time.millisToPosix (Time.posixToMillis now + delay)
-                in
-                ( { model | inactivityWakeAt = Just wakeAt }
-                , E.after (toFloat delay) (InactivityWakeElapsed wakeAt)
-                )
-
-            Nothing ->
+    case inactivitySession model of
+        Just session ->
+            if session.inactivityWakeAt /= Nothing then
                 E.withOut model
 
-    else
-        E.withOut model
+            else
+                case Inactivity.reportDelay now (inactivityPresentation model) session.inactivity of
+                    Just reportDelay ->
+                        let
+                            delay : Int
+                            delay =
+                                max minimumDelay reportDelay
+
+                            wakeAt : Time.Posix
+                            wakeAt =
+                                Time.millisToPosix (Time.posixToMillis now + delay)
+                        in
+                        ( setAvailableSession { session | inactivityWakeAt = Just wakeAt } model
+                        , E.after (toFloat delay) (InactivityWakeElapsed wakeAt)
+                        )
+
+                    Nothing ->
+                        E.withOut model
+
+        Nothing ->
+            E.withOut model
 
 
 renewInactivityTimer :
@@ -2489,37 +2601,40 @@ renewInactivityTimer :
     -> Model
     -> ( Model, Eff Msg )
 renewInactivityTimer lobbyId now model =
-    if canRenewInactivity model then
-        let
-            ( activity, report ) =
-                Inactivity.beginReport now
-                    { turnNumber = model.currentTurn.number
-                    , presentation = inactivityPresentation model
-                    }
-                    model.inactivity
+    case inactivitySession model of
+        Just session ->
+            let
+                ( activity, report ) =
+                    Inactivity.beginReport now
+                        { turnNumber = model.currentTurn.number
+                        , presentation = inactivityPresentation model
+                        }
+                        session.inactivity
 
-            next : Model
-            next =
-                { model | inactivity = activity }
-        in
-        case report of
-            Just request ->
-                ( { next | inactivityWakeAt = Nothing }
-                , Api.Mutation.renewInactivityTimer
-                    { id = LobbyId.toString lobbyId
-                    , turnNumber = request.turnNumber
-                    , reason = request.reason
-                    }
-                    pollStatusSelection
-                    |> ApiRequest.mutationRequest
-                    |> E.request (InactivityRenewalResponseReceived request)
-                )
+                next : AvailableSession
+                next =
+                    { session | inactivity = activity }
+            in
+            case report of
+                Just request ->
+                    ( setAvailableSession { next | inactivityWakeAt = Nothing } model
+                    , Api.Mutation.renewInactivityTimer
+                        { id = LobbyId.toString lobbyId
+                        , turnNumber = request.turnNumber
+                        , reason = request.reason
+                        }
+                        pollStatusSelection
+                        |> ApiRequest.mutationRequest
+                        |> E.request (InactivityRenewalResponseReceived request)
+                    )
 
-            Nothing ->
-                scheduleInactivity now 0 next
+                Nothing ->
+                    model
+                        |> setAvailableSession next
+                        |> scheduleInactivity now 0
 
-    else
-        model |> E.withOut
+        Nothing ->
+            E.withOut model
 
 
 
@@ -2530,6 +2645,9 @@ renewInactivityTimer lobbyId now model =
 
 {-| Record player activity, synchronize playback audio, play UI cues, and
 remeasure the workspace when the rendered layout changes.
+
+Get the repository owner's approval before changing `superUpdate`.
+
 -}
 superUpdate : LobbyId -> Msg -> Model -> ( Model, Eff Msg )
 superUpdate lobbyId msg model =
@@ -2545,6 +2663,369 @@ superUpdate lobbyId msg model =
             |> E.andThen (withPlaybackAudio model)
 
 
+handleSessionResponse :
+    Model
+    -> ApiRequest.Response value
+    -> (AvailableSession -> ApiRequest.Response value -> ( Model, Eff Msg ))
+    -> ( Model, Eff Msg )
+handleSessionResponse model result receive =
+    case model.session of
+        SessionUnavailable ->
+            E.withOut model
+
+        SessionAvailable session ->
+            case result of
+                Err error ->
+                    if ApiRequest.isSessionGone error then
+                        keepBattlefield session model
+
+                    else
+                        receive session result
+
+                Ok _ ->
+                    receive session result
+
+
+keepBattlefield : AvailableSession -> Model -> ( Model, Eff Msg )
+keepBattlefield session model =
+    let
+        menu : Menu
+        menu =
+            case model.menu of
+                ConfirmingResignation _ ->
+                    MenuClosed
+
+                other ->
+                    other
+
+        availableBoard : Model
+        availableBoard =
+            { model
+                | session = SessionUnavailable
+                , menu = menu
+                , welcomeBriefingPending = False
+            }
+                |> mapCurrentTurn
+                    (CurrentTurn.setRefreshing False
+                        >> CurrentTurn.setError Nothing
+                    )
+                |> mapChat Chat.dismissErrors
+
+        retainedBoard : Model
+        retainedBoard =
+            if gameInProgress model then
+                case currentSelection model of
+                    Just (UnitSelection selection) ->
+                        setSelection
+                            (Just (Inspecting (UnitInspection selection.id)))
+                            availableBoard
+
+                    selection ->
+                        setSelection selection availableBoard
+
+            else
+                availableBoard
+    in
+    ( retainedBoard
+    , resignationNavigation session.resigning model.shared.deployment
+    )
+
+
+resignationNavigation : Maybe ResignationDestination -> Deployment.Model -> Eff msg
+resignationNavigation destination deployment =
+    if destination == Just GoHome then
+        Route.navigate deployment Route.Home
+
+    else
+        E.none
+
+
+receiveInactivityRenewal :
+    LobbyId
+    -> Inactivity.Report
+    -> Model
+    -> AvailableSession
+    -> ApiRequest.Response PollStatus
+    -> ( Model, Eff Msg )
+receiveInactivityRenewal lobbyId report model session result =
+    case result of
+        Ok status ->
+            if report.turnNumber == model.currentTurn.number then
+                let
+                    activity : Inactivity.Model
+                    activity =
+                        Inactivity.succeeded
+                            model.shared.now
+                            report
+                            status.inactivity
+                            session.inactivity
+                in
+                model
+                    |> setAvailableSession { session | inactivity = activity }
+                    |> renewInactivityTimer lobbyId model.shared.now
+
+            else
+                E.withOut model
+
+        Err error ->
+            let
+                activity : Inactivity.Model
+                activity =
+                    Inactivity.failed
+                        report
+                        (ApiRequest.errorMessage error)
+                        session.inactivity
+            in
+            model
+                |> setAvailableSession { session | inactivity = activity }
+                |> scheduleInactivity model.shared.now 1000
+
+
+receiveChatPoll :
+    Model
+    -> ApiRequest.Response (List Chat.Message)
+    -> ( Model, Eff Msg )
+receiveChatPoll model result =
+    case result of
+        Ok messages ->
+            let
+                notification : Eff Msg
+                notification =
+                    if
+                        Chat.hasNewIncoming
+                            { known = model.chat.messages
+                            , received = messages
+                            , ownNames = [ model.matchup.you.name ]
+                            }
+                    then
+                        E.audio Audio.chatReceived
+
+                    else
+                        E.none
+            in
+            model
+                |> applyChatUpdate (Chat.receive messages model.chat)
+                |> E.and notification
+
+        Err error ->
+            model
+                |> mapChat
+                    (Chat.pollFailed (ApiRequest.errorMessage error))
+                |> E.withOut
+
+
+receiveChatSend :
+    Chat.Submission
+    -> Model
+    -> ApiRequest.Response Chat.Message
+    -> ( Model, Eff Msg )
+receiveChatSend submission model result =
+    let
+        chat : Chat.Model
+        chat =
+            Chat.sent
+                submission
+                (Result.mapError ApiRequest.errorMessage result)
+                model.chat
+
+        visibleSubmission : Bool
+        visibleSubmission =
+            case model.chat.panel of
+                Chat.Composing composer ->
+                    composer.delivery == Chat.Sending submission
+
+                _ ->
+                    False
+
+        focus : Eff Msg
+        focus =
+            if Chat.isOpen model.chat && not (Chat.isOpen chat) then
+                E.focus { htmlId = Battlefield.htmlId } FocusCompleted
+
+            else if visibleSubmission && Chat.isOpen chat then
+                E.focus { htmlId = ChatView.inputHtmlId } FocusCompleted
+
+            else
+                E.none
+    in
+    model
+        |> applyChatUpdate chat
+        |> E.and focus
+
+
+receiveResignation :
+    LobbyId
+    -> Model
+    -> AvailableSession
+    -> ApiRequest.Response Snapshot
+    -> ( Model, Eff Msg )
+receiveResignation lobbyId model session result =
+    case result of
+        Ok snapshot ->
+            model
+                |> setResigning Nothing
+                |> applyTurnSnapshot lobbyId
+                    snapshot
+                    (CurrentTurn.pollSucceeded (turnObservation snapshot) model.currentTurn)
+                |> E.and
+                    (resignationNavigation session.resigning model.shared.deployment)
+
+        Err error ->
+            let
+                requestError : CurrentTurn.RequestError
+                requestError =
+                    CurrentTurn.ResignationError
+                        (ApiRequest.errorMessage error)
+            in
+            model
+                |> setResigning Nothing
+                |> setMenu MenuClosed
+                |> mapCurrentTurn
+                    (CurrentTurn.setError (Just requestError))
+                |> E.withOut
+
+
+receiveSubmission :
+    LobbyId
+    -> Int
+    -> Model
+    -> ApiRequest.Response Snapshot
+    -> ( Model, Eff Msg )
+receiveSubmission lobbyId turnNumber model result =
+    case result of
+        Ok snapshot ->
+            model
+                |> applyTurnSnapshot
+                    lobbyId
+                    snapshot
+                    (CurrentTurn.submissionSucceeded
+                        turnNumber
+                        (turnObservation snapshot)
+                        model.currentTurn
+                    )
+
+        Err error ->
+            model
+                |> mapCurrentTurn
+                    (CurrentTurn.submissionFailed
+                        turnNumber
+                        (ApiRequest.errorMessage error)
+                    )
+                |> E.withOut
+
+
+receivePollStatus :
+    LobbyId
+    -> Int
+    -> Model
+    -> AvailableSession
+    -> ApiRequest.Response PollStatus
+    -> ( Model, Eff Msg )
+receivePollStatus lobbyId activitySequence model session result =
+    case result of
+        Ok status ->
+            let
+                currentTurn : CurrentTurn.Model
+                currentTurn =
+                    model.currentTurn
+
+                activity : Inactivity.Model
+                activity =
+                    if status.number == currentTurn.number then
+                        Inactivity.observe
+                            model.shared.now
+                            activitySequence
+                            status.inactivity
+                            session.inactivity
+
+                    else
+                        session.inactivity
+
+                observed : Model
+                observed =
+                    model
+                        |> setAvailableSession { session | inactivity = activity }
+
+                needsSnapshot : Bool
+                needsSnapshot =
+                    (currentTurn.outcome == Nothing)
+                        && ((status.outcome /= Nothing)
+                                || ((status.number > currentTurn.number)
+                                        && (playback model == Nothing)
+                                   )
+                           )
+
+                observation : CurrentTurn.Observation
+                observation =
+                    { turn =
+                        { number = status.number
+                        , outcome = status.outcome
+                        , submitted = status.submitted
+                        , opponentSubmitted = status.opponentSubmitted
+                        , resolution = currentTurn.resolution
+                        }
+                    , playbackFrames = []
+                    }
+            in
+            if needsSnapshot then
+                ( observed
+                , E.request PollResponseReceived (loadSnapshot lobbyId)
+                )
+
+            else
+                let
+                    next : Model
+                    next =
+                        observed
+                            |> mapCurrentTurn (CurrentTurn.pollSucceeded observation)
+                            |> resetMobileTab (selectedUnitId model)
+
+                    reportingChanged : Bool
+                    reportingChanged =
+                        (inactivityTimerNeeded model /= inactivityTimerNeeded next)
+                            || (Inactivity.reportingContext session.inactivity
+                                    /= Inactivity.reportingContext activity
+                               )
+                in
+                (if reportingChanged then
+                    renewInactivityTimer lobbyId model.shared.now next
+
+                 else
+                    E.withOut next
+                )
+                    |> E.andThen (resumeChatOverlay (showTurnIntroduction model))
+
+        Err error ->
+            model
+                |> mapCurrentTurn
+                    (CurrentTurn.pollFailed (ApiRequest.errorMessage error))
+                |> E.withOut
+
+
+receiveSnapshot :
+    LobbyId
+    -> Model
+    -> ApiRequest.Response Snapshot
+    -> ( Model, Eff Msg )
+receiveSnapshot lobbyId model result =
+    case result of
+        Ok snapshot ->
+            model
+                |> applyTurnSnapshot
+                    lobbyId
+                    snapshot
+                    (CurrentTurn.pollSucceeded
+                        (turnObservation snapshot)
+                        model.currentTurn
+                    )
+
+        Err error ->
+            model
+                |> mapCurrentTurn
+                    (CurrentTurn.pollFailed (ApiRequest.errorMessage error))
+                |> E.withOut
+
+
 update : LobbyId -> Msg -> Model -> ( Model, Eff Msg )
 update lobbyId msg model =
     case msg of
@@ -2554,43 +3035,32 @@ update lobbyId msg model =
                 |> E.withOut
 
         StillHereClicked ->
-            E.withOut model
+            model
+                |> E.withOut
 
         InactivityWakeElapsed wakeAt ->
-            if model.inactivityWakeAt == Just wakeAt then
+            if inactivityWakeAt model == Just wakeAt then
                 ( model, E.now (InactivityWakeTimeReceived wakeAt) )
 
             else
-                E.withOut model
+                model
+                    |> E.withOut
 
         InactivityWakeTimeReceived wakeAt now ->
-            if model.inactivityWakeAt == Just wakeAt then
-                { model | inactivityWakeAt = Nothing }
+            if inactivityWakeAt model == Just wakeAt then
+                model
+                    |> mapAvailableSession
+                        (\session -> { session | inactivityWakeAt = Nothing })
                     |> renewInactivityTimer lobbyId now
 
             else
-                E.withOut model
+                model
+                    |> E.withOut
 
         InactivityRenewalResponseReceived report result ->
-            case result of
-                Ok status ->
-                    if report.turnNumber == model.currentTurn.number then
-                        { model
-                            | inactivity =
-                                Inactivity.succeeded
-                                    model.shared.now
-                                    report
-                                    status.inactivity
-                                    model.inactivity
-                        }
-                            |> renewInactivityTimer lobbyId model.shared.now
-
-                    else
-                        model |> E.withOut
-
-                Err error ->
-                    { model | inactivity = Inactivity.failed report (ApiRequest.errorMessage error) model.inactivity }
-                        |> scheduleInactivity model.shared.now 1000
+            handleSessionResponse model
+                result
+                (receiveInactivityRenewal lobbyId report model)
 
         ChatMsg chatMsg ->
             handleChatMsg lobbyId chatMsg model
@@ -2599,65 +3069,14 @@ update lobbyId msg model =
             pollChat lobbyId model
 
         ChatPollReceived result ->
-            case result of
-                Ok messages ->
-                    let
-                        notification : Eff Msg
-                        notification =
-                            if
-                                Chat.hasNewIncoming
-                                    { known = model.chat.messages
-                                    , received = messages
-                                    , ownNames = [ model.matchup.you.name ]
-                                    }
-                            then
-                                E.audio Audio.chatReceived
-
-                            else
-                                E.none
-                    in
-                    model
-                        |> applyChatUpdate (Chat.receive messages model.chat)
-                        |> E.and notification
-
-                Err error ->
-                    model
-                        |> mapChat
-                            (Chat.pollFailed (ApiRequest.errorMessage error))
-                        |> E.withOut
+            handleSessionResponse model
+                result
+                (always (receiveChatPoll model))
 
         ChatSendReceived submission result ->
-            let
-                chat : Chat.Model
-                chat =
-                    Chat.sent
-                        submission
-                        (Result.mapError ApiRequest.errorMessage result)
-                        model.chat
-
-                visibleSubmission : Bool
-                visibleSubmission =
-                    case model.chat.panel of
-                        Chat.Composing composer ->
-                            composer.delivery == Chat.Sending submission
-
-                        _ ->
-                            False
-
-                focus : Eff Msg
-                focus =
-                    if Chat.isOpen model.chat && not (Chat.isOpen chat) then
-                        E.focus { htmlId = Battlefield.htmlId } FocusCompleted
-
-                    else if visibleSubmission && Chat.isOpen chat then
-                        E.focus { htmlId = ChatView.inputHtmlId } FocusCompleted
-
-                    else
-                        E.none
-            in
-            model
-                |> applyChatUpdate chat
-                |> E.and focus
+            handleSessionResponse model
+                result
+                (always (receiveChatSend submission model))
 
         ChatScrollCompleted result ->
             case result of
@@ -2665,7 +3084,7 @@ update lobbyId msg model =
                     let
                         shouldReportError : Bool
                         shouldReportError =
-                            chatHistoryVisible (isMobileView model) model.chat
+                            chatHistoryVisible (fullChatHistory model) model.chat
                                 && not model.shared.devPanelOpen
                     in
                     if shouldReportError then
@@ -2792,41 +3211,10 @@ update lobbyId msg model =
             recordFocusResult result model
                 |> E.withOut
 
-        ResignResponseReceived destination result ->
-            case result of
-                Ok snapshot ->
-                    let
-                        effect : Eff Msg
-                        effect =
-                            case destination of
-                                RemainInGame ->
-                                    E.none
-
-                                GoHome ->
-                                    Route.navigate model.shared.deployment
-                                        Route.Home
-                    in
-                    (model
-                        |> setResigning False
-                    )
-                        |> applyTurnSnapshot lobbyId
-                            snapshot
-                            (CurrentTurn.pollSucceeded (turnObservation snapshot) model.currentTurn)
-                        |> E.and effect
-
-                Err error ->
-                    let
-                        requestError : CurrentTurn.RequestError
-                        requestError =
-                            CurrentTurn.ResignationError
-                                (ApiRequest.errorMessage error)
-                    in
-                    model
-                        |> setResigning False
-                        |> setMenu MenuClosed
-                        |> mapCurrentTurn
-                            (CurrentTurn.setError (Just requestError))
-                        |> E.withOut
+        ResignResponseReceived result ->
+            handleSessionResponse model
+                result
+                (receiveResignation lobbyId model)
 
         BattlefieldMsg boardMsg ->
             handleBattlefieldMsg boardMsg model
@@ -3281,114 +3669,22 @@ update lobbyId msg model =
             )
 
         SubmitResponseReceived turnNumber result ->
-            case result of
-                Ok snapshot ->
-                    model
-                        |> applyTurnSnapshot
-                            lobbyId
-                            snapshot
-                            (CurrentTurn.submissionSucceeded
-                                turnNumber
-                                (turnObservation snapshot)
-                                model.currentTurn
-                            )
-
-                Err error ->
-                    model
-                        |> mapCurrentTurn
-                            (CurrentTurn.submissionFailed
-                                turnNumber
-                                (ApiRequest.errorMessage error)
-                            )
-                        |> E.withOut
+            handleSessionResponse model
+                result
+                (always (receiveSubmission lobbyId turnNumber model))
 
         CurrentTurnMsg turnMsg ->
             handleCurrentTurnMsg lobbyId turnMsg model
 
         PollStatusResponseReceived activitySequence result ->
-            case result of
-                Ok status ->
-                    let
-                        currentTurn : CurrentTurn.Model
-                        currentTurn =
-                            model.currentTurn
-
-                        observed : Model
-                        observed =
-                            if status.number == currentTurn.number then
-                                { model | inactivity = Inactivity.observe model.shared.now activitySequence status.inactivity model.inactivity }
-
-                            else
-                                model
-
-                        needsSnapshot : Bool
-                        needsSnapshot =
-                            (currentTurn.outcome == Nothing)
-                                && ((status.outcome /= Nothing)
-                                        || ((status.number > currentTurn.number) && (playback model == Nothing))
-                                   )
-
-                        observation : CurrentTurn.Observation
-                        observation =
-                            { turn =
-                                { number = status.number
-                                , outcome = status.outcome
-                                , submitted = status.submitted
-                                , opponentSubmitted = status.opponentSubmitted
-                                , resolution = currentTurn.resolution
-                                }
-                            , playbackFrames = []
-                            }
-                    in
-                    if needsSnapshot then
-                        ( observed, E.request PollResponseReceived (loadSnapshot lobbyId) )
-
-                    else
-                        let
-                            next : Model
-                            next =
-                                observed
-                                    |> mapCurrentTurn (CurrentTurn.pollSucceeded observation)
-                                    |> resetMobileTab (selectedUnitId model)
-
-                            reportingChanged : Bool
-                            reportingChanged =
-                                (canRenewInactivity model /= canRenewInactivity next)
-                                    || (Inactivity.reportingContext model.inactivity
-                                            /= Inactivity.reportingContext next.inactivity
-                                       )
-                        in
-                        (if reportingChanged then
-                            renewInactivityTimer lobbyId model.shared.now next
-
-                         else
-                            E.withOut next
-                        )
-                            |> E.andThen (resumeChatOverlay (showTurnIntroduction model))
-
-                Err error ->
-                    model
-                        |> mapCurrentTurn
-                            (CurrentTurn.pollFailed (ApiRequest.errorMessage error))
-                        |> E.withOut
+            handleSessionResponse model
+                result
+                (receivePollStatus lobbyId activitySequence model)
 
         PollResponseReceived result ->
-            case result of
-                Ok snapshot ->
-                    model
-                        |> applyTurnSnapshot
-                            lobbyId
-                            snapshot
-                            (CurrentTurn.pollSucceeded
-                                (turnObservation snapshot)
-                                model.currentTurn
-                            )
-
-                Err error ->
-                    model
-                        |> mapCurrentTurn
-                            (CurrentTurn.pollFailed (ApiRequest.errorMessage error))
-                        |> E.withOut
+            handleSessionResponse model
+                result
+                (always (receiveSnapshot lobbyId model))
 
         AnimationTimerElapsed _ ->
             let
@@ -3786,7 +4082,7 @@ handleScreenSize screenSize model =
             , E.batch
                 [ measureWorkspace
                 , scrollChatHistory
-                    { mobile = mobile
+                    { fullHistory = mobile || not (sessionIsAvailable model)
                     , devPanelOpen = model.shared.devPanelOpen
                     }
                     model.chat
@@ -3936,7 +4232,7 @@ handleChatMsg lobbyId msg model =
             ( model
                 |> setChat newChat
             , scrollChatHistory
-                { mobile = isMobileView model
+                { fullHistory = fullChatHistory model
                 , devPanelOpen = model.shared.devPanelOpen
                 }
                 newChat
@@ -3951,7 +4247,7 @@ handleChatMsg lobbyId msg model =
             ( model
                 |> setChat newChat
             , scrollChatHistory
-                { mobile = isMobileView model
+                { fullHistory = fullChatHistory model
                 , devPanelOpen = model.shared.devPanelOpen
                 }
                 newChat
@@ -3984,6 +4280,11 @@ handleChatMsg lobbyId msg model =
             )
 
 
+canNavigateFromMainMenu : Model -> Bool
+canNavigateFromMainMenu model =
+    (model.menu == MainMenu) && (pendingResignation model == Nothing)
+
+
 handleGameMenuMsg : LobbyId -> GameMenu.Msg -> Model -> ( Model, Eff Msg )
 handleGameMenuMsg lobbyId msg model =
     case msg of
@@ -4002,7 +4303,7 @@ handleGameMenuMsg lobbyId msg model =
                     |> E.withOut
 
         GameMenu.FeedbackClicked ->
-            if (model.menu == MainMenu) && not model.resigning then
+            if canNavigateFromMainMenu model then
                 ( model |> setMenu FeedbackMenu
                 , E.focus { htmlId = FeedbackView.inputHtmlId } FocusCompleted
                 )
@@ -4011,7 +4312,7 @@ handleGameMenuMsg lobbyId msg model =
                 ( model, E.none )
 
         GameMenu.AboutClicked ->
-            if (model.menu == MainMenu) && not model.resigning then
+            if canNavigateFromMainMenu model then
                 ( model
                     |> setMenu AboutMenu
                 , E.focus
@@ -4024,7 +4325,7 @@ handleGameMenuMsg lobbyId msg model =
                     |> E.withOut
 
         GameMenu.SettingsClicked ->
-            if (model.menu == MainMenu) && not model.resigning then
+            if canNavigateFromMainMenu model then
                 ( model
                     |> setMenu (SettingsMenu Settings.Dialogs)
                 , E.focus { htmlId = Settings.dialogHtmlId ++ "-title" } FocusCompleted
@@ -4092,11 +4393,11 @@ handleGameMenuMsg lobbyId msg model =
                         |> E.withOut
 
         GameMenu.HomeClicked ->
-            if (model.menu /= MainMenu) || model.resigning then
+            if not (canNavigateFromMainMenu model) then
                 model
                     |> E.withOut
 
-            else if model.currentTurn.outcome /= Nothing then
+            else if not (gameInProgress model) then
                 ( model, Route.navigate model.shared.deployment Route.Home )
 
             else
@@ -4278,9 +4579,11 @@ recordUserInteraction : LobbyId -> Msg -> Model -> ( Model, Eff Msg )
 recordUserInteraction lobbyId msg model =
     if
         isUserInteraction msg
-            && (model.currentTurn.outcome == Nothing)
+            && gameInProgress model
     then
-        { model | inactivity = Inactivity.recordInteraction model.inactivity }
+        model
+            |> mapAvailableSession
+                (\session -> { session | inactivity = Inactivity.recordInteraction session.inactivity })
             |> renewInactivityTimer lobbyId model.shared.now
 
     else
@@ -5125,7 +5428,7 @@ playAudio msg model =
                         PlaybackPresentation.CombatSeeMapReleased ->
                             Audio.none
 
-        ResignResponseReceived _ _ ->
+        ResignResponseReceived _ ->
             Audio.none
 
         PollStatusResponseReceived _ _ ->
@@ -5492,7 +5795,7 @@ track msg =
         CurrentTurnMsg _ ->
             Analytics.none
 
-        ResignResponseReceived _ _ ->
+        ResignResponseReceived _ ->
             Analytics.none
 
         PollStatusResponseReceived _ _ ->
@@ -7304,12 +7607,19 @@ chatDialog : Model -> () -> Maybe (Dialog Msg)
 chatDialog model _ =
     case model.chat.panel of
         Chat.Composing composer ->
-            ChatView.dialog
-                { mobile = isMobileView model }
-                model.chat
-                composer
-                |> Dialog.map ChatMsg
-                |> Just
+            let
+                chat : Dialog ChatView.Msg
+                chat =
+                    if not (sessionIsAvailable model) then
+                        ChatView.readOnlyDialog model.chat
+
+                    else
+                        ChatView.dialog
+                            { mobile = isMobileView model }
+                            model.chat
+                            composer
+            in
+            Just (Dialog.map ChatMsg chat)
 
         _ ->
             Nothing
@@ -7356,12 +7666,12 @@ inactivityDialogHtmlId =
 inactivityDialog : Model -> () -> Maybe (Dialog Msg)
 inactivityDialog model _ =
     let
-        warning : Int -> Dialog Msg
-        warning seconds =
+        warning : Inactivity.Model -> Int -> Dialog Msg
+        warning activity seconds =
             let
                 failure : List (Html Msg)
                 failure =
-                    case Inactivity.error model.inactivity of
+                    case Inactivity.error activity of
                         Just message ->
                             [ H.p
                                 []
@@ -7374,7 +7684,7 @@ inactivityDialog model _ =
 
                 button : Html Msg
                 button =
-                    if Inactivity.pending model.inactivity then
+                    if Inactivity.pending activity then
                         Button.disabled "confirming…"
                             |> Button.toHtml
 
@@ -7401,11 +7711,13 @@ inactivityDialog model _ =
             in
             Dialog.make inactivityDialogHtmlId "inactivity warning" StillHereClicked body
     in
-    if (model.currentTurn.outcome == Nothing) && inactivityTimerNeeded model then
-        Inactivity.countdownSeconds model.shared.now model.inactivity |> Maybe.map warning
+    case inactivitySession model of
+        Just session ->
+            Inactivity.countdownSeconds model.shared.now session.inactivity
+                |> Maybe.map (warning session.inactivity)
 
-    else
-        Nothing
+        Nothing ->
+            Nothing
 
 
 welcomeBriefingDialog : Model -> () -> Maybe (Dialog Msg)
@@ -7434,7 +7746,7 @@ gameMenuDialog model _ =
     case model.menu of
         MainMenu ->
             GameMenu.dialog
-                { resigning = model.resigning
+                { resigning = pendingResignation model /= Nothing
                 , mobile = isMobileView model
                 }
                 |> Dialog.map GameMenuMsg
@@ -7723,7 +8035,7 @@ submissionWarning model =
 
 surrenderState : Model -> TurnControls.SurrenderState
 surrenderState model =
-    if model.resigning then
+    if pendingResignation model /= Nothing then
         TurnControls.SurrenderPending
 
     else if canSurrender model then
@@ -7737,6 +8049,9 @@ turnSubmitLabel : Model -> String
 turnSubmitLabel model =
     if model.currentTurn.outcome /= Nothing then
         "game over"
+
+    else if not (sessionIsAvailable model) then
+        "game unavailable"
 
     else
         TurnLifecycle.toLabel model.currentTurn.phase
@@ -7794,7 +8109,7 @@ requestErrorCard model =
                         { title = "couldn’t update game"
                         , message = message
                         , guidance = "retrying automatically…"
-                        , retryEnabled = not model.currentTurn.refreshing && (model.currentTurn.outcome == Nothing)
+                        , retryEnabled = not model.currentTurn.refreshing && gameInProgress model
                         }
 
                 Just (CurrentTurn.ResignationError message) ->

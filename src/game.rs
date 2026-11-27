@@ -20,7 +20,7 @@ use crate::{
     server_limits::{Limits, Rejection},
     server_log,
     session_token::SessionToken,
-    store::GameRegistry,
+    store::{self, GameRegistry},
     turns::{GameOutcome, TurnFrame, TurnResolution, Turns, UnitOrderInput},
     visibility,
 };
@@ -817,7 +817,7 @@ impl GameSnapshot {
 }
 
 pub fn get(context: &Context, id: LobbyId) -> FieldResult<GameSnapshot> {
-    read_game(context, id, Game::view)?.ok_or_else(|| "this game no longer exists.".into())
+    read_game(context, id, Game::view)?.ok_or_else(game_not_found)
 }
 
 pub fn entry(context: &Context, id: LobbyId) -> FieldResult<Option<GameEntry>> {
@@ -873,10 +873,7 @@ pub fn require_player_view(context: &Context, id: &LobbyId) -> FieldResult<()> {
 }
 
 pub fn resign(context: &Context, id: LobbyId) -> FieldResult<GameSnapshot> {
-    let entry = context
-        .store
-        .entry(&id)?
-        .ok_or_else(|| FieldError::from("this game no longer exists."))?;
+    let entry = context.store.entry(&id)?.ok_or_else(game_not_found)?;
     let mut entry = entry.lock().map_err(|_| {
         tracing::error!(
             event = "server_state_lock_unavailable",
@@ -886,8 +883,8 @@ pub fn resign(context: &Context, id: LobbyId) -> FieldResult<GameSnapshot> {
         server_log::internal_error("the server state is unavailable.")
     })?;
     let game = match &mut *entry {
-        GameRegistry::Closed => return error("this game no longer exists."),
-        GameRegistry::Lobby(_) => return error("this game no longer exists."),
+        GameRegistry::Closed => return Err(game_not_found()),
+        GameRegistry::Lobby(_) => return Err(game_not_found()),
         GameRegistry::Game(game) => game,
     };
     game.resign(context.identity().as_ref())
@@ -899,10 +896,7 @@ pub fn renew_inactivity_timer(
     turn_number: i32,
     reason: InactivityRenewalReason,
 ) -> FieldResult<GameSnapshot> {
-    let entry = context
-        .store
-        .entry(&id)?
-        .ok_or_else(|| FieldError::from("this game no longer exists."))?;
+    let entry = context.store.entry(&id)?.ok_or_else(game_not_found)?;
     let mut entry = entry.lock().map_err(|_| {
         tracing::error!(
             event = "server_state_lock_unavailable",
@@ -912,8 +906,8 @@ pub fn renew_inactivity_timer(
         server_log::internal_error("the server state is unavailable.")
     })?;
     let game = match &mut *entry {
-        GameRegistry::Closed => return error("this game no longer exists."),
-        GameRegistry::Lobby(_) => return error("this game no longer exists."),
+        GameRegistry::Closed => return Err(game_not_found()),
+        GameRegistry::Lobby(_) => return Err(game_not_found()),
         GameRegistry::Game(game) => game,
     };
     game.renew_inactivity_timer(
@@ -930,10 +924,7 @@ pub fn submit_turn(
     turn_number: i32,
     orders: Vec<UnitOrderInput>,
 ) -> FieldResult<GameSnapshot> {
-    let entry = context
-        .store
-        .entry(&id)?
-        .ok_or_else(|| FieldError::from("this game no longer exists."))?;
+    let entry = context.store.entry(&id)?.ok_or_else(game_not_found)?;
     let mut entry = entry.try_lock().map_err(|error| {
         if let TryLockError::WouldBlock = error {
             return FieldError::new(
@@ -949,8 +940,8 @@ pub fn submit_turn(
         server_log::internal_error("the server state is unavailable.")
     })?;
     let game = match &mut *entry {
-        GameRegistry::Closed => return error("this game no longer exists."),
-        GameRegistry::Lobby(_) => return error("this game no longer exists."),
+        GameRegistry::Closed => return Err(game_not_found()),
+        GameRegistry::Lobby(_) => return Err(game_not_found()),
         GameRegistry::Game(game) => game,
     };
     game.submit_turn(
@@ -959,6 +950,10 @@ pub fn submit_turn(
         orders,
         &context.mutation_limits,
     )
+}
+
+fn game_not_found() -> FieldError {
+    store::session_not_found("this game no longer exists.")
 }
 
 fn log_error(id: &LobbyId, error: std::io::Error) -> FieldError {

@@ -3,6 +3,7 @@ module ApiRequest exposing
     , errorDetails
     , errorMessage
     , isMatchmakingRoomClosed
+    , isSessionGone
     , mutationRequest
     , queryRequest
     , requiresAdminLogin
@@ -119,9 +120,19 @@ errorDetails error =
 
 requiresCurrentDeployment : Graphql.Http.Error response -> Bool
 requiresCurrentDeployment error =
+    isGone error || hasErrorCode "DEPLOYMENT_DRAINING" error
+
+
+isSessionGone : Graphql.Http.Error response -> Bool
+isSessionGone error =
+    isGone error || hasErrorCode "SESSION_NOT_FOUND" error
+
+
+isGone : Graphql.Http.Error response -> Bool
+isGone error =
     case error of
         Graphql.Http.HttpError (Graphql.Http.BadStatus metadata _) ->
             metadata.statusCode == 410
 
         _ ->
-            hasErrorCode "DEPLOYMENT_DRAINING" error
+            False

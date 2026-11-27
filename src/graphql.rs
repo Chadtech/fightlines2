@@ -2376,6 +2376,15 @@ mod tests {
         assert_eq!(missing, json!({ "data": { "gameEntry": null } }));
         assert!(cookie.is_none());
 
+        for query in [
+            format!("{{ game(id: {missing_id:?}) {{ turnNumber }} }}"),
+            format!("{{ chat(id: {missing_id:?}) {{ text }} }}"),
+            format!("mutation {{ resignGame(id: {missing_id:?}) {{ id }} }}"),
+        ] {
+            let (gone, _) = execute!(query, None);
+            assert_eq!(gone["errors"][0]["extensions"]["code"], "SESSION_NOT_FOUND");
+        }
+
         let (invalid, cookie) = execute!(
             format!(
                 "mutation {{ createLobby(name: \"   \", lobbyName: \" Friday Night \" ) {{ {FIELDS} }} }}"
