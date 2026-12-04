@@ -5,6 +5,7 @@
 module Api.Object.Building exposing (..)
 
 import Api.Enum.BuildingKind
+import Api.Enum.PlayerNumber
 import Api.InputObject
 import Api.Interface
 import Api.Object
@@ -37,6 +38,11 @@ position :
     -> SelectionSet decodesTo Api.Object.Building
 position object____ =
     Object.selectionForCompositeField "position" [] object____ Basics.identity
+
+
+owner : SelectionSet (Maybe Api.Enum.PlayerNumber.PlayerNumber) Api.Object.Building
+owner =
+    Object.selectionForField "(Maybe Enum.PlayerNumber.PlayerNumber)" "owner" [] (Api.Enum.PlayerNumber.decoder |> Decode.nullable)
 
 
 stock :

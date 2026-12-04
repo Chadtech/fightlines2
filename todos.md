@@ -3,9 +3,7 @@
 ## doing now
 
 ## Bugs
-- The game was over and I hit "home" but it asked me if I want to surrender and go home
-- I hit "surrender and go home" and I got an error message saying "server returned http 410, your surrender has not been confirmed"
-- I let the game expire and then I came back and saw an error message but I had to close through like 3 error messages
+- explore keeping match making connection when you tab away
 
 ## Immediately
 - Frontend AI engine
@@ -49,27 +47,45 @@
 - Decoys, cheap replicas of units that can't move or do anything
 - Tank Destroyer, a tank that is slower but has a bonus against tanks
 
-## Army Perks
+## Perks
 ### United States
-- **Democracy** — Factories produce units for 15% less money.
+- **Industry** — Factories produce units for cheaper .
 - **Motorized** — Trucks and tanks gain +1 movement range on non-attack moves.
+- **Mahan Doctrine** - Buff to naval unit attack
+- **Intelligence** - 10% of tiles are randomly visible
+- **Morale** - Cities are harder to destroy
 
 ### Communist China
-- **Long March** — Infantry consumes 50% less supply when moving.
-- **Human Wave** — Infantry gains +15% attack strength.
+- **Long March** — Infantry consume fewer supplies when moving.
+- **Human Wave** — Infantry get an attack buff.
+- **Infiltration** - Trucks have +2 and infantry have +1 additional movement range at night
+- **Surprise** - Ambush attack buff
+- **Endure** - Exhausted units last longer before perishing
 
 ### Imperial Japan
 - **Hisshō** — Units suffer no attack penalty from missing HP.
-- **Maai** — Units gain +20% attack strength when attacking at maximum attack-move range.
+- **Maai** — Units gain a big attack buff when attacking at the end of their attack-move range.
+- **Going dark** - Naval units get a huge attack buff from attacking a night
+- **Kamekaze** Units that die in direct confrontations get a huge attack buff
+- **Light Airframes** - Air units consume less fuel when moving
 
 ### Nazi Germany
-- **Superiority** — All units gain +15% attack strength.
-- **Blitzkrieg** — Tanks gain +1 attack-move range.
+- **Superiority** — All units have are buffed.
+- **Blitzkrieg** — Tanks and trucks gain +1 attack-move range.
+- **Maneuver** - Flank attack buff
+- **Decentralized Leadership** - Units far away from other units get a buff
+- **War of annihilation** - Attack buff against cities and infantry
 
 ### Chaos Cultists
 - **Cannibalism** — Units replenish 50% of their maximum supplies when destroying an enemy unit.
 - **Lurk** — Ambushing units incur no readiness cost.
+- **The Dead** - Infantry revive their health when they dig in
+- **Spiritual Guidance** - Indirect fire units have +2 line of sight during the day
+- **Bat Vision** - Units have +2 line of sight at night
 
 ### Amazon.com
 - **Optimization** — Trucks consume 50% less fuel when moving.
-- **Over-the-Horizon Targeting** — Indirect-fire units gain +1 attack range.
+- **Networked Combat** — Indirect-fire units gain +2 attack range.
+- **Commerce** - Amazon cities generate more income
+- **Observability** - During the day, aircraft have +2 line of sight, and infantry have +1 line of sight
+- **Shipping** - Naval units are much more fuel efficient

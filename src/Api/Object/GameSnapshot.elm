@@ -38,6 +38,11 @@ turnNumber =
     Object.selectionForField "Int" "turnNumber" [] Decode.int
 
 
+purse : SelectionSet Int Api.Object.GameSnapshot
+purse =
+    Object.selectionForField "Int" "purse" [] Decode.int
+
+
 outcome :
     SelectionSet decodesTo Api.Object.GameOutcome
     -> SelectionSet (Maybe decodesTo) Api.Object.GameSnapshot

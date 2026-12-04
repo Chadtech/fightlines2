@@ -132,6 +132,7 @@ fn hit(
             vec![BuildingPlacement {
                 position: destination,
                 kind: BuildingKind::Fortress,
+                owner: None,
             }]
         } else {
             Vec::new()

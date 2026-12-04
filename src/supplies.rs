@@ -485,6 +485,7 @@ mod tests {
         let truck_id = UnitId::parse("4").fixture()?;
         board.buildings.push(Building {
             kind: BuildingKind::Fuel,
+            owner: None,
             position: Coordinate::new(2, 1),
             stock: ResourceStock {
                 current: 1048,
@@ -635,6 +636,7 @@ mod tests {
         let mut board = board()?;
         board.buildings.push(Building {
             kind: BuildingKind::Fuel,
+            owner: None,
             position: Coordinate::new(2, 1),
             stock: ResourceStock {
                 current: 3,
@@ -708,6 +710,7 @@ mod tests {
         let mut board = Scenario::combined_arms_fixture().fixture()?;
         board.buildings = vec![Building {
             kind: BuildingKind::Fuel,
+            owner: None,
             position: Coordinate::new(8, 8),
             stock: ResourceStock::depot(ResourceKind::Fuel),
             stock_visible: true,
@@ -931,6 +934,7 @@ mod tests {
         let mut board = board()?;
         board.buildings.push(Building {
             kind: BuildingKind::Supply,
+            owner: None,
             position: Coordinate::new(1, 1),
             stock: ResourceStock::depot(ResourceKind::Supply),
             stock_visible: true,
@@ -982,6 +986,7 @@ mod tests {
             .board(truck_id);
         board.buildings.push(Building {
             kind: BuildingKind::Supply,
+            owner: None,
             position: Coordinate::new(2, 1),
             stock: ResourceStock {
                 current: 20,
@@ -1110,6 +1115,7 @@ mod tests {
         let stock = ResourceStock::depot(ResourceKind::Fuel);
         board.buildings.push(Building {
             kind: BuildingKind::Fuel,
+            owner: None,
             position: truck.board_position().fixture()?,
             stock: stock.clone(),
             stock_visible: true,
@@ -1173,6 +1179,7 @@ mod tests {
         board.supply_crates.clear();
         board.buildings.push(Building {
             kind: BuildingKind::Supply,
+            owner: None,
             position: Coordinate::new(2, 0),
             stock: ResourceStock::depot(ResourceKind::Supply),
             stock_visible: true,
@@ -1281,6 +1288,7 @@ mod visibility_tests {
         board.buildings = vec![
             Building {
                 kind: BuildingKind::Fuel,
+                owner: None,
                 position: Coordinate::new(1, 0),
                 stock: ResourceStock::depot(ResourceKind::Fuel),
                 stock_visible: true,
@@ -1288,6 +1296,7 @@ mod visibility_tests {
             },
             Building {
                 kind: BuildingKind::Fuel,
+                owner: None,
                 position: Coordinate::new(19, 0),
                 stock: ResourceStock::depot(ResourceKind::Fuel),
                 stock_visible: true,

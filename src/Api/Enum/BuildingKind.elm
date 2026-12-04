@@ -7,17 +7,18 @@ module Api.Enum.BuildingKind exposing (..)
 import Json.Decode as Decode exposing (Decoder)
 
 
-{-| Neutral buildings share damage, fog memory, and sabotage rules.
+{-| All buildings share damage, fog memory, and sabotage rules.
 -}
 type BuildingKind
     = Supply
     | Fuel
     | Fortress
+    | City
 
 
 list : List BuildingKind
 list =
-    [ Supply, Fuel, Fortress ]
+    [ Supply, Fuel, Fortress, City ]
 
 
 decoder : Decoder BuildingKind
@@ -34,6 +35,9 @@ decoder =
 
                     "FORTRESS" ->
                         Decode.succeed Fortress
+
+                    "CITY" ->
+                        Decode.succeed City
 
                     _ ->
                         Decode.fail ("Invalid BuildingKind type, " ++ string ++ " try re-running the @dillonkearns/elm-graphql CLI ")
@@ -53,6 +57,9 @@ toString enum____ =
 
         Fortress ->
             "FORTRESS"
+
+        City ->
+            "CITY"
 
 
 {-| Convert from a String representation to an elm representation enum.
@@ -77,6 +84,9 @@ fromString enumString____ =
 
         "FORTRESS" ->
             Just Fortress
+
+        "CITY" ->
+            Just City
 
         _ ->
             Nothing

@@ -94,6 +94,14 @@ directory is available. A fresh clone does not include that directory.
   inspector, and depot strike scenes use the same sprite. The local master and
   exact edit prompt are `artwork/buildings/illustrated/destroyed-depot-v2.png`
   and `destroyed-depot-v2-prompt.txt`; the v1 runtime filename remains stable.
+- `city-central-tower-v2.png` and its `-red` and `-blue` variants: a three-tower
+  city in a transparent 256px cell. The red and blue roofs and façades identify
+  the owning side on the battlefield, in the editor and in combat. See the
+  [city sprite prompts](../../design/buildings/city/PROMPTS.md) for the art sources.
+- `city-central-tower-destroyed-v1.png` and its `-red` and `-blue` variants:
+  city ruins with collapsed floors and a broken central tower. Team paint
+  stays visible on the surviving façades. Each transparent 256px cell
+  matches the intact city's foundation width and baseline.
 - `fortress-illustrated-v2.png`: neutral reinforced-concrete fortress with thick
   solid sloping walls and an open roof fighting deck, protected by angular
   concrete battlements with open-topped firing gaps. Built-in imagegen

@@ -50,6 +50,8 @@ pub struct TerrainPlacement {
 pub struct BuildingPlacement {
     pub position: Coordinate,
     pub kind: BuildingKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<PlayerNumber>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -132,6 +134,9 @@ impl BuildingPlacement {
     fn kind(&self) -> BuildingKind {
         self.kind
     }
+    fn owner(&self) -> Option<PlayerNumber> {
+        self.owner
+    }
 }
 #[graphql_object(context = Context)]
 impl UnitPlacement {
@@ -172,6 +177,11 @@ impl MapDefinition {
             Map::new(self.width, self.height, Terrain::Plain, features)?.with_theme(self.theme);
         let mut building_positions = BTreeSet::new();
         for building in &self.buildings {
+            match (building.kind, building.owner) {
+                (BuildingKind::City, None) => return Err(invalid("cities require an owner")),
+                (BuildingKind::City, Some(_)) | (_, None) => {}
+                (_, Some(_)) => return Err(invalid("only cities can have an owner")),
+            }
             if !map.contains(building.position) {
                 return Err(MapError::PositionOutOfBounds(building.position));
             }
@@ -234,6 +244,30 @@ mod tests {
     };
 
     #[test]
+    fn city_placements_require_and_preserve_their_owner() -> TestResult<()> {
+        let mut definition = definition()?;
+        let placement = definition.buildings.first_mut().fixture()?;
+        placement.kind = BuildingKind::City;
+        assert!(definition.scenario().is_err());
+
+        definition.buildings.first_mut().fixture()?.owner = Some(PlayerNumber::Player2);
+        let saved = serde_json::to_string(&definition)?;
+        let scenario = MapDefinition::parse(&saved)
+            .fixture()?
+            .scenario()
+            .fixture()?;
+        let city = scenario.buildings.first().fixture()?;
+        assert_eq!(city.kind, BuildingKind::City);
+        assert_eq!(city.owner, Some(PlayerNumber::Player2));
+        assert_eq!(city.hit_points().maximum, 3);
+        assert_eq!(city.stock.maximum, 0);
+
+        definition.buildings.first_mut().fixture()?.kind = BuildingKind::Fortress;
+        assert!(definition.scenario().is_err());
+        Ok(())
+    }
+
+    #[test]
     fn fortresses_round_trip_with_eight_hp_and_no_resource_stock() -> TestResult<()> {
         let json = serde_json::json!({
             "width": 3, "height": 2, "theme": "GreenForest", "features": [],
@@ -269,6 +303,7 @@ mod tests {
         overlapping.buildings.push(BuildingPlacement {
             position: Coordinate::new(1, 0),
             kind: BuildingKind::Supply,
+            owner: None,
         });
         assert!(overlapping.scenario().is_err());
         Ok(())

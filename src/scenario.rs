@@ -2,6 +2,7 @@ use crate::{
     combat,
     map::{Coordinate, Map, MapError, Terrain},
     map_definition::MapDefinition,
+    money::{Income, Purse},
     movement,
     player_number::PlayerNumber,
     supplies::{self, CargoStock, GroundSupplyCrate, ResourceStock, SupplyRules},
@@ -447,12 +448,13 @@ pub enum ResourceKind {
     Fuel,
 }
 
-/// Neutral buildings share damage, fog memory, and sabotage rules.
+/// All buildings share damage, fog memory, and sabotage rules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, GraphQLEnum, Serialize, Deserialize)]
 pub enum BuildingKind {
     Supply,
     Fuel,
     Fortress,
+    City,
 }
 
 impl BuildingKind {
@@ -460,7 +462,7 @@ impl BuildingKind {
         match self {
             Self::Supply => Some(ResourceKind::Supply),
             Self::Fuel => Some(ResourceKind::Fuel),
-            Self::Fortress => None,
+            Self::Fortress | Self::City => None,
         }
     }
 }
@@ -469,6 +471,8 @@ impl BuildingKind {
 pub struct Building {
     pub(crate) kind: BuildingKind,
     pub(crate) position: Coordinate,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) owner: Option<PlayerNumber>,
     pub(crate) stock: ResourceStock,
     /// Fog projection gate: known building positions remain visible, but unseen stock is withheld.
     pub(crate) stock_visible: bool,
@@ -495,16 +499,24 @@ impl Building {
         Self {
             kind,
             position,
+            owner: None,
             stock,
             stock_visible: true,
             damage: 0,
         }
     }
 
+    pub fn city(position: Coordinate, owner: PlayerNumber) -> Self {
+        Self {
+            owner: Some(owner),
+            ..Self::new(BuildingKind::City, position)
+        }
+    }
+
     pub fn hit_points(&self) -> BuildingHp {
         let maximum = match self.kind {
             BuildingKind::Fuel => 1,
-            BuildingKind::Supply => 3,
+            BuildingKind::Supply | BuildingKind::City => 3,
             BuildingKind::Fortress => 8,
         };
         BuildingHp {
@@ -552,6 +564,9 @@ pub struct Scenario {
     pub(crate) buildings: Vec<Building>,
     pub(crate) supply_crates: Vec<GroundSupplyCrate>,
     pub(crate) units: Vec<Unit>,
+    /// Indexed by map side. Older archives start with empty purses.
+    #[serde(default)]
+    purses: [Purse; 2],
 }
 
 impl Unit {
@@ -816,14 +831,39 @@ impl Scenario {
         let buildings = definition
             .buildings
             .iter()
-            .map(|starting| Building::new(starting.kind, starting.position))
+            .map(|starting| match starting.owner {
+                Some(owner) => Building::city(starting.position, owner),
+                None => Building::new(starting.kind, starting.position),
+            })
             .collect();
         Ok(Self {
             map,
             units,
             buildings,
             supply_crates: Vec::new(),
+            purses: [Purse::default(); 2],
         })
+    }
+
+    pub(crate) fn purse(&self, player: PlayerNumber) -> Purse {
+        self.purses[player.index()]
+    }
+
+    pub(crate) fn conceal_opponent_purse(&mut self, player: PlayerNumber) {
+        self.purses[player.opponent().index()] = Purse::default();
+    }
+
+    pub(crate) fn collect_city_income(&mut self) {
+        const CITY_INCOME: Income = Income::from_dollars(1_000);
+
+        for building in &self.buildings {
+            if building.kind == BuildingKind::City
+                && !building.is_destroyed()
+                && let Some(owner) = building.owner
+            {
+                self.purses[owner.index()].credit(CITY_INCOME);
+            }
+        }
     }
 
     /// A truck has two berths shared by passengers and supply crates.
@@ -1591,6 +1631,9 @@ impl Building {
     }
     fn position(&self) -> Coordinate {
         self.position
+    }
+    fn owner(&self) -> Option<PlayerNumber> {
+        self.owner
     }
     fn stock(&self) -> Option<&ResourceStock> {
         (self.kind.resource_kind().is_some() && self.stock_visible).then_some(&self.stock)

@@ -68,9 +68,10 @@ The first save creates a new catalog file; existing maps are never replaced by
 new-map creation. New drafts stay available in the map selector until refresh.
 
 Choose a map and paint terrain by clicking or dragging. Place starting units for
-either player, choose their facing, and place supply depots, fuel depots, or
-fortresses. Larger brushes, horizontal mirroring, themes, tile sizes, resizing,
-and undo/redo speed up authoring. Mirroring units swaps players and reflects
+either player, choose their facing, and place supply depots, fuel depots,
+fortresses, or cities. Pick a player when placing a city. Mirrored cities belong
+to the opposite side. Larger brushes, horizontal mirroring, themes, tile sizes,
+resizing, and undo/redo speed up authoring. Mirroring units swaps players and reflects
 east/west facing. East and west set a truck's initial sprite orientation.
 North and south use the team's default truck sprite orientation.
 Shrinking a map crops terrain and objects outside the new bounds; undo restores

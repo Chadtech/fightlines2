@@ -919,7 +919,10 @@ paintTile settings position draft =
         PlaceBuilding kind ->
             draft
                 |> EditableMap.setBuildings
-                    ({ position = position, kind = kind }
+                    ({ position = position
+                     , kind = kind
+                     , owner = buildingOwner kind settings.playerNumber
+                     }
                         :: List.filter elsewhere draft.buildings
                     )
 
@@ -2220,6 +2223,15 @@ brushGroup brush =
             BuildingBrushes
 
 
+buildingOwner : BuildingKind -> PlayerNumber -> Maybe PlayerNumber
+buildingOwner kind player =
+    if kind == BuildingKind.City then
+        Just player
+
+    else
+        Nothing
+
+
 brushLabel : Brush -> String
 brushLabel brush =
     case brush of
@@ -2278,26 +2290,34 @@ paintingTools model =
                     [ PlaceBuilding BuildingKind.Supply
                     , PlaceBuilding BuildingKind.Fuel
                     , PlaceBuilding BuildingKind.Fortress
+                    , PlaceBuilding BuildingKind.City
                     , EraseBuilding
                     ]
 
-        unitSettings : List (Html Msg)
-        unitSettings =
-            case group of
-                UnitBrushes ->
-                    [ select "map-editor-player"
-                        "player"
-                        (PlayerNumber.toString model.playerNumber)
-                        PlayerNumberInputChanged
-                        [ ( "PLAYER1", "player 1 · red" )
-                        , ( "PLAYER2", "player 2 · blue" )
-                        ]
+        playerSetting : Html Msg
+        playerSetting =
+            select "map-editor-player"
+                "player"
+                (PlayerNumber.toString model.playerNumber)
+                PlayerNumberInputChanged
+                [ ( "PLAYER1", "player 1 · red" )
+                , ( "PLAYER2", "player 2 · blue" )
+                ]
+
+        brushSettings : List (Html Msg)
+        brushSettings =
+            case ( group, model.brush ) of
+                ( UnitBrushes, _ ) ->
+                    [ playerSetting
                     , select "map-editor-facing"
                         "facing"
                         (Direction.toString model.facing)
                         FacingInputChanged
                         (List.map (\direction -> ( Direction.toString direction, String.toLower (Direction.toString direction) )) Direction.list)
                     ]
+
+                ( _, PlaceBuilding BuildingKind.City ) ->
+                    [ playerSetting ]
 
                 _ ->
                     []
@@ -2325,7 +2345,7 @@ paintingTools model =
                 ]
                 (List.map (brushButton model) brushes)
             ]
-                ++ unitSettings
+                ++ brushSettings
                 ++ [ select "map-editor-brush-size"
                         "brush size"
                         (String.fromInt model.brushSize)
@@ -2347,7 +2367,7 @@ paintingTools model =
                             [ S.m0
                             ]
                         ]
-                        [ H.text "mirrored units swap players and reflect facing."
+                        [ H.text "mirrored units and cities swap players. units also reflect facing."
                         ]
                    ]
     in
@@ -2474,6 +2494,7 @@ brushPreview model brush =
                             , y = 0
                             }
                         , kind = kind
+                        , owner = buildingOwner kind model.playerNumber
                         }
                     ]
 
@@ -2591,7 +2612,7 @@ tile draft map position =
         buildingLabels =
             draft.buildings
                 |> List.filter (\building -> building.position == position)
-                |> List.map (.kind >> Building.kindLabel)
+                |> List.map Building.placementLabel
 
         objectLabels : List String
         objectLabels =

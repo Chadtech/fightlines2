@@ -393,7 +393,7 @@ unitDescription kind =
         Kind.Infantry ->
             """a group of soldiers. One of the most basic units. infantry are slow moving and consume supplies while walking or attacking. they are
 generally unaffected by terrain and are the only unit that can cross mountains. infantry can entrench themselves into the ground, greatly improving
-their defenses. they can also sabotage depots and fortresses, destroying
+their defenses. they can also sabotage buildings, destroying
 them from within in a single turn."""
 
         Kind.Tank ->

@@ -100,9 +100,15 @@ encodeBackdropCalibrationInput input____ =
 
 buildBuildingPlacementInput :
     BuildingPlacementInputRequiredFields
+    -> (BuildingPlacementInputOptionalFields -> BuildingPlacementInputOptionalFields)
     -> BuildingPlacementInput
-buildBuildingPlacementInput required____ =
-    { position = required____.position, kind = required____.kind }
+buildBuildingPlacementInput required____ fillOptionals____ =
+    let
+        optionals____ =
+            fillOptionals____
+                { owner = Absent }
+    in
+    { position = required____.position, kind = required____.kind, owner = optionals____.owner }
 
 
 type alias BuildingPlacementInputRequiredFields =
@@ -111,11 +117,16 @@ type alias BuildingPlacementInputRequiredFields =
     }
 
 
+type alias BuildingPlacementInputOptionalFields =
+    { owner : OptionalArgument Api.Enum.PlayerNumber.PlayerNumber }
+
+
 {-| Type for the BuildingPlacementInput input object.
 -}
 type alias BuildingPlacementInput =
     { position : PositionInput
     , kind : Api.Enum.BuildingKind.BuildingKind
+    , owner : OptionalArgument Api.Enum.PlayerNumber.PlayerNumber
     }
 
 
@@ -124,7 +135,7 @@ type alias BuildingPlacementInput =
 encodeBuildingPlacementInput : BuildingPlacementInput -> Value
 encodeBuildingPlacementInput input____ =
     Encode.maybeObject
-        [ ( "position", encodePositionInput input____.position |> Just ), ( "kind", Encode.enum Api.Enum.BuildingKind.toString input____.kind |> Just ) ]
+        [ ( "position", encodePositionInput input____.position |> Just ), ( "kind", Encode.enum Api.Enum.BuildingKind.toString input____.kind |> Just ), ( "owner", Encode.enum Api.Enum.PlayerNumber.toString |> Encode.optional input____.owner ) ]
 
 
 buildCombatChartInput :

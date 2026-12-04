@@ -18,6 +18,7 @@ import Game.Matchup
     exposing
         ( Matchup
         )
+import Game.Purse as Purse exposing (Purse)
 import Html.Styled as H exposing (Html)
 import Html.Styled.Attributes as A
 import Style as S
@@ -82,6 +83,7 @@ panel :
     , turnNumber : Int
     , mobile : Bool
     , matchup : Matchup
+    , purse : Maybe Purse
     }
     -> Html Msg
 panel config =
@@ -97,6 +99,32 @@ panel config =
         turnLabel : String
         turnLabel =
             "turn " ++ String.fromInt config.turnNumber
+
+        statusContents : List (Html Msg)
+        statusContents =
+            case config.purse of
+                Just purse ->
+                    let
+                        amountLabel : String
+                        amountLabel =
+                            Purse.label purse
+                    in
+                    [ H.span
+                        [ A.css [ S.block ] ]
+                        [ H.text turnLabel ]
+                    , H.span
+                        [ Aria.label ("purse " ++ amountLabel)
+                        , A.title amountLabel
+                        , A.css
+                            [ S.block
+                            , S.textEllipsis
+                            ]
+                        ]
+                        [ H.text amountLabel ]
+                    ]
+
+                Nothing ->
+                    [ H.text turnLabel ]
 
         desktopPanel : Css.Style
         desktopPanel =
@@ -172,8 +200,7 @@ panel config =
                 , S.minH7p5
                 ]
             ]
-            [ H.text turnLabel
-            ]
+            statusContents
         , headerButton "chat" ChatClicked
             |> Button.small
             |> Button.fullWidth

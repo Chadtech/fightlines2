@@ -93,6 +93,9 @@ buildingView onHelp layout building =
                         [ H.text "occupying units take 75% less damage · minimum 1 hp per hit"
                         ]
 
+            else if Building.isCity building then
+                H.text ""
+
             else if Building.isDestroyed building then
                 H.p
                     []

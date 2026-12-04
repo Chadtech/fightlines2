@@ -78,6 +78,7 @@ combatEnterChecks =
         building : Int -> Building
         building x =
             { kind = BuildingKind.Fortress
+            , owner = Nothing
             , position = { x = x, y = 1 }
             , stock = Nothing
             , hp = { current = 16, maximum = 16 }

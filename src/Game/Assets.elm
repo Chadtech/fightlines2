@@ -5,6 +5,7 @@ module Game.Assets exposing
 
 import Api.Enum.BuildingKind as BuildingKind
 import Api.Enum.MapTheme exposing (MapTheme)
+import Api.Enum.PlayerNumber as PlayerNumber
 import Api.Enum.ResourceKind as ResourceKind
 import Game.Building as Building
 import Game.Supply as Supply
@@ -32,7 +33,16 @@ imagePaths theme =
     TerrainTile.imagePaths theme
         ++ UnitSprite.imagePaths
         ++ List.map Building.kindImage [ BuildingKind.Supply, BuildingKind.Fuel, BuildingKind.Fortress ]
-        ++ [ Building.destroyedImage
+        ++ [ Building.intactImage { kind = BuildingKind.City, owner = Just PlayerNumber.Player1 }
+           , Building.intactImage { kind = BuildingKind.City, owner = Just PlayerNumber.Player2 }
+           , Building.destroyedImage
+                { kind = BuildingKind.Supply, owner = Nothing }
+           , Building.destroyedImage
+                { kind = BuildingKind.City, owner = Nothing }
+           , Building.destroyedImage
+                { kind = BuildingKind.City, owner = Just PlayerNumber.Player1 }
+           , Building.destroyedImage
+                { kind = BuildingKind.City, owner = Just PlayerNumber.Player2 }
            , Supply.cargoImage ResourceKind.Supply
            , Supply.cargoImage ResourceKind.Fuel
            , UnitDeath.imagePath

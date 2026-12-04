@@ -6,28 +6,34 @@ module Game.Building exposing
     , destroyedImage
     , hpSelection
     , image
+    , intactImage
+    , isCity
     , isDestroyed
     , kindImage
     , kindLabel
     , label
     , loadingSource
+    , placementLabel
     , resourceKind
     , selection
     , stockDescription
     )
 
 import Api.Enum.BuildingKind as BuildingKind exposing (BuildingKind)
+import Api.Enum.PlayerNumber as PlayerNumber exposing (PlayerNumber)
 import Api.Enum.ResourceKind as ResourceKind exposing (ResourceKind)
 import Api.Object
 import Api.Object.Building as BuildingApi
 import Api.Object.BuildingHp as HpApi
 import Game.Coordinate as Coordinate exposing (Coordinate)
+import Game.PlayerNumber as Side
 import Game.Supply as Supply
 import Graphql.SelectionSet as SS exposing (SelectionSet)
 
 
 type alias Building =
     { kind : BuildingKind
+    , owner : Maybe PlayerNumber
     , position : Coordinate
     , stock : Maybe Supply.Stock
     , hp : Hp
@@ -40,8 +46,7 @@ type alias Hp =
     }
 
 
-{-| A surviving resource building that can offer freight loading. Fortresses
-have no resource identity and cannot enter this workflow.
+{-| A surviving resource building that can offer freight loading.
 -}
 type alias LoadingSource =
     { kind : ResourceKind
@@ -53,6 +58,7 @@ selection : SelectionSet Building Api.Object.Building
 selection =
     SS.succeed Building
         |> SS.with BuildingApi.kind
+        |> SS.with BuildingApi.owner
         |> SS.with (BuildingApi.position Coordinate.selection)
         |> SS.with (BuildingApi.stock Supply.stockSelection)
         |> SS.with (BuildingApi.hp hpSelection)
@@ -63,6 +69,11 @@ hpSelection =
     SS.succeed Hp
         |> SS.with HpApi.current
         |> SS.with HpApi.maximum
+
+
+isCity : Building -> Bool
+isCity building =
+    building.kind == BuildingKind.City
 
 
 isDestroyed : Building -> Bool
@@ -80,6 +91,9 @@ resourceKind building =
             Just ResourceKind.Fuel
 
         BuildingKind.Fortress ->
+            Nothing
+
+        BuildingKind.City ->
             Nothing
 
 
@@ -103,10 +117,22 @@ loadingSource building =
 label : Building -> String
 label building =
     if isDestroyed building then
-        "destroyed " ++ kindLabel building.kind
+        "destroyed " ++ placementLabel building
 
     else
-        kindLabel building.kind
+        placementLabel building
+
+
+placementLabel :
+    { building | kind : BuildingKind, owner : Maybe PlayerNumber }
+    -> String
+placementLabel building =
+    case building.owner of
+        Just owner ->
+            Side.label owner ++ " " ++ kindLabel building.kind
+
+        Nothing ->
+            kindLabel building.kind
 
 
 kindLabel : BuildingKind -> String
@@ -121,14 +147,30 @@ kindLabel kind =
         BuildingKind.Fortress ->
             "fortress"
 
+        BuildingKind.City ->
+            "city"
+
 
 image : Building -> String
 image building =
     if isDestroyed building then
-        destroyedImage
+        destroyedImage building
 
     else
-        kindImage building.kind
+        intactImage building
+
+
+intactImage : { building | kind : BuildingKind, owner : Maybe PlayerNumber } -> String
+intactImage building =
+    case ( building.kind, building.owner ) of
+        ( BuildingKind.City, Just PlayerNumber.Player1 ) ->
+            "assets/city-central-tower-v2-red.png"
+
+        ( BuildingKind.City, Just PlayerNumber.Player2 ) ->
+            "assets/city-central-tower-v2-blue.png"
+
+        _ ->
+            kindImage building.kind
 
 
 kindImage : BuildingKind -> String
@@ -143,6 +185,9 @@ kindImage kind =
         BuildingKind.Fortress ->
             "assets/fortress-illustrated-v2.png"
 
+        BuildingKind.City ->
+            "assets/city-central-tower-v2.png"
+
 
 description : Building -> String
 description building =
@@ -156,6 +201,9 @@ description building =
         BuildingKind.Fortress ->
             "a neutral defensive position for either player. units occupying its square take 75% less damage from direct and indirect fire."
 
+        BuildingKind.City ->
+            "the owner earns $1,000 at the end of each turn the city survives. indirect fire and infantry sabotage can destroy it."
+
 
 stockDescription : ResourceKind -> String
 stockDescription kind =
@@ -167,6 +215,19 @@ stockDescription kind =
             "finite stock, shared by both players. vehicle refilling and loading fuel drums draw from this fuel."
 
 
-destroyedImage : String
-destroyedImage =
-    "assets/destroyed-depot-illustrated-v1.png"
+destroyedImage :
+    { building | kind : BuildingKind, owner : Maybe PlayerNumber }
+    -> String
+destroyedImage building =
+    case ( building.kind, building.owner ) of
+        ( BuildingKind.City, Just PlayerNumber.Player1 ) ->
+            "assets/city-central-tower-destroyed-v1-red.png"
+
+        ( BuildingKind.City, Just PlayerNumber.Player2 ) ->
+            "assets/city-central-tower-destroyed-v1-blue.png"
+
+        ( BuildingKind.City, Nothing ) ->
+            "assets/city-central-tower-destroyed-v1.png"
+
+        _ ->
+            "assets/destroyed-depot-illustrated-v1.png"

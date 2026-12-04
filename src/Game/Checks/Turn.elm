@@ -1923,7 +1923,7 @@ combatPlaybackChecks first second =
                                 , attackers = [ { unit = attacker, health = { current = 16, maximum = 16 } } ]
                                 , target = Nothing
                                 , targetHits = []
-                                , building = Just { kind = BuildingKind.Fortress, before = { current = 8, maximum = 8 }, after = { current = 7, maximum = 8 } }
+                                , building = Just { kind = BuildingKind.Fortress, owner = Nothing, before = { current = 8, maximum = 8 }, after = { current = 7, maximum = 8 } }
                                 }
                     }
 
@@ -2145,6 +2145,7 @@ combatPlaybackChecks first second =
                         | building =
                             Just
                                 { kind = BuildingKind.Supply
+                                , owner = Nothing
                                 , before =
                                     { current = 3
                                     , maximum = 3
@@ -2184,6 +2185,7 @@ combatPlaybackChecks first second =
                         , building =
                             Just
                                 { kind = BuildingKind.Fuel
+                                , owner = Nothing
                                 , before =
                                     { current = 1
                                     , maximum = 1
@@ -3575,14 +3577,14 @@ mergedImpactChecks fixture =
                 firstHit =
                     { smaller
                         | target = Just { unit = fixture.target, health = firstHealth }
-                        , building = Just { kind = BuildingKind.Supply, before = { current = 3, maximum = 3 }, after = { current = 2, maximum = 3 } }
+                        , building = Just { kind = BuildingKind.Supply, owner = Nothing, before = { current = 3, maximum = 3 }, after = { current = 2, maximum = 3 } }
                     }
 
                 lastHit : IndirectImpact
                 lastHit =
                     { visible
                         | target = Just { unit = fixture.target, health = lastHealth }
-                        , building = Just { kind = BuildingKind.Supply, before = { current = 2, maximum = 3 }, after = { current = 1, maximum = 3 } }
+                        , building = Just { kind = BuildingKind.Supply, owner = Nothing, before = { current = 2, maximum = 3 }, after = { current = 1, maximum = 3 } }
                     }
 
                 confirmed : Shot
@@ -3608,7 +3610,7 @@ mergedImpactChecks fixture =
                     case panel.encounter of
                         TurnPlayback.Impact impact ->
                             (Maybe.map .health impact.target == Just { before = firstHealth.before, after = lastHealth.after })
-                                && (impact.building == Just { kind = BuildingKind.Supply, before = { current = 3, maximum = 3 }, after = { current = 1, maximum = 3 } })
+                                && (impact.building == Just { kind = BuildingKind.Supply, owner = Nothing, before = { current = 3, maximum = 3 }, after = { current = 1, maximum = 3 } })
                                 && (participants panel == [ firstGun.id, secondGun.id ])
 
                         _ ->
@@ -4654,6 +4656,7 @@ deathPlaybackChecks id =
                 building : Building
                 building =
                     { kind = kind
+                    , owner = Nothing
                     , position = { x = 2, y = 2 }
                     , stock = Nothing
                     , hp = { current = 3, maximum = 3 }

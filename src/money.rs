@@ -1,0 +1,26 @@
+//! Dollar-denominated payments and player balances.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy)]
+pub(crate) struct Income(i32);
+
+impl Income {
+    pub(crate) const fn from_dollars(dollars: i32) -> Self {
+        Self(dollars)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct Purse(i32);
+
+impl Purse {
+    pub(crate) fn dollars(self) -> i32 {
+        self.0
+    }
+
+    pub(crate) fn credit(&mut self, income: Income) {
+        self.0 = self.0.saturating_add(income.0);
+    }
+}

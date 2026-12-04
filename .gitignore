@@ -30,6 +30,7 @@
 
 # Source artwork and obsolete exports stay local; commit only runtime sprites.
 /artwork/
+/design/buildings/city/*.png
 /public/assets/*
 !/public/assets/README.md
 !/public/assets/fightlines-logo-v1.png
@@ -44,6 +45,12 @@
 !/public/assets/fuel-drums-illustrated-v1.png
 !/public/assets/destroyed-depot-illustrated-v1.png
 !/public/assets/fortress-illustrated-v2.png
+!/public/assets/city-central-tower-v2.png
+!/public/assets/city-central-tower-v2-red.png
+!/public/assets/city-central-tower-v2-blue.png
+!/public/assets/city-central-tower-destroyed-v1.png
+!/public/assets/city-central-tower-destroyed-v1-red.png
+!/public/assets/city-central-tower-destroyed-v1-blue.png
 !/public/assets/supply-crate-illustrated-v1.png
 !/public/assets/pack-horse-illustrated-v1.png
 !/public/assets/pack-horse-illustrated-v2.png

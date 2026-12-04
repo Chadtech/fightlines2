@@ -101,6 +101,7 @@ import Game.PlannedOrder as PlannedOrder
 import Game.PlannedTransport as PlannedTransport exposing (DismountedInfantry)
 import Game.PlaybackPresentation as PlaybackPresentation
 import Game.PlayerNumber as PlayerNumber
+import Game.Purse as Purse exposing (Purse)
 import Game.Selection
     exposing
         ( Selection(..)
@@ -212,6 +213,7 @@ type alias Model =
     , name : String
     , mapType : MapId
     , matchup : Matchup
+    , purse : Purse
     , map : Map
     , units : List Unit
     , buildings : List Building
@@ -253,6 +255,7 @@ type alias WorkspaceLayout =
 
 type alias Snapshot =
     { inactivity : Inactivity
+    , purse : Purse
     , battlefield : BattlefieldSnapshot.Snapshot
     , supplyRules : Supply.Rules
     , movementRules : List Movement.Rule
@@ -479,6 +482,7 @@ init shared origin flags =
             , name = flags.snapshot.battlefield.name
             , mapType = flags.snapshot.battlefield.mapType
             , matchup = flags.matchup
+            , purse = flags.snapshot.purse
             , map = flags.snapshot.battlefield.map
             , units = flags.snapshot.battlefield.units
             , buildings = flags.snapshot.battlefield.depots
@@ -1516,7 +1520,10 @@ reconcileTurnSnapshot snapshot previousTurn model =
         let
             applyFrame : Maybe TurnPlayback.InvariantViolation -> TurnPlayback.Frame -> Model
             applyFrame violation frame =
-                { model | supplyRules = snapshot.supplyRules }
+                { model
+                    | supplyRules = snapshot.supplyRules
+                    , purse = snapshot.purse
+                }
                     |> setMap snapshot.battlefield.map
                     |> setBuildings frame.depots
                     |> setSupplyCrates frame.supplyCrates
@@ -1686,6 +1693,7 @@ snapshotSelection : SelectionSet Snapshot Api.Object.GameSnapshot
 snapshotSelection =
     SS.succeed Snapshot
         |> SS.with Inactivity.selection
+        |> SS.with (SS.map Purse.fromDollars SnapshotApi.purse)
         |> SS.with BattlefieldSnapshot.selection
         |> SS.with (SnapshotApi.scenario (Scenario.supplyRules Supply.rulesSelection))
         |> SS.with (SnapshotApi.movementRules Movement.ruleSelection)
@@ -6017,6 +6025,20 @@ viewControls zoom =
         |> H.map BattlefieldMsg
 
 
+visiblePurse : Model -> Maybe Purse
+visiblePurse model =
+    let
+        hasCities : Bool
+        hasCities =
+            List.any Building.isCity model.buildings
+    in
+    if hasCities && (playback model == Nothing) then
+        Just model.purse
+
+    else
+        Nothing
+
+
 desktopView : Model -> List (Html Msg)
 desktopView model =
     BattlefieldWorkspace.toHtml
@@ -6030,6 +6052,7 @@ desktopView model =
                 { enabled = canOpenDialog model
                 , turnNumber = displayedTurnNumber model
                 , matchup = model.matchup
+                , purse = visiblePurse model
                 , mobile = False
                 }
                 |> H.map GameMenuMsg
@@ -6086,6 +6109,7 @@ mobileView model =
                         { enabled = canOpenDialog model
                         , turnNumber = displayedTurnNumber model
                         , matchup = model.matchup
+                        , purse = visiblePurse model
                         , mobile = True
                         }
                         |> H.map GameMenuMsg
@@ -6916,7 +6940,7 @@ ambushCosts unit order =
         PlannedOrder.Sabotage _ ->
             [ H.p
                 []
-                [ H.text "destroys the depot or fortress after combat if this infantry survives; no movement or firing"
+                [ H.text "destroys the building after combat if this infantry survives; no movement or firing"
                 ]
             , H.p
                 []

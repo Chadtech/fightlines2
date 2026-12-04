@@ -8,6 +8,7 @@ module Game.IndirectImpact exposing
     )
 
 import Api.Enum.BuildingKind exposing (BuildingKind)
+import Api.Enum.PlayerNumber exposing (PlayerNumber)
 import Api.Object
 import Api.Object.BuildingImpact as BuildingImpactApi
 import Api.Object.IndirectFireAttacker as AttackerApi
@@ -32,6 +33,7 @@ type alias IndirectImpact =
 
 type alias BuildingImpact =
     { kind : BuildingKind
+    , owner : Maybe PlayerNumber
     , before : Building.Hp
     , after : Building.Hp
     }
@@ -74,6 +76,7 @@ buildingSelection : SelectionSet BuildingImpact Api.Object.BuildingImpact
 buildingSelection =
     SS.succeed BuildingImpact
         |> SS.with BuildingImpactApi.kind
+        |> SS.with BuildingImpactApi.owner
         |> SS.with (BuildingImpactApi.before Building.hpSelection)
         |> SS.with (BuildingImpactApi.after Building.hpSelection)
 

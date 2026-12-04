@@ -621,6 +621,7 @@ diggingTerrainChecks infantryId =
                                 depot : Building
                                 depot =
                                     { kind = kind
+                                    , owner = Nothing
                                     , position = position
                                     , stock = Nothing
                                     , hp = { current = current, maximum = 1 }
@@ -647,6 +648,7 @@ sabotagePlanningChecks infantryId truckId =
         depot : Building
         depot =
             { kind = BuildingKind.Supply
+            , owner = Nothing
             , position =
                 { x = 1
                 , y = 1
@@ -924,6 +926,9 @@ cargoLoadingChecks infantryId truckId passengerId =
                         BuildingKind.Fortress ->
                             8
 
+                        BuildingKind.City ->
+                            3
+
                 stock : Maybe Supply.Stock
                 stock =
                     if kind == BuildingKind.Fortress then
@@ -938,6 +943,7 @@ cargoLoadingChecks infantryId truckId passengerId =
             { fixture
                 | buildings =
                     [ { kind = kind
+                      , owner = Nothing
                       , position =
                             { x = 3
                             , y = 1
@@ -3524,6 +3530,7 @@ planningChecks infantryId truckId passengerId =
             context
                 |> setBoardBuildings
                     [ { kind = BuildingKind.Supply
+                      , owner = Nothing
                       , position =
                             { x = 3
                             , y = 1
@@ -3539,6 +3546,7 @@ planningChecks infantryId truckId passengerId =
                             }
                       }
                     , { kind = BuildingKind.Supply
+                      , owner = Nothing
                       , position =
                             { x = 4
                             , y = 1

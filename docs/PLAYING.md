@@ -790,8 +790,8 @@ Indirect fire ignores both the gun's facing and the defender's facing. It receiv
 no side or rear bonus. Readiness, relative health, terrain cover, trenches, and
 fortress protection still affect damage.
 
-Depots and fortresses can be destroyed by indirect fire or infantry sabotage.
-Fuel depots have 1 HP, supply depots 3 HP, and fortresses 8 HP.
+Depots, fortresses, and cities can be destroyed by indirect fire or infantry
+sabotage. Fuel depots have 1 HP, supply depots and cities 3 HP, and fortresses 8 HP.
 Every shell removes one HP, independently of the
 normal damage to a unit occupying that tile. Ordinary direct
 combat damages only units. Ground supply crates and fuel drums are unaffected.
@@ -803,12 +803,18 @@ the fortress is destroyed. Adjacent units receive no bonus. Fortresses provide
 no supplies, fuel, or loadable freight. Place them with the **fortress** brush in
 the map editor's **buildings** group; depots use that group too.
 
-Infantry already standing on a surviving depot or fortress can choose **sabotage**, spending
+Each player starts with an empty purse. At the end of each resolved turn, every
+surviving city pays $1,000 to its owner. A city destroyed that turn pays no
+income. Its red or blue paint shows the owner, and the game header shows your
+purse. Cities stay with their starting owner and provide no supplies, fuel, or
+fortress protection.
+
+Infantry already standing on a surviving building can choose **sabotage**, spending
 the whole turn and normal supply upkeep without moving or firing. If they survive
 combat, they destroy the building and any stock before loading or replenishment.
 Infantry cannot sabotage during a dismount. Destruction has no blast damage;
-tanks cannot sabotage. Destroyed depots remain passable and inspectable, with no
-refilling or freight loading. Fog retains the last observed depot condition.
+tanks cannot sabotage. Destroyed buildings remain passable and inspectable.
+Fog retains the last observed building condition.
 
 Only on-board field guns can choose **indirect fire**. Select any tile within a
 9-tile circular radius, including fog-covered and occupied tiles. Intervening

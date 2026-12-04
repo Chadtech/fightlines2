@@ -556,7 +556,7 @@ pub fn validate(
         if sabotage {
             let position = unit
                 .board_position()
-                .ok_or("sabotage requires infantry already on a depot or fortress.")?;
+                .ok_or("sabotage requires infantry already on a building.")?;
             if unit.kind() != UnitKind::Infantry || starts_at_exit.is_some() {
                 return Err("only infantry already on the map can sabotage.");
             }
@@ -565,7 +565,7 @@ pub fn validate(
                 .iter()
                 .any(|building| building.position == position && !building.is_destroyed())
             {
-                return Err("sabotage requires an intact depot or fortress beneath the infantry.");
+                return Err("sabotage requires an intact building beneath the infantry.");
             }
             if path.len() != 1
                 || input.direction.is_some()
@@ -607,7 +607,7 @@ pub fn validate(
                     .iter()
                     .any(|building| building.position == position)
             }) {
-                return Err("infantry cannot dig in on depots or fortresses.");
+                return Err("infantry cannot dig in on buildings.");
             }
             if path.len() != 1
                 || input.direction.is_some()
@@ -1623,6 +1623,7 @@ impl Turns {
                 units
             };
             let settlement = scenario.finish_turn_resources(self.number);
+            scenario.collect_city_income();
             for report in &mut reports {
                 report.finish(&initial_units, scenario, &settlement);
             }
@@ -3275,10 +3276,7 @@ mod tests {
                     let mut turns = Turns::default();
                     let result = turns.submit(&mut scenario, PlayerNumber::Player1, 1, inputs);
                     if position == Coordinate::new(0, 0) {
-                        assert_eq!(
-                            result,
-                            Err("infantry cannot dig in on depots or fortresses.")
-                        );
+                        assert_eq!(result, Err("infantry cannot dig in on buildings."));
                         assert!(turns.orders.iter().all(Option::is_none));
                         assert_eq!(serde_json::to_value(&scenario)?, before);
                     } else {
@@ -5102,6 +5100,47 @@ mod tests {
     }
 
     #[test]
+    fn surviving_cities_pay_their_owners_once_per_completed_turn() -> TestResult<()> {
+        let mut scenario = bombardment_fixture()?;
+        let red = PlayerNumber::Player1;
+        let blue = PlayerNumber::Player2;
+        scenario.buildings = vec![
+            Building::city(Coordinate::new(1, 1), red),
+            Building::city(Coordinate::new(2, 1), red),
+            Building::city(Coordinate::new(9, 1), blue),
+            Building::new(BuildingKind::Supply, Coordinate::new(5, 1)),
+        ];
+        let mut turns = Turns::default();
+        assert_eq!(scenario.purse(red).dollars(), 0);
+        assert_eq!(scenario.purse(blue).dollars(), 0);
+
+        let first = holds(&scenario, red)?;
+        turns.submit(&mut scenario, red, 1, first.clone())?;
+        turns.submit(&mut scenario, red, 1, first)?;
+        assert_eq!(scenario.purse(red).dollars(), 0);
+        assert_eq!(scenario.purse(blue).dollars(), 0);
+
+        let second = holds(&scenario, blue)?;
+        turns.submit(&mut scenario, blue, 1, second)?;
+        assert_eq!(scenario.purse(red).dollars(), 2_000);
+        assert_eq!(scenario.purse(blue).dollars(), 1_000);
+
+        let first = holds(&scenario, red)?;
+        let mut second = holds(&scenario, blue)?;
+        second.first_mut().fixture()?.sabotage = Some(true);
+        turns.submit(&mut scenario, red, 2, first)?;
+        turns.submit(&mut scenario, blue, 2, second)?;
+        assert_eq!(scenario.purse(red).dollars(), 4_000);
+        assert_eq!(scenario.purse(blue).dollars(), 1_000);
+        assert!(scenario.buildings.get(2).fixture()?.is_destroyed());
+
+        let archived: Scenario = serde_json::from_value(serde_json::to_value(&scenario)?)?;
+        assert_eq!(archived.purse(red).dollars(), 4_000);
+        assert_eq!(archived.purse(blue).dollars(), 1_000);
+        Ok(())
+    }
+
+    #[test]
     fn locks_orders_resolves_once_and_rejects_stale_turns() -> TestResult<()> {
         let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         let mut turns = Turns::default();
@@ -6250,6 +6289,7 @@ mod tests {
             (BuildingKind::Fuel, 1),
             (BuildingKind::Supply, 3),
             (BuildingKind::Fortress, 8),
+            (BuildingKind::City, 3),
         ] {
             for freight_kind in [ResourceKind::Fuel, ResourceKind::Supply] {
                 let mut scenario = bombardment_fixture()?;
@@ -6259,7 +6299,12 @@ mod tests {
                     .last_mut()
                     .fixture()?
                     .move_to(Coordinate::new(19, 1));
-                let depot = Building::new(kind, position);
+                let defender = PlayerNumber::Player2;
+                let depot = if kind == BuildingKind::City {
+                    Building::city(position, defender)
+                } else {
+                    Building::new(kind, position)
+                };
                 let starting_stock = depot.stock.current;
                 scenario.buildings.push(depot);
                 let freight = GroundSupplyCrate {
@@ -6281,6 +6326,12 @@ mod tests {
                     let depot = scenario.buildings.first().fixture()?;
                     assert_eq!(depot.hit_points().current, hits - hit);
                     assert_eq!(depot.is_destroyed(), hit == hits);
+                    let expected_purse = if kind == BuildingKind::City {
+                        hit.min(hits - 1) * 1_000
+                    } else {
+                        0
+                    };
+                    assert_eq!(scenario.purse(defender).dollars(), expected_purse);
                     let expected_stock = if hit == hits { 0 } else { starting_stock };
                     assert_eq!(depot.stock.current, expected_stock);
                     assert_eq!(scenario.supply_crates, vec![freight.clone()]);

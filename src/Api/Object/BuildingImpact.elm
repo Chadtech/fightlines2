@@ -5,6 +5,7 @@
 module Api.Object.BuildingImpact exposing (..)
 
 import Api.Enum.BuildingKind
+import Api.Enum.PlayerNumber
 import Api.InputObject
 import Api.Interface
 import Api.Object
@@ -23,6 +24,11 @@ import Json.Decode as Decode
 kind : SelectionSet Api.Enum.BuildingKind.BuildingKind Api.Object.BuildingImpact
 kind =
     Object.selectionForField "Enum.BuildingKind.BuildingKind" "kind" [] Api.Enum.BuildingKind.decoder
+
+
+owner : SelectionSet (Maybe Api.Enum.PlayerNumber.PlayerNumber) Api.Object.BuildingImpact
+owner =
+    Object.selectionForField "(Maybe Enum.PlayerNumber.PlayerNumber)" "owner" [] (Api.Enum.PlayerNumber.decoder |> Decode.nullable)
 
 
 before :

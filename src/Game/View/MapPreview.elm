@@ -111,7 +111,7 @@ placed position image =
 buildingToSvg : BuildingPlacement -> Svg msg
 buildingToSvg building =
     Svg.image
-        [ SA.xlinkHref (Building.kindImage building.kind)
+        [ SA.xlinkHref (Building.intactImage building)
         , SA.width "16"
         , SA.height "16"
         , SA.pointerEvents "none"

@@ -480,6 +480,8 @@ impl IndirectImpact {
 #[derive(Clone, Debug, GraphQLObject, Serialize, Deserialize)]
 pub struct BuildingImpact {
     pub kind: BuildingKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<PlayerNumber>,
     pub before: BuildingHp,
     pub after: BuildingHp,
 }
@@ -1343,6 +1345,7 @@ impl Combat {
                 building.take_structural_hit();
                 impact.building = Some(BuildingImpact {
                     kind: building.kind,
+                    owner: building.owner,
                     before,
                     after: building.hit_points(),
                 });

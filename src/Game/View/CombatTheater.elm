@@ -909,6 +909,7 @@ buildingDamageAt panel =
                     in
                     { building =
                         { kind = damage.kind
+                        , owner = damage.owner
                         , position = impact.destination
                         , stock = Nothing
                         , hp = hp
@@ -2580,6 +2581,9 @@ buildingBackdropPath theme kind =
 
         ( _, BuildingKind.Fortress ) ->
             "assets/combat-backdrops-anime-v1/fortress.png"
+
+        ( _, BuildingKind.City ) ->
+            backdropPath theme Terrain.Plain
 
         ( MapTheme.Snow, _ ) ->
             "assets/combat-backdrops-anime-v1/snowy-depot.png"

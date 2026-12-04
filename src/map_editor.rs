@@ -109,6 +109,7 @@ struct TerrainPlacementInput {
 struct BuildingPlacementInput {
     position: PositionInput,
     kind: BuildingKind,
+    owner: Option<PlayerNumber>,
 }
 #[derive(GraphQLInputObject)]
 struct UnitPlacementInput {
@@ -169,6 +170,7 @@ impl MapDefinitionInput {
                     Ok(BuildingPlacement {
                         position: building.position.coordinate()?,
                         kind: building.kind,
+                        owner: building.owner,
                     })
                 })
                 .collect::<FieldResult<_>>()?,
@@ -374,6 +376,7 @@ mod tests {
                 .map(|building| BuildingPlacementInput {
                     position: position(building.position),
                     kind: building.kind,
+                    owner: building.owner,
                 })
                 .collect(),
             units: definition

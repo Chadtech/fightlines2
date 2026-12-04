@@ -243,6 +243,7 @@ pub fn observed_scenario(
     visible: &BTreeSet<Coordinate>,
 ) -> Scenario {
     let mut observed = scenario.clone();
+    observed.conceal_opponent_purse(player_number);
     observed.units.retain(|unit| {
         unit.player_number() == player_number || unit_observable(&scenario.map, visible, unit)
     });
@@ -667,6 +668,7 @@ mod tests {
             BuildingKind::Supply,
             BuildingKind::Fuel,
             BuildingKind::Fortress,
+            BuildingKind::City,
         ] {
             check_building_destruction_memory(kind)?;
         }
@@ -676,7 +678,13 @@ mod tests {
     fn check_building_destruction_memory(kind: BuildingKind) -> TestResult<()> {
         let mut board = scenario(UnitKind::Infantry, "............")?;
         let position = Coordinate::new(7, 0);
-        board.buildings = vec![Building::new(kind, position)];
+        let building = if kind == BuildingKind::City {
+            Building::city(position, PlayerNumber::Player2)
+        } else {
+            Building::new(kind, position)
+        };
+        let owner = building.owner;
+        board.buildings = vec![building];
         let mut observation = PlayerObservation::new(&board, PlayerNumber::Player1);
         board.buildings.first_mut().fixture()?.sabotage();
         let resolution = |board: &Scenario| TurnResolution {
@@ -707,6 +715,7 @@ mod tests {
             .fixture()?;
         assert!(frame.sabotages.is_empty());
         assert!(!frame.buildings.first().fixture()?.is_destroyed());
+        assert_eq!(frame.buildings.first().fixture()?.owner, owner);
         board.units.first_mut().fixture()?.move_to(position);
         observation.resolve(&board, PlayerNumber::Player1, &resolution(&board));
         let frame = observation
@@ -738,6 +747,7 @@ mod tests {
         let mut snapshot = observed_scenario(&board, PlayerNumber::Player1, &visible);
         observation.apply_building_memory(&mut snapshot.buildings);
         assert!(snapshot.buildings.first().fixture()?.is_destroyed());
+        assert_eq!(snapshot.buildings.first().fixture()?.owner, owner);
         Ok(())
     }
 

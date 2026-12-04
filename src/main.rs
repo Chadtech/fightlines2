@@ -29,6 +29,7 @@ mod map_thumbnail;
 mod match_making;
 mod matchmaking_data;
 mod matchmaking_sms;
+mod money;
 mod movement;
 mod movement_resolution;
 mod planning_error;

@@ -57,6 +57,7 @@ type alias Definition =
 type alias BuildingPlacement =
     { position : Coordinate
     , kind : BuildingKind
+    , owner : Maybe PlayerNumber
     }
 
 
@@ -187,6 +188,7 @@ buildingSelection =
     SS.succeed BuildingPlacement
         |> SS.with (BuildingApi.position Coordinate.selection)
         |> SS.with BuildingApi.kind
+        |> SS.with BuildingApi.owner
 
 
 unitSelection : SelectionSet UnitPlacement Api.Object.UnitPlacement
@@ -265,6 +267,13 @@ buildingInput building =
         { position = positionInput building.position
         , kind = building.kind
         }
+        (\options ->
+            { options
+                | owner =
+                    Maybe.map Optional.Present building.owner
+                        |> Maybe.withDefault Optional.Absent
+            }
+        )
 
 
 unitInput : UnitPlacement -> Input.UnitPlacementInput
