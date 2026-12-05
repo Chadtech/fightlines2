@@ -9,6 +9,10 @@ impl Income {
     pub(crate) const fn from_dollars(dollars: i32) -> Self {
         Self(dollars)
     }
+
+    pub(crate) fn dollars(self) -> i32 {
+        self.0
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -20,7 +24,9 @@ impl Purse {
         self.0
     }
 
-    pub(crate) fn credit(&mut self, income: Income) {
+    pub(crate) fn credit(&mut self, income: Income) -> Income {
+        let before = self.0;
         self.0 = self.0.saturating_add(income.0);
+        Income(self.0 - before)
     }
 }

@@ -410,11 +410,11 @@ blinks and remains steady with reduced motion enabled. Empty trucks have no badg
 
 ## Sight and fog of war
 
-Sight is shared by all your units. Infantry see 3 tiles, field guns 3,
-trucks 1, and tanks 1, using a circular radius measured between tile
-centers. Standing on a hill grants +1 sight and lets units see over intervening
-hills and forests, but mountains still block their view. For units on ground
-terrain, intervening hills, mountains, and forests block
+Your units and surviving cities share sight. Infantry, field guns, and cities
+see 3 tiles. Trucks and tanks see 1 tile. Sight uses a circular radius measured
+between tile centers. A hill grants +1 sight and lets observers see over
+intervening hills and forests. Mountains still block sight from hills. For
+observers on ground terrain, intervening hills, mountains, and forests block
 sight beyond them when the sight line crosses their tile. Merely touching a
 corner does not block sight, so open diagonal tiles remain visible; the blocking
 hill itself remains visible. Forests
@@ -790,8 +790,9 @@ Indirect fire ignores both the gun's facing and the defender's facing. It receiv
 no side or rear bonus. Readiness, relative health, terrain cover, trenches, and
 fortress protection still affect damage.
 
-Depots, fortresses, and cities can be destroyed by indirect fire or infantry
-sabotage. Fuel depots have 1 HP, supply depots and cities 3 HP, and fortresses 8 HP.
+Depots, fortresses, cities, and factories can be destroyed by indirect fire or
+infantry sabotage. Fuel depots have 1 HP, supply depots, cities, and factories
+have 3 HP, and fortresses have 8 HP.
 Every shell removes one HP, independently of the
 normal damage to a unit occupying that tile. Ordinary direct
 combat damages only units. Ground supply crates and fuel drums are unaffected.
@@ -803,18 +804,24 @@ the fortress is destroyed. Adjacent units receive no bonus. Fortresses provide
 no supplies, fuel, or loadable freight. Place them with the **fortress** brush in
 the map editor's **buildings** group; depots use that group too.
 
-Each player starts with an empty purse. At the end of each resolved turn, every
+Each player starts with $0 cash. At the end of each resolved turn, every
 surviving city pays $1,000 to its owner. A city destroyed that turn pays no
-income. Its red or blue paint shows the owner, and the game header shows your
-purse. Cities stay with their starting owner and provide no supplies, fuel, or
+income. On maps with cities, the game header shows your cash and estimated
+income per turn. The new-turn report shows the amount you earned on the turn
+that just ended. A city's red or blue paint shows its starting owner, which
+stays the same throughout the game. Cities provide no supplies, fuel, or
 fortress protection.
+
+Factories also keep their starting owner, shown by their red or blue walls.
+Place them with the **factory** brush in the map editor's **buildings** group.
 
 Infantry already standing on a surviving building can choose **sabotage**, spending
 the whole turn and normal supply upkeep without moving or firing. If they survive
 combat, they destroy the building and any stock before loading or replenishment.
 Infantry cannot sabotage during a dismount. Destruction has no blast damage;
 tanks cannot sabotage. Destroyed buildings remain passable and inspectable.
-Fog retains the last observed building condition.
+You can see the current condition of your cities even after destruction.
+Other buildings in fog show their last observed condition.
 
 Only on-board field guns can choose **indirect fire**. Select any tile within a
 9-tile circular radius, including fog-covered and occupied tiles. Intervening

@@ -7,13 +7,13 @@ module Game.Building exposing
     , hpSelection
     , image
     , intactImage
-    , isCity
     , isDestroyed
     , kindImage
     , kindLabel
     , label
     , loadingSource
     , placementLabel
+    , requiresOwner
     , resourceKind
     , selection
     , stockDescription
@@ -71,9 +71,17 @@ hpSelection =
         |> SS.with HpApi.maximum
 
 
-isCity : Building -> Bool
-isCity building =
-    building.kind == BuildingKind.City
+requiresOwner : BuildingKind -> Bool
+requiresOwner kind =
+    case kind of
+        BuildingKind.City ->
+            True
+
+        BuildingKind.Factory ->
+            True
+
+        _ ->
+            False
 
 
 isDestroyed : Building -> Bool
@@ -94,6 +102,9 @@ resourceKind building =
             Nothing
 
         BuildingKind.City ->
+            Nothing
+
+        BuildingKind.Factory ->
             Nothing
 
 
@@ -150,6 +161,9 @@ kindLabel kind =
         BuildingKind.City ->
             "city"
 
+        BuildingKind.Factory ->
+            "factory"
+
 
 image : Building -> String
 image building =
@@ -168,6 +182,12 @@ intactImage building =
 
         ( BuildingKind.City, Just PlayerNumber.Player2 ) ->
             "assets/city-central-tower-v2-blue.png"
+
+        ( BuildingKind.Factory, Just PlayerNumber.Player1 ) ->
+            "assets/factory-flat-pitched-roof-red.png"
+
+        ( BuildingKind.Factory, Just PlayerNumber.Player2 ) ->
+            "assets/factory-flat-pitched-roof-blue.png"
 
         _ ->
             kindImage building.kind
@@ -188,6 +208,9 @@ kindImage kind =
         BuildingKind.City ->
             "assets/city-central-tower-v2.png"
 
+        BuildingKind.Factory ->
+            "assets/factory-flat-pitched-roof.png"
+
 
 description : Building -> String
 description building =
@@ -203,6 +226,9 @@ description building =
 
         BuildingKind.City ->
             "the owner earns $1,000 at the end of each turn the city survives. indirect fire and infantry sabotage can destroy it."
+
+        BuildingKind.Factory ->
+            "a factory keeps its starting owner. indirect fire and infantry sabotage can destroy it."
 
 
 stockDescription : ResourceKind -> String

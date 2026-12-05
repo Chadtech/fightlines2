@@ -81,6 +81,7 @@ import Game.CurrentTurn as CurrentTurn
 import Game.DestinationFeedback exposing (DestinationFeedback(..))
 import Game.Direction as Direction
 import Game.DirectionPlanning as DirectionPlanning
+import Game.Dollars as Dollars
 import Game.Inactivity as Inactivity exposing (Inactivity)
 import Game.IndirectFirePlanning as IndirectFirePlanning
 import Game.Inspection as Inspection exposing (Inspection(..))
@@ -101,7 +102,7 @@ import Game.PlannedOrder as PlannedOrder
 import Game.PlannedTransport as PlannedTransport exposing (DismountedInfantry)
 import Game.PlaybackPresentation as PlaybackPresentation
 import Game.PlayerNumber as PlayerNumber
-import Game.Purse as Purse exposing (Purse)
+import Game.Purse as Purse
 import Game.Selection
     exposing
         ( Selection(..)
@@ -198,6 +199,14 @@ type alias PlaybackAudio =
     }
 
 
+type alias PlaybackAudioInputs =
+    { animation : Maybe TurnPlayback.Playback
+    , map : Map
+    , movementPaused : Bool
+    , skipLossDialogs : Bool
+    }
+
+
 type alias Model =
     { session : GameSession
     , currentTurn : CurrentTurn.Model
@@ -213,7 +222,7 @@ type alias Model =
     , name : String
     , mapType : MapId
     , matchup : Matchup
-    , purse : Purse
+    , cash : Maybe Purse.Status
     , map : Map
     , units : List Unit
     , buildings : List Building
@@ -255,7 +264,7 @@ type alias WorkspaceLayout =
 
 type alias Snapshot =
     { inactivity : Inactivity
-    , purse : Purse
+    , cash : Maybe Purse.Status
     , battlefield : BattlefieldSnapshot.Snapshot
     , supplyRules : Supply.Rules
     , movementRules : List Movement.Rule
@@ -482,7 +491,7 @@ init shared origin flags =
             , name = flags.snapshot.battlefield.name
             , mapType = flags.snapshot.battlefield.mapType
             , matchup = flags.matchup
-            , purse = flags.snapshot.purse
+            , cash = flags.snapshot.cash
             , map = flags.snapshot.battlefield.map
             , units = flags.snapshot.battlefield.units
             , buildings = flags.snapshot.battlefield.depots
@@ -1341,22 +1350,6 @@ orderMenuUnit model =
             (OrderPlanning.orderMenuUnit model.map model.units)
 
 
-isStaleOrderPick : Msg -> Model -> Bool
-isStaleOrderPick msg model =
-    case msg of
-        OrderMenuMsg (OrderMenu.OrderPicked id _) ->
-            let
-                activeMenu : Maybe UnitId
-                activeMenu =
-                    TurnLifecycle.planning model.currentTurn.phase
-                        |> Maybe.andThen OrderPlanning.orderMenuUnitId
-            in
-            (activeMenu /= Just id) || planningLocked model || hasDialog model
-
-        _ ->
-            False
-
-
 dismountOrderProgress : Model -> Maybe OrderPlanning.DismountOrderProgress
 dismountOrderProgress model =
     TurnLifecycle.planning model.currentTurn.phase
@@ -1522,7 +1515,7 @@ reconcileTurnSnapshot snapshot previousTurn model =
             applyFrame violation frame =
                 { model
                     | supplyRules = snapshot.supplyRules
-                    , purse = snapshot.purse
+                    , cash = snapshot.cash
                 }
                     |> setMap snapshot.battlefield.map
                     |> setBuildings frame.depots
@@ -1691,9 +1684,24 @@ pollStatusSelection =
 
 snapshotSelection : SelectionSet Snapshot Api.Object.GameSnapshot
 snapshotSelection =
+    let
+        cashSelection : SelectionSet (Maybe Purse.Status) Api.Object.GameSnapshot
+        cashSelection =
+            SS.succeed Purse.status
+                |> SS.with
+                    (SS.map
+                        (Dollars.fromInt >> Purse.fromDollars)
+                        SnapshotApi.purse
+                    )
+                |> SS.with
+                    (SS.map
+                        (Maybe.map Dollars.fromInt)
+                        SnapshotApi.cityIncomeEstimate
+                    )
+    in
     SS.succeed Snapshot
         |> SS.with Inactivity.selection
-        |> SS.with (SS.map Purse.fromDollars SnapshotApi.purse)
+        |> SS.with cashSelection
         |> SS.with BattlefieldSnapshot.selection
         |> SS.with (SnapshotApi.scenario (Scenario.supplyRules Supply.rulesSelection))
         |> SS.with (SnapshotApi.movementRules Movement.ruleSelection)
@@ -2301,9 +2309,28 @@ advancePlayback delta model =
     in
     case advance delta model.currentTurn.phase of
         Just next ->
-            applyPlaybackFrame next model
-                |> automaticallyContinueCombat
-                |> presentPlaybackTransition delta model.currentTurn.phase
+            let
+                result : ( Model, Eff Msg )
+                result =
+                    applyPlaybackFrame next model
+                        |> automaticallyContinueCombat
+                        |> presentPlaybackTransition delta model.currentTurn.phase
+
+                inputs : PlaybackAudioInputs
+                inputs =
+                    playbackAudioInputs (Tuple.first result)
+            in
+            if playbackAudioInputs model == inputs then
+                -- A held playback frame still retries voices after audio recovers.
+                let
+                    audio : PlaybackAudio
+                    audio =
+                        playbackAudio inputs
+                in
+                result |> E.and (syncPlaybackAudio { before = audio, after = audio })
+
+            else
+                result
 
         Nothing ->
             model
@@ -2656,19 +2683,17 @@ remeasure the workspace when the rendered layout changes.
 
 Get the repository owner's approval before changing `superUpdate`.
 
+do not add anything to the super update without first clearing the idea with Chadtech
+
 -}
 superUpdate : LobbyId -> Msg -> Model -> ( Model, Eff Msg )
 superUpdate lobbyId msg model =
-    if isStaleOrderPick msg model then
-        E.withOut model
-
-    else
-        model
-            |> update lobbyId msg
-            |> E.andThen (recordUserInteraction lobbyId msg)
-            |> E.andThen (withLayoutMeasurement (workspaceLayout model))
-            |> E.and (E.audio (playAudio msg model))
-            |> E.andThen (withPlaybackAudio model)
+    model
+        |> update lobbyId msg
+        |> E.andThen (recordUserInteraction lobbyId msg)
+        |> E.andThen (withLayoutMeasurement (workspaceLayout model))
+        |> E.and (E.audio (playAudio msg model))
+        |> E.andThen (withPlaybackAudio model)
 
 
 handleSessionResponse :
@@ -3535,7 +3560,7 @@ update lobbyId msg model =
 
         OrderMenuMsg orderMsg ->
             model
-                |> handleOrderMsg orderMsg
+                |> handleOrderMsg lobbyId orderMsg
 
         PreviousOrderPressed ->
             ( model, focusAdjacentOrder List.reverse (focusedOrder model) model )
@@ -4530,8 +4555,12 @@ handleCurrentTurnMsg lobbyId msg model =
                         |> E.withOut
 
 
-handleOrderMsg : OrderMenu.Msg -> Model -> ( Model, Eff Msg )
-handleOrderMsg orderMsg model =
+handleOrderMsg :
+    LobbyId
+    -> OrderMenu.Msg
+    -> Model
+    -> ( Model, Eff Msg )
+handleOrderMsg lobbyId orderMsg model =
     case orderMsg of
         OrderMenu.InfoClicked ->
             if hasDialog model then
@@ -4567,10 +4596,27 @@ handleOrderMsg orderMsg model =
                 |> focusOrder order
                 |> E.withOut
 
-        OrderMenu.OrderPicked _ order ->
-            model
-                |> applyOrder order
-                |> E.withOut
+        OrderMenu.OrderPicked unitId order ->
+            let
+                activeMenu : Maybe UnitId
+                activeMenu =
+                    TurnLifecycle.planning model.currentTurn.phase
+                        |> Maybe.andThen OrderPlanning.orderMenuUnitId
+
+                canPickOrder : Bool
+                canPickOrder =
+                    (activeMenu == Just unitId)
+                        && not (planningLocked model)
+                        && not (hasDialog model)
+            in
+            if canPickOrder then
+                model
+                    |> applyOrder order
+                    |> recordPlayerActivity lobbyId
+                    |> E.and (E.audio (orderPickAudio order))
+
+            else
+                E.withOut model
 
         OrderMenu.ArrowedUpOrderMenu current ->
             ( model
@@ -4583,12 +4629,46 @@ handleOrderMsg orderMsg model =
             )
 
 
+orderPickAudio : UnitOrder.Order -> Audio.Event
+orderPickAudio order =
+    case order of
+        UnitOrder.StandGround ->
+            Audio.affirm
+
+        UnitOrder.HoldPosition ->
+            Audio.confirm
+
+        UnitOrder.Move ->
+            Audio.affirm
+
+        UnitOrder.AttackMove ->
+            Audio.affirm
+
+        UnitOrder.IndirectFire ->
+            Audio.affirm
+
+        UnitOrder.Sabotage ->
+            Audio.confirm
+
+        UnitOrder.DigIn ->
+            Audio.confirm
+
+        UnitOrder.Ambush ->
+            Audio.affirm
+
+
 recordUserInteraction : LobbyId -> Msg -> Model -> ( Model, Eff Msg )
 recordUserInteraction lobbyId msg model =
-    if
-        isUserInteraction msg
-            && gameInProgress model
-    then
+    if isUserInteraction msg then
+        recordPlayerActivity lobbyId model
+
+    else
+        E.withOut model
+
+
+recordPlayerActivity : LobbyId -> Model -> ( Model, Eff Msg )
+recordPlayerActivity lobbyId model =
+    if gameInProgress model then
         model
             |> mapAvailableSession
                 (\session -> { session | inactivity = Inactivity.recordInteraction session.inactivity })
@@ -4646,7 +4726,7 @@ isUserInteraction msg =
             True
 
         OrderMenuMsg (OrderMenu.OrderPicked _ _) ->
-            True
+            False
 
         OrderMenuMsg (OrderMenu.ArrowedUpOrderMenu _) ->
             True
@@ -5121,31 +5201,8 @@ playAudio msg model =
                 OrderMenu.OrderFocused _ ->
                     Audio.none
 
-                OrderMenu.OrderPicked _ order ->
-                    case order of
-                        UnitOrder.StandGround ->
-                            Audio.affirm
-
-                        UnitOrder.HoldPosition ->
-                            Audio.confirm
-
-                        UnitOrder.Move ->
-                            Audio.affirm
-
-                        UnitOrder.AttackMove ->
-                            Audio.affirm
-
-                        UnitOrder.IndirectFire ->
-                            Audio.affirm
-
-                        UnitOrder.Sabotage ->
-                            Audio.confirm
-
-                        UnitOrder.DigIn ->
-                            Audio.confirm
-
-                        UnitOrder.Ambush ->
-                            Audio.affirm
+                OrderMenu.OrderPicked _ _ ->
+                    Audio.none
 
                 OrderMenu.ArrowedUpOrderMenu _ ->
                     Audio.affirm
@@ -5455,28 +5512,32 @@ battlefieldClickAudio click model =
         Audio.affirm
 
 
-playbackAudio : Model -> PlaybackAudio
-playbackAudio model =
-    let
-        animation : Maybe TurnPlayback.Playback
-        animation =
-            playback model
-    in
+playbackAudioInputs : Model -> PlaybackAudioInputs
+playbackAudioInputs model =
+    { animation = playback model
+    , map = model.map
+    , movementPaused = model.battlefieldViewport == Nothing
+    , skipLossDialogs = model.skipUnitLossDialogs
+    }
+
+
+playbackAudio : PlaybackAudioInputs -> PlaybackAudio
+playbackAudio inputs =
     { movement =
         PlaybackPresentation.movingUnits
-            { playback = animation
-            , paused = model.battlefieldViewport == Nothing
-            , skipLossDialogs = model.skipUnitLossDialogs
+            { playback = inputs.animation
+            , paused = inputs.movementPaused
+            , skipLossDialogs = inputs.skipLossDialogs
             }
     , ambience =
         PlaybackPresentation.ambience
-            { map = model.map
-            , playback = animation
+            { map = inputs.map
+            , playback = inputs.animation
             , paused = False
             }
     , infantryFire =
         PlaybackPresentation.firingInfantry
-            { playback = animation
+            { playback = inputs.animation
             , paused = False
             }
     }
@@ -5485,24 +5546,37 @@ playbackAudio model =
 withPlaybackAudio : Model -> Model -> ( Model, Eff Msg )
 withPlaybackAudio before model =
     let
-        cues : List (Eff Msg)
-        cues =
-            PlaybackPresentation.audioBetween
-                { before = playback before
-                , after = playback model
-                }
-                |> List.map E.audio
+        beforeInputs : PlaybackAudioInputs
+        beforeInputs =
+            playbackAudioInputs before
 
-        loops : Eff Msg
-        loops =
-            syncPlaybackAudio
-                { before = playbackAudio before
-                , after = playbackAudio model
-                }
+        afterInputs : PlaybackAudioInputs
+        afterInputs =
+            playbackAudioInputs model
     in
-    ( model
-    , E.batch (loops :: cues)
-    )
+    if beforeInputs == afterInputs then
+        E.withOut model
+
+    else
+        let
+            cues : List (Eff Msg)
+            cues =
+                PlaybackPresentation.audioBetween
+                    { before = beforeInputs.animation
+                    , after = afterInputs.animation
+                    }
+                    |> List.map E.audio
+
+            loops : Eff Msg
+            loops =
+                syncPlaybackAudio
+                    { before = playbackAudio beforeInputs
+                    , after = playbackAudio afterInputs
+                    }
+        in
+        ( model
+        , E.batch (loops :: cues)
+        )
 
 
 syncPlaybackAudio :
@@ -5532,7 +5606,7 @@ syncPlaybackAudio { before, after } =
 stopPlaybackAudio : Model -> Eff msg
 stopPlaybackAudio model =
     syncPlaybackAudio
-        { before = playbackAudio model
+        { before = playbackAudio (playbackAudioInputs model)
         , after =
             { movement = []
             , ambience = []
@@ -6025,15 +6099,10 @@ viewControls zoom =
         |> H.map BattlefieldMsg
 
 
-visiblePurse : Model -> Maybe Purse
-visiblePurse model =
-    let
-        hasCities : Bool
-        hasCities =
-            List.any Building.isCity model.buildings
-    in
-    if hasCities && (playback model == Nothing) then
-        Just model.purse
+visibleCash : Model -> Maybe Purse.Status
+visibleCash model =
+    if playback model == Nothing then
+        model.cash
 
     else
         Nothing
@@ -6052,7 +6121,7 @@ desktopView model =
                 { enabled = canOpenDialog model
                 , turnNumber = displayedTurnNumber model
                 , matchup = model.matchup
-                , purse = visiblePurse model
+                , cash = visibleCash model
                 , mobile = False
                 }
                 |> H.map GameMenuMsg
@@ -6079,6 +6148,10 @@ desktopView model =
 mobileView : Model -> List (Html Msg)
 mobileView model =
     let
+        cash : Maybe Purse.Status
+        cash =
+            visibleCash model
+
         close : Button Msg
         close =
             if not (canOpenDialog model) then
@@ -6109,13 +6182,14 @@ mobileView model =
                         { enabled = canOpenDialog model
                         , turnNumber = displayedTurnNumber model
                         , matchup = model.matchup
-                        , purse = visiblePurse model
+                        , cash = cash
                         , mobile = True
                         }
                         |> H.map GameMenuMsg
                 , submit =
                     TurnControls.headerSubmit activity (turnSubmitLabel model)
                         |> H.map TurnControlsMsg
+                , cashVisible = cash /= Nothing
                 }
         , battlefield = battlefieldView model
         , hasSelection = currentSelection model /= Nothing

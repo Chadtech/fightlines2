@@ -455,14 +455,22 @@ pub enum BuildingKind {
     Fuel,
     Fortress,
     City,
+    Factory,
 }
 
 impl BuildingKind {
+    pub(crate) fn requires_owner(self) -> bool {
+        match self {
+            Self::City | Self::Factory => true,
+            Self::Supply | Self::Fuel | Self::Fortress => false,
+        }
+    }
+
     pub fn resource_kind(self) -> Option<ResourceKind> {
         match self {
             Self::Supply => Some(ResourceKind::Supply),
             Self::Fuel => Some(ResourceKind::Fuel),
-            Self::Fortress | Self::City => None,
+            Self::Fortress | Self::City | Self::Factory => None,
         }
     }
 }
@@ -488,7 +496,7 @@ pub struct BuildingHp {
 }
 
 impl Building {
-    pub fn new(kind: BuildingKind, position: Coordinate) -> Self {
+    pub fn new(kind: BuildingKind, position: Coordinate, owner: Option<PlayerNumber>) -> Self {
         let stock = match kind.resource_kind() {
             Some(resource) => ResourceStock::depot(resource),
             None => ResourceStock {
@@ -499,24 +507,17 @@ impl Building {
         Self {
             kind,
             position,
-            owner: None,
+            owner,
             stock,
             stock_visible: true,
             damage: 0,
         }
     }
 
-    pub fn city(position: Coordinate, owner: PlayerNumber) -> Self {
-        Self {
-            owner: Some(owner),
-            ..Self::new(BuildingKind::City, position)
-        }
-    }
-
     pub fn hit_points(&self) -> BuildingHp {
         let maximum = match self.kind {
             BuildingKind::Fuel => 1,
-            BuildingKind::Supply | BuildingKind::City => 3,
+            BuildingKind::Supply | BuildingKind::City | BuildingKind::Factory => 3,
             BuildingKind::Fortress => 8,
         };
         BuildingHp {
@@ -831,10 +832,7 @@ impl Scenario {
         let buildings = definition
             .buildings
             .iter()
-            .map(|starting| match starting.owner {
-                Some(owner) => Building::city(starting.position, owner),
-                None => Building::new(starting.kind, starting.position),
-            })
+            .map(|starting| Building::new(starting.kind, starting.position, starting.owner))
             .collect();
         Ok(Self {
             map,
@@ -853,17 +851,28 @@ impl Scenario {
         self.purses[player.opponent().index()] = Purse::default();
     }
 
-    pub(crate) fn collect_city_income(&mut self) {
-        const CITY_INCOME: Income = Income::from_dollars(1_000);
+    /// Cash settlement is available on boards with cities, even if this side has no survivors.
+    pub(crate) fn city_income(&self, player: PlayerNumber) -> Option<Income> {
+        const CITY_INCOME_DOLLARS: i32 = 1_000;
+        let mut cities = self
+            .buildings
+            .iter()
+            .filter(|building| building.kind == BuildingKind::City)
+            .peekable();
+        cities.peek()?;
+        let survivors = cities
+            .filter(|city| city.owner == Some(player) && !city.is_destroyed())
+            .count() as i32;
+        Some(Income::from_dollars(
+            CITY_INCOME_DOLLARS.saturating_mul(survivors),
+        ))
+    }
 
-        for building in &self.buildings {
-            if building.kind == BuildingKind::City
-                && !building.is_destroyed()
-                && let Some(owner) = building.owner
-            {
-                self.purses[owner.index()].credit(CITY_INCOME);
-            }
-        }
+    pub(crate) fn collect_city_income(&mut self) -> [Option<i32>; 2] {
+        PlayerNumber::ALL.map(|player| {
+            let income = self.city_income(player)?;
+            Some(self.purses[player.index()].credit(income).dollars())
+        })
     }
 
     /// A truck has two berths shared by passengers and supply crates.

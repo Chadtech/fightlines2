@@ -69,8 +69,9 @@ new-map creation. New drafts stay available in the map selector until refresh.
 
 Choose a map and paint terrain by clicking or dragging. Place starting units for
 either player, choose their facing, and place supply depots, fuel depots,
-fortresses, or cities. Pick a player when placing a city. Mirrored cities belong
-to the opposite side. Larger brushes, horizontal mirroring, themes, tile sizes,
+fortresses, cities, or factories. Pick a player when placing a city or factory.
+Mirrored buildings with an owner belong to the opposite side. Larger brushes,
+horizontal mirroring, themes, tile sizes,
 resizing, and undo/redo speed up authoring. Mirroring units swaps players and reflects
 east/west facing. East and west set a truck's initial sprite orientation.
 North and south use the team's default truck sprite orientation.
@@ -150,9 +151,9 @@ The released catalog includes **supply point**, **el alamein**, **blood gulch**,
 **sidewinder**, **black forest**, **ridgeway**,
 **three crossings**, **lake of pennsylvania**, **convoy country**, **bastion pass**,
 **frostbend**, **tobruk**, **crescent bay**, **long meadows**, **cedar clearing**,
-**the millstone**, **the seam**, **stillevatn**, and **t island**. Winter Front is
-a draft available for local authoring and playtesting. Each map has its own
-starting force, with full starting resources.
+**the millstone**, **the seam**, **stillevatn**, and **t island**. Foundry Road,
+Locktown, and Winter Front are drafts available for local playtesting. Each map
+has its own starting force, with full starting resources.
 Each `maps/*.json` definition includes a `description` shown with its preview in
 the map library. The editor API preserves this text when saving battlefield edits.
 The catalog below reflects the current map files. Counts are per player;
@@ -179,6 +180,8 @@ asymmetric forces use **red / blue**. All layouts remain editable.
 | The Seam | 21 × 15 | 4 | 1 | 2 | 2 | 9 |
 | Stillevatn | 27 × 19 | 3 | 2 | 2 | 2 | 9 |
 | T Island | 23 × 21 | 3 | 1 | 2 | 2 | 8 |
+| Foundry Road (draft) | 23 × 13 | 3 | 1 | 1 | 1 | 6 |
+| Locktown (draft) | 21 × 15 | 2 | 1 | 1 | 1 | 5 |
 | Winter Front (draft) | 64 × 64 | 64 | 24 | 16 | 24 | 128 |
 
 Opposing formations face toward the battlefield. El Alamein staggers the eastern
@@ -189,6 +192,24 @@ approaches, screened by infantry with guns and trucks behind them. Blood Gulch
 places infantry on the forward flanks, a tank on the central approach, and its
 gun and trucks near the base. Depot squares stay clear.
 
+- **Foundry Road** mirrors two small armies across a straight highway. Each
+  player has two cities north of the road, for $2,000 per turn while both
+  survive. The city nearest the middle can be shelled from the northern ridge.
+  The second city sits farther back and keeps paying if the forward city falls.
+  The highway gives tanks and trucks a quick route between the rear depots and
+  the front, while the woods south of the road give infantry a concealed approach.
+  A factory stands beside each rear road at `(4, 10)` for red and `(18, 10)`
+  for blue, measured from the upper-left tile `(0, 0)`. Infantry can approach
+  the factories through the southern woods. Each starting field gun must move
+  before it can shell an enemy city or factory.
+- **Locktown** has two road causeways across a river and five cities on each
+  bank. One city sits beside each crossing, two sit near the road between them,
+  and the fifth is farther inland. Each side earns $5,000 per turn while all
+  five survive. Field guns can reach the bridge towns from their own bank.
+  A single factory sits farther inland on each side, beside a road that feeds
+  both crossings. To shell the enemy factory, a gun must advance onto a
+  causeway or cross the river. An infantry raid can approach along the wooded
+  bank and then turn inland.
 - **Cedar Clearing** has one supply depot and one fuel depot, both in the
   central clearing. Trucks approach along an exposed road, while infantry can
   advance through the woods on either side.

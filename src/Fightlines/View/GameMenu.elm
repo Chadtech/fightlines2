@@ -14,11 +14,12 @@ import Browser.Dom
 import Css
 import Css.Media
 import Fightlines.View.Matchup as Matchup
+import Game.Dollars as Dollars
 import Game.Matchup
     exposing
         ( Matchup
         )
-import Game.Purse as Purse exposing (Purse)
+import Game.Purse as Purse
 import Html.Styled as H exposing (Html)
 import Html.Styled.Attributes as A
 import Style as S
@@ -83,7 +84,7 @@ panel :
     , turnNumber : Int
     , mobile : Bool
     , matchup : Matchup
-    , purse : Maybe Purse
+    , cash : Maybe Purse.Status
     }
     -> Html Msg
 panel config =
@@ -100,31 +101,66 @@ panel config =
         turnLabel =
             "turn " ++ String.fromInt config.turnNumber
 
-        statusContents : List (Html Msg)
-        statusContents =
-            case config.purse of
-                Just purse ->
-                    let
-                        amountLabel : String
-                        amountLabel =
-                            Purse.label purse
-                    in
-                    [ H.span
-                        [ A.css [ S.block ] ]
-                        [ H.text turnLabel ]
-                    , H.span
-                        [ Aria.label ("purse " ++ amountLabel)
-                        , A.title amountLabel
-                        , A.css
-                            [ S.block
-                            , S.textEllipsis
+        turnStatus : Html Msg
+        turnStatus =
+            H.span
+                [ Aria.role Aria.Status
+                , A.title turnLabel
+                , A.css
+                    [ S.bgNightwood3
+                    , S.textGray5
+                    , S.indentStrong
+                    , S.tabularNums
+                    , S.textAlignCenter
+                    , S.textEllipsis
+                    , S.py0p5
+                    , S.px1
+                    , S.minH7p5
+                    , S.when hasMobileCash
+                        [ S.shrink0
+                        , S.grid
+                        , S.alignContentCenter
+                        ]
+                    ]
+                ]
+                [ H.text turnLabel ]
+
+        status : Html Msg
+        status =
+            case config.cash of
+                Just cash ->
+                    H.div
+                        [ A.css
+                            [ S.row
+                            , S.when config.mobile [ S.itemsStretch ]
+                            , S.when (not config.mobile)
+                                [ S.flexWrap
+                                , S.itemsCenter
+                                ]
+                            , S.justifyCenter
+                            , S.g1
+                            , S.minW0
                             ]
                         ]
-                        [ H.text amountLabel ]
-                    ]
+                        [ turnStatus
+                        , cashStatus config.mobile cash
+                        ]
 
                 Nothing ->
-                    [ H.text turnLabel ]
+                    turnStatus
+
+        desktopStatusColumn : String
+        desktopStatusColumn =
+            case config.cash of
+                Just _ ->
+                    "minmax(0, max-content)"
+
+                Nothing ->
+                    "4.5rem"
+
+        hasMobileCash : Bool
+        hasMobileCash =
+            config.mobile && (config.cash /= Nothing)
 
         desktopPanel : Css.Style
         desktopPanel =
@@ -137,13 +173,59 @@ panel config =
 
         columns : Css.Style
         columns =
-            if config.mobile then
+            if hasMobileCash then
+                mobileCashColumns
+
+            else if config.mobile then
                 Css.Media.withMediaQuery
                     [ "(min-width: 660px)" ]
                     [ S.gridColumns "minmax(0, 1fr) minmax(0, 4rem) minmax(0, 5rem) 4.5rem minmax(0, 4rem) minmax(0, 1fr)" ]
 
             else
-                S.gridColumns "minmax(0, 8rem) minmax(0, 4.5rem) minmax(0, 6rem) 4.5rem minmax(0, 4.5rem) minmax(0, 8rem)"
+                S.gridColumns
+                    ("minmax(0, 8rem) minmax(0, 4.5rem) minmax(0, 6rem) "
+                        ++ desktopStatusColumn
+                        ++ " minmax(0, 4.5rem) minmax(0, 8rem)"
+                    )
+
+        contents : List (Html Msg)
+        contents =
+            [ Matchup.headerName
+                config.mobile
+                Matchup.Yours
+                config.matchup.you
+            , headerButton "menu" OpenClicked
+                |> Button.small
+                |> Button.fullWidth
+                |> Button.withHtmlId buttonHtmlId
+                |> Button.toHtml
+            , H.img
+                [ A.src "assets/fightlines-logo-v1.png"
+                , A.alt "fightlines"
+                , A.css
+                    [ S.block
+                    , S.w16
+                    , S.maxWFull
+                    , S.hAuto
+                    , S.justifySelfCenter
+                    , S.when hasMobileCash
+                        [ S.displayNone
+                        , wideCashHeader [ S.block ]
+                        ]
+                    ]
+                ]
+                []
+            , status
+            , headerButton "chat" ChatClicked
+                |> Button.small
+                |> Button.fullWidth
+                |> Button.withHtmlId chatButtonHtmlId
+                |> Button.toHtml
+            , Matchup.headerName
+                config.mobile
+                Matchup.Opposing
+                config.matchup.opponent
+            ]
     in
     H.section
         [ Aria.label "game header"
@@ -156,6 +238,7 @@ panel config =
             , S.justifyCenter
             , S.g2
             , S.px1p5
+            , S.when hasMobileCash [ S.g1, S.px1 ]
             , S.maxWFull
             , S.childButtons
                 [ S.disabled
@@ -164,52 +247,120 @@ panel config =
                 ]
             ]
         ]
-        [ Matchup.headerName
-            config.mobile
-            Matchup.Yours
-            config.matchup.you
-        , headerButton "menu" OpenClicked
-            |> Button.small
-            |> Button.fullWidth
-            |> Button.withHtmlId buttonHtmlId
-            |> Button.toHtml
-        , H.img
-            [ A.src "assets/fightlines-logo-v1.png"
-            , A.alt "fightlines"
-            , A.css
-                [ S.block
-                , S.w16
-                , S.maxWFull
-                , S.hAuto
-                , S.justifySelfCenter
-                ]
+        contents
+
+
+wideCashHeader : List Css.Style -> Css.Style
+wideCashHeader =
+    Css.Media.withMediaQuery [ "(min-width: 800px)" ]
+
+
+mobileCashColumns : Css.Style
+mobileCashColumns =
+    let
+        buttonColumn : String
+        buttonColumn =
+            "clamp(2.75rem, 9vw, 3.5rem)"
+
+        statusAndChat : String
+        statusAndChat =
+            " minmax(0, max-content) " ++ buttonColumn
+
+        playerColumn : String
+        playerColumn =
+            "minmax(0, 1fr)"
+
+        withPlayers : String -> String
+        withPlayers center =
+            playerColumn ++ " " ++ center ++ " " ++ playerColumn
+    in
+    S.batch
+        [ S.gridColumns (buttonColumn ++ statusAndChat)
+        , Css.Media.withMediaQuery
+            [ "(min-width: 660px) and (width < 800px)" ]
+            [ S.gridColumns (withPlayers (buttonColumn ++ statusAndChat)) ]
+        , wideCashHeader
+            [ S.gridColumns
+                (withPlayers
+                    (buttonColumn ++ " 4rem" ++ statusAndChat)
+                )
             ]
-            []
+        ]
+
+
+cashStatus : Bool -> Purse.Status -> Html msg
+cashStatus mobile cash =
+    let
+        balance : String
+        balance =
+            "cash " ++ Purse.label cash.balance
+
+        incomePerTurn : String
+        incomePerTurn =
+            Dollars.incomeLabel cash.estimatedIncome ++ "/turn"
+
+        forecast : String
+        forecast =
+            if mobile then
+                incomePerTurn
+
+            else
+                "est. " ++ incomePerTurn
+
+        layoutStyle : Css.Style
+        layoutStyle =
+            case mobile of
+                True ->
+                    S.batch
+                        [ S.col
+                        , S.lineHeight1
+                        , S.minW0
+                        ]
+
+                False ->
+                    S.batch
+                        [ S.row
+                        , S.flexWrap
+                        ]
+
+        lineStyle : Css.Style
+        lineStyle =
+            if mobile then
+                S.batch [ S.maxWFull, S.textEllipsis ]
+
+            else
+                S.wrapAnywhere
+    in
+    H.span
+        [ A.css
+            [ S.bgNightwood3
+            , S.textGray5
+            , S.indentStrong
+            , S.tabularNums
+            , layoutStyle
+            , S.itemsCenter
+            , S.justifyCenter
+            , S.textAlignCenter
+            , S.maxWFull
+            , Css.property "column-gap" "0.5rem"
+            , S.py0p5
+            , S.px1
+            , S.minH7p5
+            ]
+        ]
+        [ H.span
+            [ A.title balance
+            , A.css [ lineStyle ]
+            ]
+            [ H.text balance ]
         , H.span
-            [ Aria.role Aria.Status
-            , A.title turnLabel
+            [ A.title ("estimated income " ++ incomePerTurn)
             , A.css
-                [ S.bgNightwood3
-                , S.textGray5
-                , S.indentStrong
-                , S.tabularNums
-                , S.textAlignCenter
-                , S.textEllipsis
-                , S.py0p5
-                , S.px1
-                , S.minH7p5
+                [ S.textGreen1
+                , lineStyle
                 ]
             ]
-            statusContents
-        , headerButton "chat" ChatClicked
-            |> Button.small
-            |> Button.fullWidth
-            |> Button.withHtmlId chatButtonHtmlId
-            |> Button.toHtml
-        , Matchup.headerName
-            config.mobile
-            Matchup.Opposing
-            config.matchup.opponent
+            [ H.text forecast ]
         ]
 
 

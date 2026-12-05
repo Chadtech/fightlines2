@@ -10,6 +10,7 @@ module Fightlines.View.TurnIntroduction exposing
 import Css
 import Css.Media
 import Fightlines.View.Matchup as Matchup
+import Game.Dollars as Dollars exposing (Dollars)
 import Game.Matchup
     exposing
         ( Matchup
@@ -65,6 +66,21 @@ dialog config =
             else
                 H.text ""
 
+        reportedIncome : Maybe Dollars
+        reportedIncome =
+            config.previousTurn
+                |> Maybe.andThen .report
+                |> Maybe.andThen .incomeEarned
+
+        hideCompactDecoration : Css.Style
+        hideCompactDecoration =
+            S.when (reportedIncome /= Nothing)
+                [ S.belowHeight 360 [ S.displayNone ] ]
+
+        numeralStyles : List Css.Style
+        numeralStyles =
+            numberStyles config.previousTurn ++ [ hideCompactDecoration ]
+
         heading : Html Msg
         heading =
             if config.turnNumber == 1 then
@@ -75,6 +91,7 @@ dialog config =
                     [ A.css
                         [ S.letterSpacingEm 0.16
                         , S.textAlignCenter
+                        , hideCompactDecoration
                         ]
                     ]
                     [ H.text "a new turn begins" ]
@@ -87,7 +104,7 @@ dialog config =
             ]
             [ heading
             , H.div
-                [ A.css (numberStyles config.previousTurn)
+                [ A.css numeralStyles
                 , Aria.hidden True
                 ]
                 [ H.text (String.padLeft 2 '0' (String.fromInt config.turnNumber)) ]
@@ -384,6 +401,39 @@ reportView layout previousTurn =
             previousTurn
     of
         Just ( resolution, report ) ->
+            let
+                income : List (Html msg)
+                income =
+                    case layout of
+                        TurnStartReport ->
+                            report.incomeEarned
+                                |> Maybe.map (incomeMetric >> List.singleton)
+                                |> Maybe.withDefault []
+
+                        FinalReport ->
+                            []
+
+                reportMetric_ : String -> String -> Html msg
+                reportMetric_ =
+                    reportMetric layout
+
+                metrics : List (Html msg)
+                metrics =
+                    [ reportMetric_
+                        "your units lost"
+                        (String.fromInt report.unitsLost)
+                    , reportMetric_
+                        "confirmed enemy losses"
+                        (String.fromInt report.enemyUnitsDestroyed)
+                    , reportMetric_
+                        "known damage inflicted"
+                        (String.fromInt report.damageInflicted ++ " hp")
+                    , reportMetric_
+                        "your supplies consumed"
+                        (String.fromInt report.suppliesConsumed)
+                    ]
+                        ++ income
+            in
             H.section
                 [ A.css
                     [ S.wFull
@@ -411,23 +461,39 @@ reportView layout previousTurn =
                             [ S.g1 ]
                         ]
                     ]
-                    [ reportMetric layout
-                        "your units lost"
-                        (String.fromInt report.unitsLost)
-                    , reportMetric layout
-                        "confirmed enemy losses"
-                        (String.fromInt report.enemyUnitsDestroyed)
-                    , reportMetric layout
-                        "known damage inflicted"
-                        (String.fromInt report.damageInflicted ++ " hp")
-                    , reportMetric layout
-                        "your supplies consumed"
-                        (String.fromInt report.suppliesConsumed)
-                    ]
+                    metrics
                 ]
 
         Nothing ->
             battlefieldCaption
+
+
+incomeMetric : Dollars -> Html msg
+incomeMetric dollars =
+    H.div
+        [ A.css
+            [ Css.property "grid-column" "1 / -1"
+            , S.row
+            , S.justifySpaceBetween
+            , S.g2
+            , S.p2
+            , S.bgGray0_60
+            , S.borderYellow5_20
+            ]
+        ]
+        [ H.dt
+            [ A.css [ S.textGray4 ] ]
+            [ H.text "income earned" ]
+        , H.dd
+            [ A.css
+                [ S.m0
+                , S.textGreen1
+                , S.tabularNums
+                , S.noWrap
+                ]
+            ]
+            [ H.text (Dollars.incomeLabel dollars) ]
+        ]
 
 
 battlefieldCaption : Html msg

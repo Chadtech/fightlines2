@@ -2225,7 +2225,7 @@ brushGroup brush =
 
 buildingOwner : BuildingKind -> PlayerNumber -> Maybe PlayerNumber
 buildingOwner kind player =
-    if kind == BuildingKind.City then
+    if Building.requiresOwner kind then
         Just player
 
     else
@@ -2287,12 +2287,8 @@ paintingTools model =
                            ]
 
                 BuildingBrushes ->
-                    [ PlaceBuilding BuildingKind.Supply
-                    , PlaceBuilding BuildingKind.Fuel
-                    , PlaceBuilding BuildingKind.Fortress
-                    , PlaceBuilding BuildingKind.City
-                    , EraseBuilding
-                    ]
+                    List.map PlaceBuilding BuildingKind.list
+                        ++ [ EraseBuilding ]
 
         playerSetting : Html Msg
         playerSetting =
@@ -2316,8 +2312,12 @@ paintingTools model =
                         (List.map (\direction -> ( Direction.toString direction, String.toLower (Direction.toString direction) )) Direction.list)
                     ]
 
-                ( _, PlaceBuilding BuildingKind.City ) ->
-                    [ playerSetting ]
+                ( _, PlaceBuilding kind ) ->
+                    if Building.requiresOwner kind then
+                        [ playerSetting ]
+
+                    else
+                        []
 
                 _ ->
                     []
@@ -2367,7 +2367,7 @@ paintingTools model =
                             [ S.m0
                             ]
                         ]
-                        [ H.text "mirrored units and cities swap players. units also reflect facing."
+                        [ H.text "mirrored units and owned buildings swap players. units also reflect facing."
                         ]
                    ]
     in

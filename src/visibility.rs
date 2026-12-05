@@ -2,12 +2,25 @@ use crate::{
     combat::CombatKind,
     map::{Coordinate, Map, Terrain},
     player_number::PlayerNumber,
-    scenario::{Building, Direction, Scenario, Unit, UnitKind},
+    scenario::{Building, BuildingKind, Direction, Scenario, Unit, UnitKind},
     supplies::GroundSupplyCrate,
     turns::{TurnFrame, TurnResolution, UnitDeparture},
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::iter;
+
+fn owns_city(building: &Building, player: PlayerNumber) -> bool {
+    building.kind == BuildingKind::City && building.owner == Some(player)
+}
+
+fn building_condition_visible(
+    building: &Building,
+    player: PlayerNumber,
+    visible: &BTreeSet<Coordinate>,
+) -> bool {
+    // The owner can still see a city's condition after it stops providing sight.
+    owns_city(building, player) || visible.contains(&building.position)
+}
 
 /// Per-player building condition and freight observations, advanced during resolution.
 /// Memories are presentation data only; validation uses observed_scenario.
@@ -27,7 +40,7 @@ impl PlayerObservation {
                 .map(|building| {
                     (
                         building.position,
-                        if visible.contains(&building.position) {
+                        if building_condition_visible(building, player, &visible) {
                             building.damage
                         } else {
                             0
@@ -52,20 +65,25 @@ impl PlayerObservation {
         let mut projected = observed_resolution(scenario, player, &visible, resolution);
         for frame in &mut projected.frames {
             let sight = frame.visible_tiles.iter().copied().collect();
-            self.refresh_buildings(&mut frame.buildings, &sight);
+            self.refresh_buildings(&mut frame.buildings, player, &sight);
             self.refresh_crates(&frame.supply_crates, &sight);
             frame.supply_crates = self.supply_crates.clone();
         }
         let mut buildings = scenario.buildings.clone();
-        self.refresh_buildings(&mut buildings, &visible);
+        self.refresh_buildings(&mut buildings, player, &visible);
         self.refresh_crates(&scenario.supply_crates, &visible);
         self.last_resolution = Some(projected);
     }
 
     /// Current stock stays hidden in fog; only the last observed structural state persists.
-    fn refresh_buildings(&mut self, buildings: &mut [Building], visible: &BTreeSet<Coordinate>) {
+    fn refresh_buildings(
+        &mut self,
+        buildings: &mut [Building],
+        player: PlayerNumber,
+        visible: &BTreeSet<Coordinate>,
+    ) {
         for building in buildings {
-            if visible.contains(&building.position) {
+            if building_condition_visible(building, player, visible) {
                 self.building_damage
                     .insert(building.position, building.damage);
             } else if let Some(damage) = self.building_damage.get(&building.position) {
@@ -116,8 +134,8 @@ pub(crate) fn sight_bonus(map: &Map, position: Coordinate) -> i32 {
     }
 }
 
-/// Natural sight from one unit's position. Forests conceal other tiles'
-/// contents, and combat reveals are applied separately.
+/// Natural sight from a position using the given unit kind's range.
+/// Forests conceal other tiles' contents, and combat reveals are applied separately.
 pub(crate) fn terrain_sight(
     map: &Map,
     origin: Coordinate,
@@ -141,7 +159,7 @@ pub(crate) fn terrain_sight(
             .then_some(target)
         })
     });
-    // The occupied square is known even when the unit is in a forest.
+    // The observer's square is known even in a forest.
     iter::once(origin).chain(visible_tiles)
 }
 
@@ -154,6 +172,17 @@ pub fn visible_tiles(scenario: &Scenario, player_number: PlayerNumber) -> BTreeS
         .filter_map(|unit| unit.board_position().map(|origin| (unit, origin)))
     {
         visible.extend(terrain_sight(&scenario.map, origin, unit.kind()));
+    }
+    for city in scenario
+        .buildings
+        .iter()
+        .filter(|building| owns_city(building, player_number) && !building.is_destroyed())
+    {
+        visible.extend(terrain_sight(
+            &scenario.map,
+            city.position,
+            UnitKind::Infantry,
+        ));
     }
     // Revealed positions contribute only their occupied tile.
     visible.extend(
@@ -253,7 +282,7 @@ pub fn observed_scenario(
         }
     }
     for building in &mut observed.buildings {
-        building.stock_visible = visible.contains(&building.position);
+        building.stock_visible = building_condition_visible(building, player_number, visible);
         if !building.stock_visible {
             building.damage = 0;
         }
@@ -275,6 +304,7 @@ pub fn observed_resolution(
     let mut before = scenario.clone();
     if let Some(first) = resolution.frames.first() {
         before.units = first.units.clone();
+        before.buildings = first.buildings.clone();
     }
     let initial_visible = visible_tiles(&before, player_number);
     let mut observed = resolution.clone();
@@ -596,7 +626,7 @@ mod tests {
     use super::*;
     use crate::combat::{CombatFacing, CombatHealth, Shot};
     use crate::map_definition::MapDefinition;
-    use crate::scenario::{BuildingKind, ResourceKind, UnitId};
+    use crate::scenario::{ResourceKind, UnitId};
     use crate::supplies::CargoStock;
     use crate::test_support::{FixtureValue, TestResult};
     use crate::turns::{MovementCollision, TurnEvent, TurnEventKind};
@@ -629,6 +659,73 @@ mod tests {
             visible_tiles: Vec::new(),
             duration_ms: 180,
         }
+    }
+
+    #[test]
+    fn surviving_cities_share_infantry_sight_with_their_owner() -> TestResult<()> {
+        let player = PlayerNumber::Player1;
+        let position = Coordinate::new(2, 2);
+        let mut board = scenario(
+            UnitKind::Infantry,
+            ".......\n..^....\n..%#...\n.......\n.......",
+        )?;
+        board.units.first_mut().fixture()?.move_to(position);
+        let infantry_sight = visible_tiles(&board, player);
+        assert!(infantry_sight.contains(&Coordinate::new(6, 2)));
+        assert!(!infantry_sight.contains(&Coordinate::new(2, 0)));
+
+        board.units.clear();
+        let mut city = Building::new(BuildingKind::City, position, Some(player));
+        city.take_structural_hit();
+        board.buildings = vec![city];
+        assert_eq!(visible_tiles(&board, player), infantry_sight);
+        assert!(visible_tiles(&board, player.opponent()).is_empty());
+
+        board.buildings = vec![Building::new(BuildingKind::Factory, position, Some(player))];
+        assert!(visible_tiles(&board, player).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn destroyed_city_loses_sight_but_its_owner_sees_the_ruins() -> TestResult<()> {
+        let player = PlayerNumber::Player1;
+        let city = Coordinate::new(5, 0);
+        let mut board = scenario(UnitKind::Infantry, ".........")?;
+        board.buildings = vec![Building::new(BuildingKind::City, city, Some(player))];
+        let mut enemy = Scenario::combined_arms_fixture()
+            .fixture()?
+            .units
+            .into_iter()
+            .find(|unit| unit.player_number() == player.opponent())
+            .fixture()?;
+        enemy.move_to(Coordinate::new(8, 0));
+        board.units.push(enemy);
+
+        let mut observation = PlayerObservation::new(&board, player);
+        let before = recorded_frame(&board);
+        board.buildings.first_mut().fixture()?.sabotage();
+        let resolution = TurnResolution {
+            turn_number: 1,
+            reports: Vec::new(),
+            events: Vec::new(),
+            frames: vec![before, recorded_frame(&board)],
+        };
+        observation.resolve(&board, player, &resolution);
+        let frames = &observation.last_resolution.as_ref().fixture()?.frames;
+        let first = frames.first().fixture()?;
+        assert!(first.visible_tiles.contains(&city));
+        assert_eq!(first.units.len(), 2);
+        let last = frames.last().fixture()?;
+        assert!(!last.visible_tiles.contains(&city));
+        assert_eq!(last.units.len(), 1);
+        assert!(last.buildings.first().fixture()?.is_destroyed());
+
+        let visible = visible_tiles(&board, player);
+        let mut snapshot = observed_scenario(&board, player, &visible);
+        observation.apply_building_memory(&mut snapshot.buildings);
+        assert_eq!(snapshot.units.len(), 1);
+        assert!(snapshot.buildings.first().fixture()?.is_destroyed());
+        Ok(())
     }
 
     #[test]
@@ -669,6 +766,7 @@ mod tests {
             BuildingKind::Fuel,
             BuildingKind::Fortress,
             BuildingKind::City,
+            BuildingKind::Factory,
         ] {
             check_building_destruction_memory(kind)?;
         }
@@ -678,13 +776,8 @@ mod tests {
     fn check_building_destruction_memory(kind: BuildingKind) -> TestResult<()> {
         let mut board = scenario(UnitKind::Infantry, "............")?;
         let position = Coordinate::new(7, 0);
-        let building = if kind == BuildingKind::City {
-            Building::city(position, PlayerNumber::Player2)
-        } else {
-            Building::new(kind, position)
-        };
-        let owner = building.owner;
-        board.buildings = vec![building];
+        let owner = kind.requires_owner().then_some(PlayerNumber::Player2);
+        board.buildings = vec![Building::new(kind, position, owner)];
         let mut observation = PlayerObservation::new(&board, PlayerNumber::Player1);
         board.buildings.first_mut().fixture()?.sabotage();
         let resolution = |board: &Scenario| TurnResolution {

@@ -43,6 +43,13 @@ purse =
     Object.selectionForField "Int" "purse" [] Decode.int
 
 
+{-| The viewer's aggregate payment if their surviving cities all last through this turn.
+-}
+cityIncomeEstimate : SelectionSet (Maybe Int) Api.Object.GameSnapshot
+cityIncomeEstimate =
+    Object.selectionForField "(Maybe Int)" "cityIncomeEstimate" [] (Decode.int |> Decode.nullable)
+
+
 outcome :
     SelectionSet decodesTo Api.Object.GameOutcome
     -> SelectionSet (Maybe decodesTo) Api.Object.GameSnapshot

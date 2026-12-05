@@ -177,10 +177,12 @@ impl MapDefinition {
             Map::new(self.width, self.height, Terrain::Plain, features)?.with_theme(self.theme);
         let mut building_positions = BTreeSet::new();
         for building in &self.buildings {
-            match (building.kind, building.owner) {
-                (BuildingKind::City, None) => return Err(invalid("cities require an owner")),
-                (BuildingKind::City, Some(_)) | (_, None) => {}
-                (_, Some(_)) => return Err(invalid("only cities can have an owner")),
+            match (building.kind.requires_owner(), building.owner) {
+                (true, None) => return Err(invalid("cities and factories require an owner")),
+                (false, Some(_)) => {
+                    return Err(invalid("only cities and factories can have an owner"));
+                }
+                _ => {}
             }
             if !map.contains(building.position) {
                 return Err(MapError::PositionOutOfBounds(building.position));
@@ -244,26 +246,27 @@ mod tests {
     };
 
     #[test]
-    fn city_placements_require_and_preserve_their_owner() -> TestResult<()> {
-        let mut definition = definition()?;
-        let placement = definition.buildings.first_mut().fixture()?;
-        placement.kind = BuildingKind::City;
-        assert!(definition.scenario().is_err());
+    fn owned_building_placements_require_and_preserve_their_owner() -> TestResult<()> {
+        for kind in [BuildingKind::City, BuildingKind::Factory] {
+            let mut definition = definition()?;
+            definition.buildings.first_mut().fixture()?.kind = kind;
+            assert!(definition.scenario().is_err());
 
-        definition.buildings.first_mut().fixture()?.owner = Some(PlayerNumber::Player2);
-        let saved = serde_json::to_string(&definition)?;
-        let scenario = MapDefinition::parse(&saved)
-            .fixture()?
-            .scenario()
-            .fixture()?;
-        let city = scenario.buildings.first().fixture()?;
-        assert_eq!(city.kind, BuildingKind::City);
-        assert_eq!(city.owner, Some(PlayerNumber::Player2));
-        assert_eq!(city.hit_points().maximum, 3);
-        assert_eq!(city.stock.maximum, 0);
+            definition.buildings.first_mut().fixture()?.owner = Some(PlayerNumber::Player2);
+            let saved = serde_json::to_string(&definition)?;
+            let scenario = MapDefinition::parse(&saved)
+                .fixture()?
+                .scenario()
+                .fixture()?;
+            let building = scenario.buildings.first().fixture()?;
+            assert_eq!(building.kind, kind);
+            assert_eq!(building.owner, Some(PlayerNumber::Player2));
+            assert_eq!(building.hit_points().maximum, 3);
+            assert_eq!(building.stock.maximum, 0);
 
-        definition.buildings.first_mut().fixture()?.kind = BuildingKind::Fortress;
-        assert!(definition.scenario().is_err());
+            definition.buildings.first_mut().fixture()?.kind = BuildingKind::Fortress;
+            assert!(definition.scenario().is_err());
+        }
         Ok(())
     }
 

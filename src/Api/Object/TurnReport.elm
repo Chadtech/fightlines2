@@ -45,3 +45,10 @@ damageInflicted =
 suppliesConsumed : SelectionSet Int Api.Object.TurnReport
 suppliesConsumed =
     Object.selectionForField "Int" "suppliesConsumed" [] Decode.int
+
+
+{-| Cash credited at settlement when the battlefield has cities. Older reports omit it.
+-}
+incomeEarned : SelectionSet (Maybe Int) Api.Object.TurnReport
+incomeEarned =
+    Object.selectionForField "(Maybe Int)" "incomeEarned" [] (Decode.int |> Decode.nullable)

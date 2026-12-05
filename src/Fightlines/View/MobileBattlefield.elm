@@ -129,14 +129,25 @@ topBar :
     { surrender : Html msg
     , center : Html msg
     , submit : Html msg
+    , cashVisible : Bool
     }
     -> Html msg
 topBar controls =
+    let
+        centerColumn : String
+        centerColumn =
+            if controls.cashVisible then
+                "minmax(0, clamp(0rem, calc(100vw - 13rem), 39rem))"
+
+            else
+                "minmax(0, clamp(21rem, calc(100vw - 13rem), 34rem))"
+    in
     H.div
         [ Aria.label "turn actions"
         , A.css
             [ S.grid
-            , S.gridColumns "minmax(0, 1fr) minmax(0, clamp(21rem, calc(100vw - 13rem), 34rem)) minmax(0, 1fr)"
+            , S.gridColumns
+                ("minmax(0, 1fr) " ++ centerColumn ++ " minmax(0, 1fr)")
             , S.itemsCenter
             , S.g2
             , S.p1

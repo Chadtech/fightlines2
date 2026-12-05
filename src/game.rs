@@ -13,6 +13,7 @@ use crate::{
     lobby_snapshot::{Snapshot, SnapshotSource},
     map::Coordinate,
     map_id::MapId,
+    money::Income,
     movement::{self, MovementRule},
     player::{AiOpponent, Controller, Player, PlayerController, RecordedController},
     player_number::PlayerNumber,
@@ -80,6 +81,8 @@ pub struct GameSnapshot {
     replay_orders: Vec<RecordedOrder>,
     turn_number: i32,
     purse: i32,
+    /// The viewer's aggregate payment if their surviving cities all last through this turn.
+    city_income_estimate: Option<i32>,
     outcome: Option<GameOutcome>,
     submitted: bool,
     opponent_submitted: bool,
@@ -361,6 +364,10 @@ impl Game {
             replay_orders: Vec::new(),
             turn_number: self.turns.number,
             purse: self.scenario.purse(player_number).dollars(),
+            city_income_estimate: self
+                .scenario
+                .city_income(player_number)
+                .map(Income::dollars),
             outcome: self.turns.outcome,
             submitted: self.turns.orders[index].is_some(),
             opponent_submitted: self.turns.orders[player_number.opponent().index()].is_some(),
@@ -790,6 +797,7 @@ impl GameSnapshot {
             replay_orders: Vec::new(),
             turn_number,
             purse: source.purse(player).dollars(),
+            city_income_estimate: source.city_income(player).map(Income::dollars),
             outcome,
             submitted: true,
             opponent_submitted: true,

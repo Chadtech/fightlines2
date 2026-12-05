@@ -637,6 +637,8 @@ pub fn replay(directory: &Path) -> io::Result<String> {
             "game log has no recorded collision seed. View the saved game in the browser.",
         )
     })?;
+    // Version 40 recorded city payments in purses before turn reports gained income.
+    let reports_predate_city_income = started.server_version == "40";
     let mut scenario = started.scenario;
     let mut turns = Turns::new(1, collision_seed);
     let mut count = 0;
@@ -675,6 +677,11 @@ pub fn replay(directory: &Path) -> io::Result<String> {
                     &turns,
                 );
                 actual.resigned_player = submitted.resigned_player;
+                if reports_predate_city_income && let Some(resolution) = &mut actual.resolution {
+                    for report in &mut resolution.reports {
+                        report.income_earned = None;
+                    }
+                }
                 // Version one never recorded loss payloads. Verify all its original
                 // authoritative fields without comparing compatibility-only portraits.
                 if record.format_version == 1 {
@@ -897,7 +904,7 @@ mod tests {
     }
 
     #[test]
-    fn replay_requires_a_collision_seed_and_preserves_unseeded_recordings() -> TestResult<()> {
+    fn replay_verifies_seeded_v40_city_recordings_and_rejects_missing_seed() -> TestResult<()> {
         let root = std::env::temp_dir().join(format!(
             "fightlines-collision-log-{}-{}",
             std::process::id(),
@@ -906,7 +913,9 @@ mod tests {
         let directory = Directory::open(root.clone())?;
         let mut scenario = MapDefinition::parse(r#"{
             "width": 3, "height": 3, "theme": "GreenForest",
-            "features": [], "depots": [], "units": [
+            "features": [],
+            "depots": [{"position": {"x": 0, "y": 0}, "kind": "City", "owner": "Player1"}],
+            "units": [
                 {"id": 1, "position": {"x": 0, "y": 1}, "playerNumber": "Player1", "kind": "Infantry", "direction": "East"},
                 {"id": 2, "position": {"x": 2, "y": 1}, "playerNumber": "Player2", "kind": "Infantry", "direction": "West"}
             ]
@@ -964,6 +973,21 @@ mod tests {
         let start_path = log.directory.join("00000000.json");
         let mut start_record: serde_json::Value =
             serde_json::from_reader(File::open(&start_path)?)?;
+        let submission_path = log.directory.join("00000001.json");
+        let mut submission_record: serde_json::Value =
+            serde_json::from_reader(File::open(&submission_path)?)?;
+        for report in submission_record["event"]["data"]["resolution"]["reports"]
+            .as_array_mut()
+            .fixture()?
+        {
+            report.as_object_mut().fixture()?.remove("income_earned");
+        }
+        fs::write(submission_path, serde_json::to_vec(&submission_record)?)?;
+        assert!(replay(&log.directory).is_err());
+        start_record["event"]["data"]["server_version"] = json!("40");
+        fs::write(&start_path, serde_json::to_vec(&start_record)?)?;
+        replay(&log.directory)?;
+
         start_record["event"]["data"]
             .as_object_mut()
             .fixture()?

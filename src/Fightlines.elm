@@ -388,6 +388,8 @@ handleRoute shared route =
 ----------------------------------------------------------------
 
 
+{-| do not add anything to the super update without first clearing the idea with Chadtech
+-}
 superUpdate : Msg -> Page -> ( Page, Eff Msg )
 superUpdate msg page =
     update msg page

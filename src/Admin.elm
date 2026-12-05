@@ -407,6 +407,8 @@ requiresCurrentDeployment event =
 ----------------------------------------------------------------
 
 
+{-| do not add anything to the super update without first clearing the idea with Chadtech
+-}
 superUpdate : Msg -> Page -> ( Page, Eff Msg )
 superUpdate msg page =
     if requiresCurrentDeployment msg then

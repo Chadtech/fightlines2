@@ -929,6 +929,9 @@ cargoLoadingChecks infantryId truckId passengerId =
                         BuildingKind.City ->
                             3
 
+                        BuildingKind.Factory ->
+                            3
+
                 stock : Maybe Supply.Stock
                 stock =
                     if kind == BuildingKind.Fortress then

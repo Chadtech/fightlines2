@@ -23,6 +23,7 @@ import Api.Object.TurnReport as ReportApi
 import Api.Object.TurnResolution as ResolutionApi
 import Game.Coordinate as Coordinate exposing (Coordinate)
 import Game.Direction as Direction
+import Game.Dollars as Dollars exposing (Dollars)
 import Game.Outcome as GameOutcome exposing (GameOutcome)
 import Game.SpriteFacing as SpriteFacing
 import Game.Unit as Unit exposing (Unit)
@@ -54,6 +55,7 @@ type alias Report =
     , enemyUnitsDestroyed : Int
     , damageInflicted : Int
     , suppliesConsumed : Int
+    , incomeEarned : Maybe Dollars
     }
 
 
@@ -92,6 +94,11 @@ reportSelection =
         |> SS.with ReportApi.enemyUnitsDestroyed
         |> SS.with ReportApi.damageInflicted
         |> SS.with ReportApi.suppliesConsumed
+        |> SS.with
+            (SS.map
+                (Maybe.map Dollars.fromInt)
+                ReportApi.incomeEarned
+            )
 
 
 viewerReport : List Report -> Result String (Maybe Report)

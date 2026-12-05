@@ -211,7 +211,7 @@ fn building_candidates_exclude_digging_and_plans_remain_legal() -> TestResult {
     ] {
         for destroyed in [false, true] {
             let mut scenario = initial.clone();
-            let mut depot = Building::new(kind, Coordinate::new(0, 0));
+            let mut depot = Building::new(kind, Coordinate::new(0, 0), None);
             if destroyed {
                 depot.sabotage();
             }

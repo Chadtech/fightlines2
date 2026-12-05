@@ -65,12 +65,12 @@
 ### Imperial Japan
 - **Hisshō** — Units suffer no attack penalty from missing HP.
 - **Maai** — Units gain a big attack buff when attacking at the end of their attack-move range.
-- **Going dark** - Naval units get a huge attack buff from attacking a night
-- **Kamekaze** Units that die in direct confrontations get a huge attack buff
+- **Going dark** - Naval units get a huge attack buff from attacking at night
+- **Kamikaze** Units that die in direct confrontations get a huge attack buff
 - **Light Airframes** - Air units consume less fuel when moving
 
 ### Nazi Germany
-- **Superiority** — All units have are buffed.
+- **Superiority** — All units are buffed.
 - **Blitzkrieg** — Tanks and trucks gain +1 attack-move range.
 - **Maneuver** - Flank attack buff
 - **Decentralized Leadership** - Units far away from other units get a buff

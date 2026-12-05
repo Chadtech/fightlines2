@@ -433,6 +433,7 @@ module Style exposing
     , textGray3
     , textGray4
     , textGray5
+    , textGreen1
     , textLeft
     , textNightwood1
     , textPrimary
@@ -2344,6 +2345,11 @@ textGray4 =
 textGray5 : Css.Style
 textGray5 =
     Css.property "color" gray5Str
+
+
+textGreen1 : Css.Style
+textGreen1 =
+    Css.property "color" green1Str
 
 
 textNightwood1 : Css.Style

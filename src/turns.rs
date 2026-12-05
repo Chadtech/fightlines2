@@ -240,6 +240,9 @@ pub struct TurnReport {
     /// Actual HP removed by the viewer's projected shots, capped at remaining health.
     pub damage_inflicted: i32,
     pub supplies_consumed: i32,
+    /// Cash credited at settlement when the battlefield has cities. Older reports omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub income_earned: Option<i32>,
 }
 
 impl TurnReport {
@@ -266,6 +269,7 @@ impl TurnReport {
             enemy_units_destroyed: 0,
             damage_inflicted: 0,
             supplies_consumed,
+            income_earned: None,
         }
     }
 
@@ -1623,8 +1627,9 @@ impl Turns {
                 units
             };
             let settlement = scenario.finish_turn_resources(self.number);
-            scenario.collect_city_income();
+            let city_income = scenario.collect_city_income();
             for report in &mut reports {
+                report.income_earned = city_income[report.player_number.index()];
                 report.finish(&initial_units, scenario, &settlement);
             }
             let resource_snapshot = settlement.units;
@@ -3265,7 +3270,7 @@ mod tests {
             for destroyed in [false, true] {
                 for position in [Coordinate::new(0, 0), Coordinate::new(1, 0)] {
                     let mut scenario = initial.clone();
-                    let mut depot = Building::new(kind, position);
+                    let mut depot = Building::new(kind, position, None);
                     if destroyed {
                         depot.sabotage();
                     }
@@ -3783,7 +3788,7 @@ mod tests {
         for moving in [false, true] {
             for blocked in [false, true] {
                 for kind in [BuildingKind::Supply, BuildingKind::Fuel] {
-                    let depot = Building::new(kind, Coordinate::new(1, 8));
+                    let depot = Building::new(kind, Coordinate::new(1, 8), None);
                     let mut scenario = infantry_dismount_fixture()?;
                     scenario.buildings.push(depot);
                     if blocked {
@@ -5104,13 +5109,29 @@ mod tests {
         let mut scenario = bombardment_fixture()?;
         let red = PlayerNumber::Player1;
         let blue = PlayerNumber::Player2;
+        assert!(scenario.city_income(red).is_none());
         scenario.buildings = vec![
-            Building::city(Coordinate::new(1, 1), red),
-            Building::city(Coordinate::new(2, 1), red),
-            Building::city(Coordinate::new(9, 1), blue),
-            Building::new(BuildingKind::Supply, Coordinate::new(5, 1)),
+            Building::new(BuildingKind::City, Coordinate::new(1, 1), Some(red)),
+            Building::new(BuildingKind::City, Coordinate::new(2, 1), Some(red)),
+            Building::new(BuildingKind::City, Coordinate::new(9, 1), Some(blue)),
+            Building::new(BuildingKind::Supply, Coordinate::new(5, 1), None),
         ];
+        let forecast = |scenario: &Scenario| {
+            PlayerNumber::ALL
+                .map(|player| scenario.city_income(player).map(|income| income.dollars()))
+        };
+        let earnings = |turns: &Turns| -> TestResult<Vec<_>> {
+            Ok(turns
+                .last_resolution
+                .as_ref()
+                .fixture()?
+                .reports
+                .iter()
+                .map(|report| (report.player_number, report.income_earned))
+                .collect())
+        };
         let mut turns = Turns::default();
+        assert_eq!(forecast(&scenario), [Some(2_000), Some(1_000)]);
         assert_eq!(scenario.purse(red).dollars(), 0);
         assert_eq!(scenario.purse(blue).dollars(), 0);
 
@@ -5124,6 +5145,10 @@ mod tests {
         turns.submit(&mut scenario, blue, 1, second)?;
         assert_eq!(scenario.purse(red).dollars(), 2_000);
         assert_eq!(scenario.purse(blue).dollars(), 1_000);
+        assert_eq!(
+            earnings(&turns)?,
+            vec![(red, Some(2_000)), (blue, Some(1_000))]
+        );
 
         let first = holds(&scenario, red)?;
         let mut second = holds(&scenario, blue)?;
@@ -5133,6 +5158,8 @@ mod tests {
         assert_eq!(scenario.purse(red).dollars(), 4_000);
         assert_eq!(scenario.purse(blue).dollars(), 1_000);
         assert!(scenario.buildings.get(2).fixture()?.is_destroyed());
+        assert_eq!(forecast(&scenario), [Some(2_000), Some(0)]);
+        assert_eq!(earnings(&turns)?, vec![(red, Some(2_000)), (blue, Some(0))]);
 
         let archived: Scenario = serde_json::from_value(serde_json::to_value(&scenario)?)?;
         assert_eq!(archived.purse(red).dollars(), 4_000);
@@ -6126,7 +6153,7 @@ mod tests {
                 for count in [1, 2] {
                     let mut scenario = Scenario::combined_arms_fixture().fixture()?;
                     let position = Coordinate::new(1, 8);
-                    let mut depot = Building::new(kind, position);
+                    let mut depot = Building::new(kind, position, None);
                     depot.stock.current = stock;
                     scenario.buildings = vec![depot];
                     vehicle(&mut scenario, "4")?.move_to(position);
@@ -6284,12 +6311,13 @@ mod tests {
     }
 
     #[test]
-    fn depot_shell_hits_destroy_stock_at_the_kind_threshold_and_leave_freight() -> TestResult<()> {
+    fn shell_hits_destroy_buildings_at_the_kind_threshold_and_leave_freight() -> TestResult<()> {
         for (kind, hits) in [
             (BuildingKind::Fuel, 1),
             (BuildingKind::Supply, 3),
             (BuildingKind::Fortress, 8),
             (BuildingKind::City, 3),
+            (BuildingKind::Factory, 3),
         ] {
             for freight_kind in [ResourceKind::Fuel, ResourceKind::Supply] {
                 let mut scenario = bombardment_fixture()?;
@@ -6300,11 +6328,8 @@ mod tests {
                     .fixture()?
                     .move_to(Coordinate::new(19, 1));
                 let defender = PlayerNumber::Player2;
-                let depot = if kind == BuildingKind::City {
-                    Building::city(position, defender)
-                } else {
-                    Building::new(kind, position)
-                };
+                let owner = kind.requires_owner().then_some(defender);
+                let depot = Building::new(kind, position, owner);
                 let starting_stock = depot.stock.current;
                 scenario.buildings.push(depot);
                 let freight = GroundSupplyCrate {
@@ -6377,9 +6402,11 @@ mod tests {
             .first_mut()
             .fixture()?
             .move_to(Coordinate::new(6, 1));
-        scenario
-            .buildings
-            .push(Building::new(BuildingKind::Fuel, Coordinate::new(9, 1)));
+        scenario.buildings.push(Building::new(
+            BuildingKind::Fuel,
+            Coordinate::new(9, 1),
+            None,
+        ));
         let mut first = holds(&scenario, PlayerNumber::Player1)?;
         first.first_mut().fixture()?.ambush = Some(true);
         first.first_mut().fixture()?.direction = Some(Direction::East);
@@ -6411,7 +6438,7 @@ mod tests {
             let position = Coordinate::new(9, 1);
             scenario
                 .buildings
-                .push(Building::new(BuildingKind::Supply, position));
+                .push(Building::new(BuildingKind::Supply, position, None));
             let infantry = scenario.units.last_mut().fixture()?;
             let id = infantry.unit_id();
             if entrenched {
@@ -6491,11 +6518,14 @@ mod tests {
             BuildingKind::Fuel,
             BuildingKind::Supply,
             BuildingKind::Fortress,
+            BuildingKind::City,
+            BuildingKind::Factory,
         ] {
             let mut scenario = bombardment_fixture()?;
+            let owner = kind.requires_owner().then_some(PlayerNumber::Player1);
             scenario
                 .buildings
-                .push(Building::new(kind, Coordinate::new(9, 1)));
+                .push(Building::new(kind, Coordinate::new(9, 1), owner));
             let infantry = scenario.units.last_mut().fixture()?;
             infantry.set_supplies_for_test(100);
             let supplies = infantry.supplies();
@@ -6530,9 +6560,11 @@ mod tests {
     -> TestResult<()> {
         for action in 0..13 {
             let mut scenario = bombardment_fixture()?;
-            scenario
-                .buildings
-                .push(Building::new(BuildingKind::Supply, Coordinate::new(9, 1)));
+            scenario.buildings.push(Building::new(
+                BuildingKind::Supply,
+                Coordinate::new(9, 1),
+                None,
+            ));
             let mut inputs = holds(&scenario, PlayerNumber::Player2)?;
             let input = inputs.first_mut().fixture()?;
             input.sabotage = Some(true);

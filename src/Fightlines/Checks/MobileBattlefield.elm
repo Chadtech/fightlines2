@@ -32,7 +32,6 @@ import Game.Movement as Movement
 import Game.OrderPlanning as OrderPlanning
 import Game.Outcome as GameOutcome
 import Game.PlannedOrder as PlannedOrder exposing (PlannedOrder)
-import Game.Purse as Purse
 import Game.Selection exposing (Selection(..), UnitInteraction(..))
 import Game.Terrain as Terrain
 import Game.Turn as Turn
@@ -138,7 +137,7 @@ checks lobbyId friendlyId enemyId shared =
             , matchup = { you = you, opponent = opponent }
             , snapshot =
                 { inactivity = Inactivity.Disabled
-                , purse = Purse.fromDollars 0
+                , cash = Nothing
                 , battlefield =
                     { name = "mobile fixture"
                     , mapType = MapId "fixture"
@@ -215,10 +214,14 @@ checks lobbyId friendlyId enemyId shared =
 
         awaitingActivity : GamePage.Model
         awaitingActivity =
+            observeInactivity (Just 30) ready
+
+        observeInactivity : Maybe Int -> GamePage.Model -> GamePage.Model
+        observeInactivity remaining model =
             step
                 (GamePage.PollStatusResponseReceived 0
                     (Ok
-                        { inactivity = Inactivity.Enabled (Just 30)
+                        { inactivity = Inactivity.Enabled remaining
                         , number = 1
                         , outcome = Nothing
                         , submitted = False
@@ -226,7 +229,7 @@ checks lobbyId friendlyId enemyId shared =
                         }
                     )
                 )
-                ready
+                model
 
         leavesInactivityAlone : GamePage.Msg -> Bool
         leavesInactivityAlone msg =
@@ -266,8 +269,8 @@ checks lobbyId friendlyId enemyId shared =
         selected =
             select friendlyId ready
 
-        delayedOrderPick : GamePage.Msg
-        delayedOrderPick =
+        holdPositionPick : GamePage.Msg
+        holdPositionPick =
             GamePage.OrderMenuMsg
                 (OrderMenu.OrderPicked friendlyId UnitOrder.HoldPosition)
 
@@ -282,20 +285,34 @@ checks lobbyId friendlyId enemyId shared =
                 |> select enemyId
 
         ignoresDelayedOrderPick : GamePage.Model -> Bool
-        ignoresDelayedOrderPick before =
+        ignoresDelayedOrderPick model =
             let
+                before : GamePage.Model
+                before =
+                    observeInactivity Nothing model
+
                 after : GamePage.Model
                 after =
-                    step delayedOrderPick before
+                    step holdPositionPick before
             in
             (after.currentTurn == before.currentTurn)
                 && (after.planningReports == before.planningReports)
+                && (after.session == before.session)
+
+        matchingOrderPickRenewsActivity : Bool
+        matchingOrderPickRenewsActivity =
+            let
+                before : GamePage.Model
+                before =
+                    observeInactivity Nothing selected
+            in
+            (step holdPositionPick before).session /= before.session
 
         missingSelectedUnit : GamePage.Model
         missingSelectedUnit =
             selected
                 |> GamePage.setUnits []
-                |> step delayedOrderPick
+                |> step holdPositionPick
 
         moving : GamePage.Model
         moving =
@@ -724,6 +741,8 @@ checks lobbyId friendlyId enemyId shared =
             (ignoresDelayedOrderPick
                 (step (GamePage.OrderMenuMsg OrderMenu.CancelClicked) selected)
             )
+        , expect "an order pick from the active menu renews activity"
+            matchingOrderPickRenewsActivity
         , expect "an order pick from the active menu reports a missing unit"
             (List.map .violation missingSelectedUnit.planningReports.pending
                 == [ OrderPlanning.PlanningUnitNotFound friendlyId ]

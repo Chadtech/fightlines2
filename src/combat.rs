@@ -1603,7 +1603,7 @@ mod tests {
                 let exposed = damage(&board)?;
                 board
                     .buildings
-                    .push(Building::new(BuildingKind::Fortress, position));
+                    .push(Building::new(BuildingKind::Fortress, position, None));
                 assert_eq!(damage(&board)?, 4, "{target_kind:?} {attack:?}");
                 board.buildings.first_mut().fixture()?.position = Coordinate::new(4, 4);
                 assert_eq!(
@@ -1629,7 +1629,7 @@ mod tests {
         let (mut board, mut orders) = fixture(UnitKind::FieldGun, UnitKind::Infantry, position)?;
         board.buildings = vec![Building {
             damage: 7,
-            ..Building::new(BuildingKind::Fortress, position)
+            ..Building::new(BuildingKind::Fortress, position, None)
         }];
         orders.first_mut().fixture()?.action = CombatAction::IndirectFire(position);
         let mut frames = Vec::new();
@@ -1674,7 +1674,7 @@ mod tests {
     fn fortress_cover_stacks_with_entrenchment_and_keeps_the_minimum_hit() -> TestResult<()> {
         let position = Coordinate::new(4, 3);
         let (mut board, orders) = fixture(UnitKind::Infantry, UnitKind::Infantry, position)?;
-        board.buildings = vec![Building::new(BuildingKind::Fortress, position)];
+        board.buildings = vec![Building::new(BuildingKind::Fortress, position, None)];
         let combat = prepare_fixture(&mut board, &orders);
         assert_eq!(
             combat.damage(
@@ -1820,7 +1820,7 @@ mod tests {
                         board.units.get_mut(1).fixture()?.dig_in();
                         orders.get_mut(1).fixture()?.action = defense;
                         board.buildings = if fortress {
-                            vec![Building::new(BuildingKind::Fortress, position)]
+                            vec![Building::new(BuildingKind::Fortress, position, None)]
                         } else {
                             Vec::new()
                         };
