@@ -66,6 +66,11 @@ pub struct GameStarted {
 pub struct Submission {
     pub player_number: PlayerNumber,
     pub orders: Vec<UnitOrderInput>,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::factory::FactoryOrdersInput::is_empty"
+    )]
+    pub factory_orders: crate::factory::FactoryOrdersInput,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -419,7 +424,7 @@ impl SubmissionResult {
 fn submitted_players(turns: &Turns) -> Vec<PlayerNumber> {
     PlayerNumber::ALL
         .into_iter()
-        .filter(|player| turns.orders[player.index()].is_some())
+        .filter(|player| turns.accepted_plan(*player).is_some())
         .collect()
 }
 
@@ -654,11 +659,12 @@ pub fn replay(directory: &Path) -> io::Result<String> {
                 }
                 for submission in &submitted.submissions {
                     turns
-                        .submit(
+                        .submit_with_factories(
                             &mut scenario,
                             submission.player_number,
                             submitted.turn_number,
                             submission.orders.clone(),
+                            submission.factory_orders.clone(),
                         )
                         .map_err(|error| {
                             io::Error::other(format!("{}: {error}", path.display()))
@@ -927,12 +933,14 @@ mod tests {
                 orders: vec![serde_json::from_value(json!({
                     "unit_id": "1", "path": [{"x": 0, "y": 1}, {"x": 1, "y": 1}]
                 }))?],
+                factory_orders: Default::default(),
             },
             Submission {
                 player_number: PlayerNumber::Player2,
                 orders: vec![serde_json::from_value(json!({
                     "unit_id": "2", "path": [{"x": 2, "y": 1}, {"x": 1, "y": 1}]
                 }))?],
+                factory_orders: Default::default(),
             },
         ];
         let collision_seed = 1;
@@ -1081,6 +1089,7 @@ mod tests {
                 vec![Submission {
                     player_number,
                     orders,
+                    factory_orders: Default::default(),
                 }],
                 &scenario,
                 &turns,

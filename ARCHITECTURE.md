@@ -45,14 +45,16 @@ for UI decisions, the [map guide](docs/MAPS.md) for map authoring, and the
 ## Turn resolution and persistence
 
 - Keep accepted actions separate from movement attempts. Rust validates the
-  complete plan before locking it. Collision retries can shorten attempted
+  complete plan before locking it. The waiting view displays the viewer's
+  accepted plan from one snapshot. Collision retries can shorten attempted
   movement without rewriting accepted orders. The actual paths, resulting board,
   and projected playback describe what happened.
-- Movement arrivals use an exact shared timeline. Resolve occupancy and allied
-  retreats before checking contacts at settled positions. Transport follows
-  initial movement. Successful infantry exits can activate a second movement
-  phase that shares the turn's combat readiness and spent shots. Indirect fire
-  follows dismount actions. Replenishment precedes upkeep and exhaustion.
+- Movement arrivals use an exact shared timeline. Factory units deploy before
+  movement and act on that timeline with the units already on the board.
+  Resolve occupancy and allied retreats before checking contacts at settled
+  positions. Transport follows initial movement. Dismounted infantry act in a
+  second movement phase that shares the turn's combat readiness and spent shots.
+  Indirect fire follows that phase. Replenishment precedes upkeep and exhaustion.
 - Game creation and submissions prepare their changes before publishing a
   private archive record. Publish the record before committing live state.
   Failed writes preserve the prior state. Retrying a locked submission
@@ -64,8 +66,10 @@ for UI decisions, the [map guide](docs/MAPS.md) for map authoring, and the
   together. A server-wide permit covers AI planning through publication.
 - [`game_log.rs`](src/game_log.rs) owns versioned archives. Preserve readers for
   earlier records when extending the format. Browser replay shows captured
-  boards and frames. Offline verification reruns captured orders through the
-  current engine, which may differ from the original.
+  boards and frames. Replay inspection reconstructs orders for successful
+  factory deployments from the submitted intent and recorded opening frame.
+  Offline verification reruns captured orders through the current engine, which
+  may differ from the original.
 
 ## Observability and fog of war
 

@@ -90,7 +90,7 @@ init shared flags =
     in
     { shared =
         shared
-            |> Shared.addError maybeError
+            |> Shared.maybeAddError maybeError
     , id = flags.id
     , lobbyName = flags.lobbyName
     , joiningClosed = flags.gameUrl /= Nothing

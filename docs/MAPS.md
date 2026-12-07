@@ -63,7 +63,9 @@ also enables the editor alongside the development game.
 
 Choose **new map**, enter a unique name, and choose **create draft** to start a
 blank 17 × 17 map. Spaces in names become hyphens in filenames. Resize, choose a
-theme, and add starting units for both players before choosing **save map**.
+theme, and set up each side before choosing **save map**. A side can start with
+an infantry unit, tank, or field gun. To start without any of those units, give
+the side a city and a factory with a passable infantry deployment square.
 The first save creates a new catalog file; existing maps are never replaced by
 new-map creation. New drafts stay available in the map selector until refresh.
 

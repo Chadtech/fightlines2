@@ -1285,9 +1285,9 @@ selection unit coordinate =
                             |> SS.with CollisionApi.secondApproach
                         )
                     )
-                |> SS.with (FrameApi.indirectImpacts IndirectImpact.selection)
+                |> SS.with (FrameApi.indirectImpacts (IndirectImpact.selection unit))
                 |> SS.with (FrameApi.sabotages Coordinate.selection)
-                |> SS.with (FrameApi.shots Shot.selection)
+                |> SS.with (FrameApi.shots (Shot.selection unit))
                 |> SS.with (FrameApi.visibleTiles coordinate)
                 |> SS.with (FrameApi.buildings Building.selection)
                 |> SS.with (FrameApi.supplyCrates Supply.crateSelection)

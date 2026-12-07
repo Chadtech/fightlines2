@@ -200,7 +200,7 @@ impl Lobby {
         access
             .definition(&map_type)
             .map_err(|error| error.to_string())?
-            .scenario()
+            .playable_scenario()
             .map_err(|error| error.to_string())?;
         self.map_type = map_type;
         self.last_activity = Instant::now();
@@ -285,7 +285,7 @@ impl Lobby {
         let definition = access
             .definition(&self.map_type)
             .map_err(|error| error.to_string())?;
-        let scenario = definition.scenario().map_err(|error| {
+        let scenario = definition.playable_scenario().map_err(|error| {
             tracing::error!(
                 event = "map_initialization_failed",
                 game_id = %self.id,

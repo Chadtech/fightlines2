@@ -10,6 +10,7 @@ module Game.Movement exposing
     , planningRule
     , pointsLabel
     , preview
+    , ruleFor
     , ruleSelection
     , start
     , supplyCost

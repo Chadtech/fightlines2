@@ -1,9 +1,11 @@
 module Game.OrderDependencies exposing
     ( InvariantViolation(..)
     , revoke
+    , revokeDependentDeployments
     )
 
 import Game.Coordinate as Coordinate exposing (Coordinate)
+import Game.Factory.Plan as Plan exposing (Plan)
 import Game.PlannedOrder as PlannedOrder exposing (PlannedOrder)
 import Game.PlannedTransport as PlannedTransport
 import Game.Unit as Unit exposing (Unit)
@@ -51,10 +53,50 @@ revoke units revokedIds drafts =
             IC.happy (revokeValidated units revokedIds drafts)
 
 
+{-| Apply the same departure dependency to factory deployments after revocation
+has removed the selected order and any dependent battlefield orders.
+-}
+revokeDependentDeployments :
+    List Unit
+    -> { before : List PlannedOrder, after : List PlannedOrder }
+    -> Plan
+    -> Plan
+revokeDependentDeployments units orders plan =
+    if List.isEmpty (Plan.deployments plan) || (orders.before == orders.after) then
+        plan
+
+    else
+        let
+            vacatedAfterEdit : List Coordinate
+            vacatedAfterEdit =
+                movingOrigins units orders.after
+
+            occupiedAgain : List Coordinate
+            occupiedAgain =
+                movingOrigins units orders.before
+                    |> List.filter (\origin -> not (List.member origin vacatedAfterEdit))
+        in
+        Plan.revokeDeploymentsAt occupiedAgain plan
+
+
 
 ----------------------------------------------------------------
 -- HELPERS --
 ----------------------------------------------------------------
+
+
+movingOrigins : List Unit -> List PlannedOrder -> List Coordinate
+movingOrigins units orders =
+    let
+        origin : PlannedOrder -> Maybe Coordinate
+        origin order =
+            units
+                |> ListUtil.find (\unit -> unit.id == order.unitId)
+                |> Maybe.andThen Unit.mapPosition
+    in
+    orders
+        |> List.filter PlannedOrder.isMoving
+        |> List.filterMap origin
 
 
 {-| All order units have been checked. Each step removes orders, so chains and
@@ -67,19 +109,9 @@ revokeValidated units revokedIds drafts =
         removed =
             List.filter (\plan -> List.member plan.unitId revokedIds) drafts
 
-        origin : PlannedOrder -> Maybe Coordinate
-        origin plan =
-            if PlannedOrder.isMoving plan then
-                units
-                    |> ListUtil.find (\unit -> unit.id == plan.unitId)
-                    |> Maybe.andThen Unit.mapPosition
-
-            else
-                Nothing
-
         occupiedAgain : List Coordinate
         occupiedAgain =
-            List.filterMap origin removed
+            movingOrigins units removed
 
         retained : List PlannedOrder
         retained =

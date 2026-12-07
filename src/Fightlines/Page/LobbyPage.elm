@@ -5,6 +5,7 @@ module Fightlines.Page.LobbyPage exposing
     , Msg
     , currentLocation
     , init
+    , keyCommands
     , listeners
     , load
     , setShared
@@ -38,7 +39,6 @@ import ApiRequest
         )
 import Audio
 import Browser.Dom
-import Browser.Events
 import Deployment
 import EditableMap exposing (NamedMap)
 import Effect as E
@@ -63,6 +63,7 @@ import Html.Styled as H
         )
 import Html.Styled.Attributes as A
 import Json.Decode as Decode
+import KeyCmd exposing (KeyCmd)
 import LobbyId
     exposing
         ( LobbyId
@@ -201,6 +202,7 @@ type Msg
     | LobbyTabClicked LobbyTab
     | LobbyTabNavigated LobbyTab
     | ChatMsg ChatView.Msg
+    | ChatShortcutPressed
     | ChatPollElapsed Time.Posix
     | ChatPollReceived (Response (List Chat.Message))
     | ChatSendReceived Chat.Submission (Response Chat.Message)
@@ -735,9 +737,6 @@ openChat model =
 handleChatMsg : ChatView.Msg -> Model -> ( Model, Eff Msg )
 handleChatMsg msg model =
     case msg of
-        ChatView.OpenPressed ->
-            openChat model
-
         ChatView.CloseClicked ->
             model
                 |> E.withOut
@@ -825,6 +824,9 @@ track msg =
             Analytics.none
 
         ChatMsg _ ->
+            Analytics.none
+
+        ChatShortcutPressed ->
             Analytics.none
 
         ChatPollElapsed _ ->
@@ -950,6 +952,9 @@ update msg model =
         ChatMsg chatMsg ->
             handleChatMsg chatMsg model
 
+        ChatShortcutPressed ->
+            openChat model
+
         ChatPollElapsed _ ->
             pollChat model
 
@@ -1014,7 +1019,7 @@ update msg model =
                 Err error ->
                     if model.screen == Setup then
                         model
-                            |> setShared (Shared.addError (Just (ElementScrollFailed error)) model.shared)
+                            |> setShared (Shared.addError (ElementScrollFailed error) model.shared)
                             |> E.withOut
 
                     else
@@ -1033,7 +1038,7 @@ update msg model =
 
                 Err error ->
                     model
-                        |> setShared (Shared.addError (Just (ElementFocusFailed error)) model.shared)
+                        |> setShared (Shared.addError (ElementFocusFailed error) model.shared)
                         |> E.withOut
 
         SideInputChanged playerNumber ->
@@ -1242,7 +1247,7 @@ update msg model =
 
                 Err error ->
                     ( model
-                        |> setShared (Shared.addError (Just (ElementFocusFailed error)) model.shared)
+                        |> setShared (Shared.addError (ElementFocusFailed error) model.shared)
                     , E.none
                     )
 
@@ -2631,22 +2636,23 @@ playerSlotView model playerNumber =
 ----------------------------------------------------------------
 
 
-subscriptions : Model -> Sub Msg
-subscriptions model =
-    let
-        shortcut : Sub Msg
-        shortcut =
-            if (model.screen == Setup) && not model.shared.devPanelOpen then
-                Browser.Events.onKeyDown (Decode.map ChatMsg ChatView.openKeyDecoder)
+keyCommands : Model -> KeyCmd Msg
+keyCommands model =
+    if model.screen == Setup then
+        KeyCmd.c ChatShortcutPressed
+            |> KeyCmd.firstPress
+            |> KeyCmd.outsideTextEntry
 
-            else
-                Sub.none
-    in
+    else
+        KeyCmd.none
+
+
+subscriptions : Sub Msg
+subscriptions =
     Sub.batch
         [ ScreenSize.subscription WindowResized
         , Time.every 2000 PollTimerElapsed
         , Time.every 1000 ChatPollElapsed
-        , shortcut
         ]
 
 

@@ -11,7 +11,6 @@ use juniper::GraphQLEnum;
 pub enum UnitOrderKind {
     Hold,
     Move,
-    Rotate,
     AttackMove,
     Ambush,
     StandGround,
@@ -87,7 +86,7 @@ pub enum OrderAction {
     Hold(Coordinate),
     Move(Route),
     AttackMove {
-        route: Route,
+        journey: Journey,
         facing: ArrivalFacing,
     },
     Ambush {
@@ -138,7 +137,8 @@ impl UnitOrder {
             | OrderAction::Ambush { position, .. }
             | OrderAction::StandGround { position, .. }
             | OrderAction::IndirectFire { position, .. } => std::slice::from_ref(position),
-            OrderAction::Move(route) | OrderAction::AttackMove { route, .. } => route.coordinates(),
+            OrderAction::Move(route) => route.coordinates(),
+            OrderAction::AttackMove { journey, .. } => journey.path(),
             OrderAction::Transport(plan) => plan.journey.path(),
         }
     }

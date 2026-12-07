@@ -1442,7 +1442,7 @@ mod tests {
         fixtures: &[CombatFixture],
         turn: i32,
     ) -> TestResult<movement_resolution::MovementResolution> {
-        use crate::unit_order::{ArrivalFacing, Route};
+        use crate::unit_order::{ArrivalFacing, Journey, Route};
         let orders = fixtures
             .iter()
             .map(|fixture| {
@@ -1461,7 +1461,7 @@ mod tests {
                         direction,
                     },
                     CombatAction::AttackMove => OrderAction::AttackMove {
-                        route: Route::new(fixture.path.clone())?,
+                        journey: Journey::Moving(Route::new(fixture.path.clone())?),
                         facing: ArrivalFacing::AlongRoute,
                     },
                     CombatAction::IndirectFire(target) => {
@@ -3386,7 +3386,7 @@ mod tests {
 
     #[test]
     fn two_step_corner_records_three_equal_phases_before_final_facing() -> TestResult<()> {
-        use crate::unit_order::{ArrivalFacing, Route};
+        use crate::unit_order::{ArrivalFacing, Journey, Route};
 
         let start = Coordinate::new(4, 4);
         let corner = Coordinate::new(5, 4);
@@ -3401,7 +3401,7 @@ mod tests {
             UnitOrder {
                 unit_id: mover_id,
                 action: OrderAction::AttackMove {
-                    route: Route::new(vec![start, corner, destination])?,
+                    journey: Journey::Moving(Route::new(vec![start, corner, destination])?),
                     facing: ArrivalFacing::Face(Direction::East),
                 },
             },

@@ -3,20 +3,24 @@ module KeyCmd exposing
     , a
     , backQuote
     , batch
+    , c
     , cmd
     , comma
     , ctrl
     , d
+    , decoder
     , downArrow
     , downGamerKeys
     , enter
     , escape
+    , firstPress
     , fromKeys
     , leftArrow
     , leftGamerKeys
     , map
     , minus
     , none
+    , outsideTextEntry
     , period
     , plus
     , rightArrow
@@ -50,7 +54,13 @@ type alias Model msg =
     , command : Command
     , shift : Shift
     , keys : List String
+    , filters : List Filter
     }
+
+
+type Filter
+    = FirstPress
+    | OutsideTextEntry
 
 
 type Command
@@ -92,6 +102,7 @@ fromKeys keys msg =
         , msg = msg
         , command = Command False
         , shift = Shift False
+        , filters = []
         }
 
 
@@ -120,6 +131,7 @@ map toMsg keyCmd =
                 , command = model.command
                 , shift = model.shift
                 , keys = model.keys
+                , filters = model.filters
                 }
 
         Batch keyCmds ->
@@ -139,6 +151,16 @@ ctrl =
 shift : KeyCmd msg -> KeyCmd msg
 shift =
     mapModels (\model -> { model | shift = Shift True })
+
+
+firstPress : KeyCmd msg -> KeyCmd msg
+firstPress =
+    mapModels (\model -> { model | filters = FirstPress :: model.filters })
+
+
+outsideTextEntry : KeyCmd msg -> KeyCmd msg
+outsideTextEntry =
+    mapModels (\model -> { model | filters = OutsideTextEntry :: model.filters })
 
 
 period : msg -> KeyCmd msg
@@ -169,6 +191,13 @@ comma =
 a : msg -> KeyCmd msg
 a =
     fromKeys [ "a" ]
+
+
+{-| Match the C key with Shift released, including with Caps Lock on.
+-}
+c : msg -> KeyCmd msg
+c =
+    fromKeys [ "c", "C" ]
 
 
 d : msg -> KeyCmd msg
@@ -241,15 +270,29 @@ minus =
 
 subscriptions : OperatingSystem -> List (KeyCmd msg) -> Sub msg
 subscriptions os keyCmds =
+    Browser.Events.onKeyDown (decoder os keyCmds)
+
+
+decoder : OperatingSystem -> List (KeyCmd msg) -> Decoder msg
+decoder os keyCmds =
     let
-        fromEvent : KeyCmd msg -> Cmd -> Shift -> String -> Ctrl -> Maybe msg
+        fromEvent :
+            KeyCmd msg
+            -> Cmd
+            -> Shift
+            -> String
+            -> Ctrl
+            -> Decoder msg
         fromEvent remaining (Cmd eventCmdKey) eventShiftKey eventKey (Ctrl eventCtrlKey) =
             case remaining of
                 Single model ->
                     let
                         cmdKeyPressed : Bool
                         cmdKeyPressed =
-                            if os == OperatingSystem.MacOS || os == OperatingSystem.IOS then
+                            if
+                                (os == OperatingSystem.MacOS)
+                                    || (os == OperatingSystem.IOS)
+                            then
                                 eventCmdKey
 
                             else
@@ -267,33 +310,25 @@ subscriptions os keyCmds =
                     if
                         List.member eventKey model.keys
                             && commandMatches
-                            && model.shift
-                            == eventShiftKey
+                            && (model.shift == eventShiftKey)
                     then
-                        Just model.msg
+                        List.foldr applyFilter (Decode.succeed model.msg) model.filters
 
                     else
-                        Nothing
+                        Decode.fail "key does not match this shortcut"
 
-                Batch [] ->
-                    Nothing
-
-                Batch (first :: rest) ->
-                    case fromEvent first (Cmd eventCmdKey) eventShiftKey eventKey (Ctrl eventCtrlKey) of
-                        Just msg ->
-                            Just msg
-
-                        Nothing ->
-                            fromEvent (Batch rest) (Cmd eventCmdKey) eventShiftKey eventKey (Ctrl eventCtrlKey)
-
-        fromMaybe : Maybe msg -> Decoder msg
-        fromMaybe maybeMsg =
-            case maybeMsg of
-                Just msg ->
-                    Decode.succeed msg
-
-                Nothing ->
-                    Decode.fail "Key Down event did not match any I was listening for"
+                Batch commands ->
+                    commands
+                        |> List.map
+                            (\command ->
+                                fromEvent
+                                    command
+                                    (Cmd eventCmdKey)
+                                    eventShiftKey
+                                    eventKey
+                                    (Ctrl eventCtrlKey)
+                            )
+                        |> Decode.oneOf
 
         keyDecoder : Decoder msg
         keyDecoder =
@@ -309,7 +344,7 @@ subscriptions os keyCmds =
                 (Decode.field "ctrlKey" Decode.bool
                     |> Decode.map Ctrl
                 )
-                |> Decode.andThen fromMaybe
+                |> Decode.andThen identity
 
         withoutAlt : Bool -> Decoder msg
         withoutAlt altPressed =
@@ -321,4 +356,41 @@ subscriptions os keyCmds =
     in
     Decode.field "altKey" Decode.bool
         |> Decode.andThen withoutAlt
-        |> Browser.Events.onKeyDown
+
+
+applyFilter : Filter -> Decoder msg -> Decoder msg
+applyFilter filter remaining =
+    let
+        ignoreWhen : String -> Decoder Bool -> Decoder msg
+        ignoreWhen reason predicate =
+            let
+                filtered : Bool -> Decoder msg
+                filtered shouldIgnore =
+                    if shouldIgnore then
+                        Decode.fail reason
+
+                    else
+                        remaining
+            in
+            Decode.andThen filtered predicate
+    in
+    case filter of
+        FirstPress ->
+            ignoreWhen "key is repeating" (Decode.field "repeat" Decode.bool)
+
+        OutsideTextEntry ->
+            ignoreWhen "key belongs to text entry"
+                (Decode.map2 (||)
+                    (Decode.field "isComposing" Decode.bool)
+                    (Decode.at [ "target", "tagName" ] Decode.string
+                        |> Decode.map
+                            (\tag ->
+                                List.member
+                                    tag
+                                    [ "INPUT"
+                                    , "TEXTAREA"
+                                    , "SELECT"
+                                    ]
+                            )
+                    )
+                )

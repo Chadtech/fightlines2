@@ -8,7 +8,6 @@ module Game.View.Chat exposing
     , lobbyTab
     , messagesHtmlId
     , notification
-    , openKeyDecoder
     , overlay
     , readOnlyDialog
     )
@@ -37,8 +36,7 @@ import View.TextField as TextField
 
 
 type Msg
-    = OpenPressed
-    | CloseClicked
+    = CloseClicked
     | TextChanged String
     | SendPressed
     | HistoryClicked
@@ -59,16 +57,6 @@ type TranscriptPlacement
     = FillingTranscript
     | LobbyTabTranscript
     | HistoryTranscript
-
-
-type alias KeyEvent =
-    { key : String
-    , tag : String
-    , htmlId : String
-    , modified : Bool
-    , composing : Bool
-    , repeated : Bool
-    }
 
 
 
@@ -366,67 +354,24 @@ notification model =
 sendKeyDecoder : Decode.Decoder ( Msg, Bool )
 sendKeyDecoder =
     let
-        matching : KeyEvent -> Decode.Decoder ( Msg, Bool )
-        matching event =
-            if (event.key == "Enter") && (event.htmlId == inputHtmlId) && not (event.composing || event.repeated) then
+        matching : String -> String -> Bool -> Bool -> Decode.Decoder ( Msg, Bool )
+        matching key htmlId composing repeated =
+            if
+                (key == "Enter")
+                    && (htmlId == inputHtmlId)
+                    && not (composing || repeated)
+            then
                 Decode.succeed ( SendPressed, True )
 
             else
                 Decode.fail "chat input did not submit"
     in
-    keyEventDecoder |> Decode.andThen matching
-
-
-{-| C opens chat outside text-entry controls. The owning page suspends this
-shortcut while another dialog is active.
--}
-openKeyDecoder : Decode.Decoder Msg
-openKeyDecoder =
-    let
-        decode : KeyEvent -> Decode.Decoder Msg
-        decode event =
-            let
-                textControl : Bool
-                textControl =
-                    List.member event.tag [ "INPUT", "TEXTAREA", "SELECT" ]
-
-                chatShortcut : Bool
-                chatShortcut =
-                    (String.toLower event.key == "c")
-                        && not
-                            (textControl
-                                || event.modified
-                                || event.composing
-                                || event.repeated
-                            )
-            in
-            if chatShortcut then
-                Decode.succeed OpenPressed
-
-            else
-                Decode.fail "not a chat shortcut"
-    in
-    keyEventDecoder |> Decode.andThen decode
-
-
-keyEventDecoder : Decode.Decoder KeyEvent
-keyEventDecoder =
-    let
-        shortcutModifier : Bool -> Bool -> Bool -> Bool
-        shortcutModifier control meta alt =
-            control || meta || alt
-    in
-    Decode.map6 KeyEvent
+    Decode.map4 matching
         (Decode.field "key" Decode.string)
-        (Decode.at [ "target", "tagName" ] Decode.string)
         (Decode.at [ "target", "id" ] Decode.string)
-        (Decode.map3 shortcutModifier
-            (Decode.field "ctrlKey" Decode.bool)
-            (Decode.field "metaKey" Decode.bool)
-            (Decode.field "altKey" Decode.bool)
-        )
         (Decode.field "isComposing" Decode.bool)
         (Decode.field "repeat" Decode.bool)
+        |> Decode.andThen identity
 
 
 overlay : List Message -> Html msg

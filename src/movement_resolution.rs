@@ -200,6 +200,50 @@ pub fn resolve_dismounts(
     resolve_prepared(scenario, orders, &movement_turn, &[], &BTreeSet::new())
 }
 
+/// Completed attack moves can fire at a visible enemy immediately in front.
+fn attack_move_arrivals(
+    board: &mut Scenario,
+    combat: &mut Combat,
+    arrivals: impl IntoIterator<Item = (UnitId, Option<Direction>)>,
+) -> Result<Vec<(UnitId, UnitId)>, ResolutionError> {
+    let mut visible_by_player = PlayerNumber::ALL.map(|_| None);
+    let mut contacts = Vec::new();
+    for (id, facing) in arrivals {
+        let mover = board
+            .units
+            .iter_mut()
+            .find(|unit| unit.unit_id() == id)
+            .ok_or(ResolutionError::MissingUnit)?;
+        if let Some(direction) = facing {
+            mover.rotate(direction);
+            combat.set_advance_facing(id, None);
+        }
+        let origin = mover.board_position().ok_or(ResolutionError::MissingUnit)?;
+        let direction = mover.direction();
+        let player = mover.player_number();
+        let target = board
+            .units
+            .iter()
+            .filter(|unit| unit.is_alive() && unit.player_number() != player)
+            .filter(|unit| {
+                unit.board_position().is_some_and(|destination| {
+                    (destination.x() - origin.x()).abs() + (destination.y() - origin.y()).abs() == 1
+                        && Direction::between(origin, destination) == direction
+                })
+            })
+            .filter(|unit| {
+                let visible = visible_by_player[player.index()]
+                    .get_or_insert_with(|| visibility::visible_tiles(board, player));
+                visibility::unit_observable(&board.map, visible, unit)
+            })
+            .min_by_key(|unit| unit.unit_id());
+        if let Some(target) = target {
+            contacts.push((id, target.unit_id()));
+        }
+    }
+    Ok(contacts)
+}
+
 /// A collision retry may shorten an attempted route without changing the accepted action.
 struct MovementPlan {
     unit_id: UnitId,
@@ -469,13 +513,36 @@ fn resolve_arrivals(
         }
     }
     let mut frames = vec![initial_frame];
-    if orders.iter().any(|order| {
+    // A legacy factory route can finish its attack move on the deployment square.
+    let attacks_at_opening: Vec<_> = combat_orders
+        .iter()
+        .filter(|order| order.kind() == UnitOrderKind::AttackMove && order.path().len() == 1)
+        .map(|order| (order.unit_id, order.arrival_direction()))
+        .collect();
+    let prepares_in_place = orders.iter().any(|order| {
         order.kind == UnitOrderKind::DigIn
             || order.kind == UnitOrderKind::Ambush
             || order.kind == UnitOrderKind::StandGround
             || order.kind == UnitOrderKind::IndirectFire
-    }) {
+    });
+    if prepares_in_place || !attacks_at_opening.is_empty() {
+        let contacts = attack_move_arrivals(&mut board, &mut combat, attacks_at_opening)?;
         frames.push(frame(&board, 180, combat.frame_units(&board.units)));
+        if !contacts.is_empty() {
+            stopped.extend(
+                contacts
+                    .iter()
+                    .flat_map(|(attacker, target)| [*attacker, *target]),
+            );
+            combat.engage_contacts(
+                &mut board,
+                &mut stopped,
+                &mut frames,
+                &contacts,
+                &BTreeSet::new(),
+                |_| None,
+            );
+        }
     }
     let mut previous_tick = 0;
     let movement_ms = |tick| tick * MOVEMENT_DURATION_MS / ticks;
@@ -685,49 +752,22 @@ fn resolve_arrivals(
         }
         stopped.extend(&blocked);
         stopped.extend(stop_after_arrival);
-        // Acquiring a target on arrival requires sight after simultaneous movement.
-        let mut visible_by_player = PlayerNumber::ALL.map(|_| None);
         let mut arrival_replies = Vec::new();
-        for (id, facing) in completing_attack_moves {
-            let mover = board
-                .units
-                .iter_mut()
-                .find(|unit| unit.unit_id() == id)
-                .ok_or(ResolutionError::MissingUnit)?;
-            if let Some(direction) = facing {
-                mover.rotate(direction);
-                combat.set_advance_facing(id, None);
-            }
-            let origin = mover.board_position().ok_or(ResolutionError::MissingUnit)?;
-            let direction = mover.direction();
-            let player = mover.player_number();
-            let target = board
-                .units
-                .iter()
-                .filter(|unit| unit.is_alive() && unit.player_number() != player)
-                .filter(|unit| {
-                    unit.board_position().is_some_and(|destination| {
-                        (destination.x() - origin.x()).abs() + (destination.y() - origin.y()).abs()
-                            == 1
-                            && Direction::between(origin, destination) == direction
-                    })
-                })
-                .filter(|unit| {
-                    let visible = visible_by_player[player.index()]
-                        .get_or_insert_with(|| visibility::visible_tiles(&board, player));
-                    visibility::unit_observable(&board.map, visible, unit)
-                })
-                .min_by_key(|unit| unit.unit_id());
-            if let Some(target) = target {
-                let target = target.unit_id();
-                contacts.push((id, target));
-                // The final facing projects a combat edge into the target's square.
-                // An opposing advance can answer with the same facing rules as a collision.
-                if !stopped.contains(&target)
-                    && let Some(next_step) = next_attack_step(target, &paths)
-                {
-                    arrival_replies.push((next_step != origin, target, id));
-                }
+        for (id, target) in attack_move_arrivals(&mut board, &mut combat, completing_attack_moves)?
+        {
+            contacts.push((id, target));
+            // An opposing advance can answer an arrival with the same facing
+            // rules as a collision.
+            if !stopped.contains(&target)
+                && let Some(next_step) = next_attack_step(target, &paths)
+            {
+                let origin = board
+                    .units
+                    .iter()
+                    .find(|unit| unit.unit_id() == id)
+                    .and_then(Unit::board_position)
+                    .ok_or(ResolutionError::MissingUnit)?;
+                arrival_replies.push((next_step != origin, target, id));
             }
         }
         // As with physical collisions, prefer a target on the responder's route.
@@ -885,12 +925,12 @@ mod tests {
         supplies::CargoStock,
         test_support::{FixtureValue, TestResult},
         turns::UnitOrderInput,
-        unit_order::{ArrivalFacing, OrderAction, Route},
+        unit_order::{ArrivalFacing, Journey, OrderAction, Route},
     };
 
     fn attack_move(order: &mut UnitOrder, facing: ArrivalFacing) -> TestResult<()> {
         order.action = OrderAction::AttackMove {
-            route: Route::new(order.path().to_vec())?,
+            journey: Journey::Moving(Route::new(order.path().to_vec())?),
             facing,
         };
         Ok(())

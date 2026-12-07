@@ -19,8 +19,13 @@ Use the [architecture source map](../ARCHITECTURE.md) to find code owners and co
 
 ## Local setup
 
-Requires Rust/Cargo 1.89+, Elm 0.19.3, Node.js 22 or newer, npm, and Make.
+Requires Rust/Cargo 1.89+, Elm 0.19.3, Node.js 24 LTS, npm, and Make.
 Install `elm-format` for calibration generation and the development checks.
+
+`.nvmrc` selects Node 24. With nvm, run `nvm install` once, then `nvm use` in
+each terminal before running `node` or `npm` directly. Make and local release
+preparation can also find the matching installation through nvm or farther down
+`PATH` when a fresh Codex shell starts on an older Node.
 
 ```sh
 npm ci

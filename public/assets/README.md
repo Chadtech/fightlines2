@@ -103,11 +103,11 @@ directory is available. A fresh clone does not include that directory.
   stays visible on the surviving façades. Each transparent 256px cell
   matches the intact city's foundation width and baseline.
 - `factory-flat-pitched-roof.png` and its `-red` and `-blue` variants: a
-  sloped-roof factory with lit windows and a loading door. The team variants
-  carry their wall color onto the smokestack. The transparent 256px sprites
-  come from the factory study in `output/`. Destroyed factories use the
-  shared building wreckage, and factory impacts use the depot's industrial
-  yard backdrop.
+  sloped-roof factory with dark charcoal windows and a loading door. All three
+  sprites share the same glass. The team variants carry their wall color onto
+  the smokestack. The transparent 256px sprites come from the factory study in
+  `output/`. Destroyed factories use the shared building wreckage, and factory
+  impacts use the depot's industrial yard backdrop.
 - `fortress-illustrated-v2.png`: neutral reinforced-concrete fortress with thick
   solid sloping walls and an open roof fighting deck, protected by angular
   concrete battlements with open-topped firing gaps. Built-in imagegen

@@ -32,9 +32,6 @@ orderLabel order =
         OrderKind.Move ->
             "move"
 
-        OrderKind.Rotate ->
-            "change facing"
-
         OrderKind.AttackMove ->
             "attack move"
 

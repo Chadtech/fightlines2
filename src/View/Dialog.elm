@@ -15,6 +15,7 @@ module View.Dialog exposing
     , priorityOverlay
     , reference
     , toHtml
+    , wideWorkspace
     , withCloseButton
     , withOverlay
     , workspace
@@ -64,6 +65,7 @@ type Placement
     | Reference
     | Article
     | Workspace
+    | WideWorkspace
     | Form FormDensity
 
 
@@ -202,6 +204,13 @@ workspace =
     setPlacement Workspace
 
 
+{-| A bounded desktop workspace whose body owns its scrolling areas.
+-}
+wideWorkspace : Dialog msg -> Dialog msg
+wideWorkspace =
+    setPlacement WideWorkspace
+
+
 {-| Fill the viewport while retaining the dialog's content and focus policy.
 Long bodies scroll beneath the title.
 -}
@@ -302,6 +311,17 @@ toHtml operatingSystem (Dialog model) =
                     , S.overflowAuto
                     ]
 
+                WideWorkspace ->
+                    [ S.widthValue "56rem"
+                    , Css.property "max-height" "calc(100dvh - 1.5rem)"
+                    , S.overflowHidden
+                    , S.backdrop [ S.bgBlack70 ]
+                    , Css.pseudoClass "is([open])"
+                        [ S.grid
+                        , S.gridRows "auto minmax(0, 1fr)"
+                        ]
+                    ]
+
                 Announcement ->
                     [ S.w152
                     , Css.property "max-height" "calc(100dvh - 2rem)"
@@ -353,6 +373,10 @@ toHtml operatingSystem (Dialog model) =
                         |> CardHeader.focusOnOpen
 
                 Workspace ->
+                    header
+                        |> CardHeader.focusOnOpen
+
+                WideWorkspace ->
                     header
                         |> CardHeader.focusOnOpen
 
@@ -414,6 +438,11 @@ toHtml operatingSystem (Dialog model) =
                     , S.overflowHidden
                     ]
 
+                WideWorkspace ->
+                    [ S.minH0
+                    , S.overflowHidden
+                    ]
+
                 _ ->
                     []
 
@@ -436,7 +465,11 @@ toHtml operatingSystem (Dialog model) =
             fullscreenStyle
                 [ S.flex1
                 , S.minH0
-                , S.overflowAuto
+                , if model.placement == WideWorkspace then
+                    S.overflowHidden
+
+                  else
+                    S.overflowAuto
                 ]
 
         bodyStyles : List Css.Style

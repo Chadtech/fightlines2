@@ -2,6 +2,7 @@ module Game.CurrentTurn exposing
     ( Model
     , Msg(..)
     , Observation
+    , PlanningEdit
     , RequestError(..)
     , acknowledgeIntroduction
     , canReplay
@@ -30,6 +31,7 @@ import Game.Selection exposing (Selection)
 import Game.Turn as Turn
 import Game.TurnLifecycle as TurnLifecycle exposing (Phase)
 import Game.TurnPlayback as TurnPlayback
+import Game.Unit exposing (Unit)
 import InvariantCheck as IC exposing (InvariantCheck)
 import Time
 
@@ -49,6 +51,12 @@ type alias Model =
     , refreshing : Bool
     , error : Maybe RequestError
     , introduction : Introduction
+    }
+
+
+type alias PlanningEdit =
+    { currentTurn : Model
+    , savedDeployment : Maybe TurnLifecycle.SavedDeployment
     }
 
 
@@ -72,6 +80,7 @@ type Msg
 type alias Observation =
     { turn : Turn.Snapshot
     , playbackFrames : List TurnPlayback.Frame
+    , acceptedPlan : Maybe TurnLifecycle.AcceptedPlan
     }
 
 
@@ -92,7 +101,7 @@ init observation =
     , outcome = turn.outcome
     , opponentSubmitted = turn.opponentSubmitted
     , resolution = turn.resolution
-    , phase = TurnLifecycle.observeSubmission turn.submitted (TurnLifecycle.Planning OrderPlanning.init)
+    , phase = TurnLifecycle.startTurn observation.acceptedPlan []
     , refreshing = False
     , error = Nothing
     , introduction = AwaitingIntroduction observation.playbackFrames
@@ -139,12 +148,15 @@ replay model =
     if canReplay model then
         case model.introduction of
             AwaitingIntroduction ((first :: _) as frames) ->
-                Just
-                    { currentTurn =
-                        model
-                            |> setPhase (TurnLifecycle.startTurn False frames)
-                    , frame = first
-                    }
+                let
+                    replayFrom : Phase -> { currentTurn : Model, frame : TurnPlayback.Frame }
+                    replayFrom phase =
+                        { currentTurn = setPhase phase model
+                        , frame = first
+                        }
+                in
+                TurnLifecycle.startReplay frames model.phase
+                    |> Maybe.map replayFrom
 
             _ ->
                 Nothing
@@ -157,23 +169,30 @@ replay model =
 The caller supplies the planning rules and diagnostic type.
 -}
 mapPlanning :
-    (OrderPlanning.Model -> InvariantCheck error OrderPlanning.Model)
+    List Unit
+    -> (OrderPlanning.Model -> InvariantCheck error OrderPlanning.Model)
     -> Model
-    -> InvariantCheck error Model
-mapPlanning transition model =
-    let
-        withPlanning : OrderPlanning.Model -> Model
-        withPlanning state =
-            model
-                |> setPhase (TurnLifecycle.Planning state)
-    in
+    -> InvariantCheck error PlanningEdit
+mapPlanning units transition model =
     case ( model.outcome, model.phase ) of
         ( Nothing, TurnLifecycle.Planning state ) ->
-            transition state
+            let
+                withPlanning : OrderPlanning.Model -> PlanningEdit
+                withPlanning unitPlanning =
+                    let
+                        edit : { phase : Phase, savedDeployment : Maybe TurnLifecycle.SavedDeployment }
+                        edit =
+                            TurnLifecycle.applyPlanningEdit units state unitPlanning
+                    in
+                    { currentTurn = setPhase edit.phase model
+                    , savedDeployment = edit.savedDeployment
+                    }
+            in
+            transition state.unitPlanning
                 |> IC.map withPlanning
 
         _ ->
-            IC.happy model
+            IC.happy { currentTurn = model, savedDeployment = Nothing }
 
 
 setSelection : Maybe Selection -> Model -> Model
@@ -182,7 +201,9 @@ setSelection selected model =
         |> mapPhase (TurnLifecycle.setSelection selected)
 
 
-startSubmission : Model -> Maybe Model
+startSubmission :
+    Model
+    -> Maybe { currentTurn : Model, submission : TurnLifecycle.Submission }
 startSubmission model =
     let
         phase : Phase
@@ -190,12 +211,14 @@ startSubmission model =
             TurnLifecycle.startSubmission model.number model.phase
     in
     case ( model.outcome, model.phase, phase ) of
-        ( Nothing, TurnLifecycle.Planning _, TurnLifecycle.Submitting _ ) ->
+        ( Nothing, TurnLifecycle.Planning _, TurnLifecycle.Submitting submission ) ->
             Just
-                (model
-                    |> setPhase phase
-                    |> setError Nothing
-                )
+                { currentTurn =
+                    model
+                        |> setPhase phase
+                        |> setError Nothing
+                , submission = submission
+                }
 
         _ ->
             Nothing
@@ -259,6 +282,13 @@ pollSucceeded observation model =
     in
     if preservePlayback then
         recovered
+            |> mapPhase
+                (if observation.turn.number == model.number then
+                    TurnLifecycle.observeSubmission observation.acceptedPlan
+
+                 else
+                    identity
+                )
             |> setRefreshing False
 
     else
@@ -366,7 +396,7 @@ receive observation model =
             |> setOutcome observation.turn.outcome
             |> setOpponentSubmitted observation.turn.opponentSubmitted
             |> setResolution Nothing
-            |> setPhase (TurnLifecycle.Planning OrderPlanning.init)
+            |> setPhase (TurnLifecycle.beginPlanning OrderPlanning.init)
             |> setError Nothing
             |> setIntroduction (AwaitingIntroduction [])
 
@@ -383,11 +413,11 @@ receive observation model =
 
             phase : Phase
             phase =
-                TurnLifecycle.observeSubmission observation.turn.submitted model.phase
+                TurnLifecycle.observeSubmission observation.acceptedPlan model.phase
 
             reconciledPhase : Phase
             reconciledPhase =
-                if observation.turn.submitted && choosingExits then
+                if (observation.acceptedPlan /= Nothing) && choosingExits then
                     TurnLifecycle.setSelection Nothing phase
 
                 else
@@ -405,7 +435,8 @@ receive observation model =
             |> setOutcome observation.turn.outcome
             |> setOpponentSubmitted observation.turn.opponentSubmitted
             |> setResolution observation.turn.resolution
-            |> setPhase (TurnLifecycle.startTurn observation.turn.submitted observation.playbackFrames)
+            |> setPhase
+                (TurnLifecycle.startTurn observation.acceptedPlan observation.playbackFrames)
             |> setError Nothing
             |> setIntroduction (AwaitingIntroduction observation.playbackFrames)
 

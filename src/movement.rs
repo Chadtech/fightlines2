@@ -1,5 +1,5 @@
 use crate::{
-    map::{RoadShape, Terrain, TerrainValue},
+    map::{Coordinate, Map, RoadShape, Terrain, TerrainValue},
     scenario::UnitKind,
 };
 use juniper::{GraphQLObject, graphql_object};
@@ -30,6 +30,23 @@ pub struct MovementRule {
     pub(crate) terrain_costs: Vec<TerrainMovementCost>,
     pub(crate) road_fuel_per_tile: i32,
     pub(crate) road_fuel_per_cargo_slot: i32,
+}
+
+impl MovementRule {
+    pub(crate) fn entry_cost(&self, terrain: Terrain) -> Option<i32> {
+        self.terrain_costs
+            .iter()
+            .find(|entry| entry.terrain == terrain && entry.cost > 0)
+            .map(|entry| entry.cost)
+    }
+
+    /// The cost of entering each square along an accepted route, in half-points.
+    pub(crate) fn path_cost(&self, map: &Map, path: &[Coordinate]) -> Option<i32> {
+        path.iter()
+            .skip(1)
+            .map(|position| self.entry_cost(map.tile_at(*position)?))
+            .sum()
+    }
 }
 
 /// Road entry consumes whole fuel quantities, including cargo at departure.

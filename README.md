@@ -117,8 +117,9 @@ at runtime, so new scenarios require no application rebuild.
 
 ## Run locally
 
-Requires Rust/Cargo 1.89+, Elm 0.19.3, Node.js 22+, npm,
-and Make. Install `elm-format` for development checks.
+Requires Rust/Cargo 1.89+, Elm 0.19.3, Node.js 24 LTS, npm,
+and Make. Install `elm-format` for development checks. With nvm, run
+`nvm install` and `nvm use` in the checkout to select Node.
 
 ```sh
 git clone https://github.com/Chadtech/fightlines2.git

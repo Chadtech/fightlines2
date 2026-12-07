@@ -102,7 +102,7 @@ contents layout unit =
                 ]
             ]
         ]
-        [ UnitSprite.toSvg 0 unit
+        [ UnitSprite.toSvg 0 (UnitSprite.appearance unit)
         ]
     , H.span
         [ A.css

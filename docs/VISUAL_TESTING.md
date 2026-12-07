@@ -7,8 +7,8 @@ The tests use live GraphQL requests against isolated local servers.
 
 ## Run it
 
-Use the repository prerequisites, including **Node.js 22 or newer**. If your shell
-still uses an older Node, switch it first (`nvm install 22 && nvm use 22` with nvm).
+Use the repository prerequisites, including **Node.js 24 LTS**. With nvm, run
+`nvm install` and `nvm use` in the checkout to select it.
 
 ```sh
 npm ci

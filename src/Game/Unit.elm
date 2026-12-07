@@ -6,6 +6,7 @@ module Game.Unit exposing
     , fuelMovementPerTile
     , isDying
     , label
+    , liveSelection
     , loadingTarget
     , mapPosition
     , mapResources
@@ -82,10 +83,24 @@ type alias Unit =
 
 selection : SelectionSet Unit Api.Object.Unit
 selection =
+    select (UnitApi.combatState CombatState.selection)
+
+
+{-| Readiness details are produced for archive inspection.
+-}
+liveSelection : SelectionSet Unit Api.Object.Unit
+liveSelection =
+    select (SS.succeed Nothing)
+
+
+select :
+    SelectionSet (Maybe CombatState) Api.Object.Unit
+    -> SelectionSet Unit Api.Object.Unit
+select combatState =
     SS.succeed Unit
         |> SS.with UnitId.selection
         |> SS.with (UnitApi.combatFacing CombatFacing.selection)
-        |> SS.with (UnitApi.combatState CombatState.selection)
+        |> SS.with combatState
         |> SS.with UnitApi.playerNumber
         |> SS.with UnitApi.kind
         |> SS.with UnitApi.direction

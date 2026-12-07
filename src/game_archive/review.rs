@@ -1,12 +1,13 @@
 //! Replay inspection is derived from accepted orders and recorded snapshots, never re-simulation.
 use crate::{
     combat,
+    factory::{self, FactoryDeploymentInput},
     game_log::Archive,
     map::Coordinate,
     player_number::PlayerNumber,
     scenario::{Direction, Unit, UnitId},
     turns::{CoordinateInput, TurnEventKind, TurnResolution, UnitOrderInput},
-    unit_order::UnitOrderKind,
+    unit_order::{ArrivalFacing, Journey, OrderAction, UnitOrder, UnitOrderKind},
 };
 use juniper::{GraphQLObject, graphql_object};
 use std::collections::{BTreeMap, BTreeSet};
@@ -91,10 +92,14 @@ impl RecordedOrder {
             UnitOrderKind::IndirectFire
         } else if path.len() > 1 {
             UnitOrderKind::Move
-        } else if input.direction.is_some() {
-            UnitOrderKind::Rotate
         } else {
             UnitOrderKind::Hold
+        };
+        let direction = match kind {
+            UnitOrderKind::AttackMove | UnitOrderKind::Ambush | UnitOrderKind::StandGround => {
+                input.direction
+            }
+            _ => None,
         };
         let unloads = input
             .unloads
@@ -117,9 +122,46 @@ impl RecordedOrder {
             player_number,
             kind,
             path,
-            direction: input.direction,
+            direction,
             target: input.indirect_fire.as_ref().map(coordinate).transpose()?,
             unloads,
+            stopped_at: None,
+        })
+    }
+
+    fn from_deployment(
+        player_number: PlayerNumber,
+        unit_id: UnitId,
+        destination: Coordinate,
+        input: &FactoryDeploymentInput,
+    ) -> Result<Self, &'static str> {
+        let order = match &input.path {
+            None => None,
+            Some(path) => {
+                let journey =
+                    Journey::from_path(path.iter().map(coordinate).collect::<Result<_, _>>()?)?;
+                let action = match input.attack_direction {
+                    Some(direction) => OrderAction::AttackMove {
+                        journey,
+                        facing: ArrivalFacing::Face(direction),
+                    },
+                    None => match journey {
+                        Journey::Stationary(position) => OrderAction::Hold(position),
+                        Journey::Moving(route) => OrderAction::Move(route),
+                    },
+                };
+                Some(UnitOrder { unit_id, action })
+            }
+        };
+        let order = factory::normalize_deployment_order(unit_id, destination, order)?;
+        Ok(Self {
+            unit_id,
+            player_number,
+            kind: order.kind(),
+            path: order.path().to_vec(),
+            direction: order.arrival_direction(),
+            target: None,
+            unloads: Vec::new(),
             stopped_at: None,
         })
     }
@@ -127,24 +169,44 @@ impl RecordedOrder {
 
 pub fn orders(archive: &Archive, turn: i32) -> Result<Vec<RecordedOrder>, &'static str> {
     let mut orders = BTreeMap::new();
-    for result in archive
+    let submissions = archive
         .submissions
         .iter()
-        .filter(|result| result.turn_number == turn)
-    {
+        .filter(|result| result.turn_number == turn);
+    let resolution = submissions
+        .clone()
+        .find_map(|result| result.resolution.as_ref());
+    // The opening frame includes units that deploy successfully, including those
+    // that die before turn end. A submitted deployment alone records only intent.
+    let opening_units = resolution
+        .and_then(|resolution| resolution.frames.first())
+        .map_or(&[][..], |frame| frame.units.as_slice());
+    for result in submissions {
         for submission in &result.submissions {
             for input in &submission.orders {
                 let order = RecordedOrder::from_input(submission.player_number, input)?;
                 orders.insert(order.unit_id, order);
             }
+            for input in &submission.factory_orders.deployments {
+                let unit_id = UnitId::parse(&input.unit_id).ok_or("invalid recorded unit id")?;
+                let destination = coordinate(&input.destination)?;
+                if opening_units.iter().any(|unit| {
+                    unit.unit_id() == unit_id
+                        && unit.player_number() == submission.player_number
+                        && unit.board_position() == Some(destination)
+                }) {
+                    let order = RecordedOrder::from_deployment(
+                        submission.player_number,
+                        unit_id,
+                        destination,
+                        input,
+                    )?;
+                    orders.insert(unit_id, order);
+                }
+            }
         }
     }
-    if let Some(resolution) = archive
-        .submissions
-        .iter()
-        .filter(|result| result.turn_number == turn)
-        .find_map(|result| result.resolution.as_ref())
-    {
+    if let Some(resolution) = resolution {
         for order in orders.values_mut().filter(|order| order.path.len() > 1) {
             let actual = resolution
                 .events
@@ -236,7 +298,10 @@ mod tests {
     use super::*;
     use crate::{
         combat::{DefenseReadiness, WeaponReadiness},
+        game_log::{GameStarted, Submission, SubmissionResult},
+        lobby_id::LobbyId,
         map_definition::MapDefinition,
+        map_id::MapId,
         scenario::Scenario,
         test_support::{FixtureValue, TestResult},
         turns::Turns,
@@ -251,6 +316,157 @@ mod tests {
                 {"id":2,"position":{"x":2,"y":1},"playerNumber":"Player2","kind":"Infantry","direction":"West"}
             ]
         }"#).fixture()?.scenario().fixture()
+    }
+
+    #[test]
+    fn replay_only_shows_chosen_facing_for_orders_that_use_it() -> TestResult<()> {
+        let input: UnitOrderInput = serde_json::from_value(json!({
+            "unit_id": "1",
+            "path": [{"x": 1, "y": 1}],
+            "direction": "East"
+        }))?;
+        let hold = RecordedOrder::from_input(PlayerNumber::Player1, &input)?;
+        assert_eq!(hold.kind, UnitOrderKind::Hold);
+        assert_eq!(hold.direction, None);
+        let ambush = RecordedOrder::from_input(
+            PlayerNumber::Player1,
+            &UnitOrderInput {
+                ambush: Some(true),
+                ..input
+            },
+        )?;
+        assert_eq!(ambush.kind, UnitOrderKind::Ambush);
+        assert_eq!(ambush.direction, Some(Direction::East));
+        Ok(())
+    }
+
+    #[test]
+    fn replay_inspects_only_reinforcements_that_deployed() -> TestResult<()> {
+        let mut board = MapDefinition::parse(
+            r#"{
+                "width":8,"height":5,"theme":"GreenForest","features":[],
+                "depots":[
+                    {"position":{"x":1,"y":1},"kind":"Factory","owner":"Player1"},
+                    {"position":{"x":4,"y":1},"kind":"Factory","owner":"Player1"},
+                    {"position":{"x":6,"y":1},"kind":"Factory","owner":"Player2"}
+                ],
+                "units":[
+                    {"id":1,"position":{"x":0,"y":4},"playerNumber":"Player1","kind":"Infantry","direction":"East"},
+                    {"id":2,"position":{"x":2,"y":2},"playerNumber":"Player2","kind":"FieldGun","direction":"West"}
+                ]
+            }"#,
+        )
+        .fixture()?
+        .scenario()
+        .fixture()?;
+        board.factory_units = serde_json::from_value(json!([
+            {"id":10, "factory":{"x":1,"y":1}, "kind":"Tank", "turns_left":0},
+            {"id":11, "factory":{"x":1,"y":1}, "kind":"Infantry", "turns_left":0},
+            {"id":12, "factory":{"x":4,"y":1}, "kind":"Infantry", "turns_left":0},
+            {"id":13, "factory":{"x":6,"y":1}, "kind":"Infantry", "turns_left":0},
+            {"id":14, "factory":{"x":1,"y":1}, "kind":"Infantry", "turns_left":0}
+        ]))?;
+        let mut archive = Archive {
+            started: GameStarted {
+                chat: Vec::new(),
+                game_id: LobbyId::from_token("01".repeat(16)),
+                name: "Reinforcement replay".into(),
+                map_type: MapId::default(),
+                players: Vec::new(),
+                scenario: board.clone(),
+                collision_seed: None,
+                server_version: "test".into(),
+                build_revision: None,
+            },
+            recorded_at_unix_ms: 0,
+            submissions: Vec::new(),
+            chat: Vec::new(),
+        };
+        let red: Submission = serde_json::from_value(json!({
+            "player_number":"Player1",
+            "orders":[{"unit_id":"1", "path":[{"x":0,"y":4}]}],
+            "factory_orders":{"purchases":[], "deployments":[
+                {"unit_id":"10", "destination":{"x":1,"y":2}, "attack_direction":"East",
+                 "path":[{"x":1,"y":1},{"x":1,"y":2}]},
+                {"unit_id":"11", "destination":{"x":1,"y":0}},
+                {"unit_id":"12", "destination":{"x":5,"y":1}},
+                {"unit_id":"14", "destination":{"x":1,"y":1}, "path":[{"x":1,"y":1},{"x":0,"y":1}]}
+            ]}
+        }))?;
+        let blue: Submission = serde_json::from_value(json!({
+            "player_number":"Player2",
+            "orders":[{"unit_id":"2", "path":[{"x":2,"y":2}], "ambush":true, "direction":"West"}],
+            "factory_orders":{"purchases":[], "deployments":[
+                {"unit_id":"13", "destination":{"x":5,"y":1}}
+            ]}
+        }))?;
+        let mut turns = Turns::default();
+        for input in [red, blue] {
+            turns.submit_with_factories(
+                &mut board,
+                input.player_number,
+                1,
+                input.orders.clone(),
+                input.factory_orders.clone(),
+            )?;
+            archive
+                .submissions
+                .push(SubmissionResult::new(1, vec![input], &board, &turns));
+        }
+
+        let orders = orders(&archive, 1)?;
+        let tank = UnitId::parse("10").fixture()?;
+        assert!(board.units.iter().all(|unit| unit.unit_id() != tank));
+        let attack = orders
+            .iter()
+            .find(|order| order.unit_id == tank)
+            .fixture()?;
+        assert_eq!(attack.kind, UnitOrderKind::AttackMove);
+        assert_eq!(attack.path, [Coordinate::new(1, 2)]);
+        assert_eq!(attack.direction, Some(Direction::East));
+        assert_eq!(
+            orders
+                .iter()
+                .map(|order| order.unit_id.to_string())
+                .collect::<Vec<_>>(),
+            ["1", "2", "10", "11", "14"]
+        );
+        let holding_unit = UnitId::parse("11").fixture()?;
+        let hold = orders
+            .iter()
+            .find(|order| order.unit_id == holding_unit)
+            .fixture()?;
+        assert_eq!(hold.kind, UnitOrderKind::Hold);
+        assert_eq!(hold.path, [Coordinate::new(1, 0)]);
+        let moving_unit = UnitId::parse("14").fixture()?;
+        let movement = orders
+            .iter()
+            .find(|order| order.unit_id == moving_unit)
+            .fixture()?;
+        assert_eq!(movement.kind, UnitOrderKind::Move);
+        assert_eq!(
+            movement.path,
+            [Coordinate::new(1, 1), Coordinate::new(0, 1)]
+        );
+        assert_eq!(movement.stopped_at, None);
+
+        let mut resolution = turns.last_resolution.fixture()?;
+        inspect_resolution(&mut resolution, &orders);
+        let firing_tank = |resolution: &TurnResolution| {
+            resolution
+                .frames
+                .iter()
+                .flat_map(|frame| &frame.shots)
+                .find(|shot| shot.attacker.unit_id() == tank)
+                .and_then(|shot| shot.attacker.combat_state)
+        };
+        assert_eq!(
+            firing_tank(&resolution).fixture()?.weapon,
+            WeaponReadiness::CanFire
+        );
+        conceal_enemy_states(&mut resolution, PlayerNumber::Player2);
+        assert!(firing_tank(&resolution).is_none());
+        Ok(())
     }
 
     #[test]

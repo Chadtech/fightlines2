@@ -1,9 +1,11 @@
 //! Running games, durable turn transitions, and live/replay projections.
 use crate::{
+    accepted_unit_order::AcceptedUnitOrder,
     admin::dashboard::{AdminPlayer, EntrySnapshot, EntryStatus},
     ai, app_version,
     chat::{self, ChatMessage, Draft, Sender, Submission as ChatSubmission, Transcript},
     deployment::ShutdownNotice,
+    factory::{FactoryOrdersInput, FactorySnapshot},
     game_activity::{ActivityClock, EnabledInactivity, InactivityRenewalReason},
     game_archive::review::RecordedOrder,
     game_log::{Directory, GameLog, GameStarted, RecordedPlayer, Submission, SubmissionResult},
@@ -78,11 +80,13 @@ enum GameAccess {
 #[derive(GraphQLObject)]
 pub struct GameSnapshot {
     inactivity: Option<EnabledInactivity>,
+    accepted_unit_orders: Option<Vec<AcceptedUnitOrder>>,
     replay_orders: Vec<RecordedOrder>,
     turn_number: i32,
     purse: i32,
     /// The viewer's aggregate payment if their surviving cities all last through this turn.
     city_income_estimate: Option<i32>,
+    factory: FactorySnapshot,
     outcome: Option<GameOutcome>,
     submitted: bool,
     opponent_submitted: bool,
@@ -163,7 +167,7 @@ impl Game {
     pub fn admin_snapshot(&self, now: Instant) -> EntrySnapshot {
         let warning_deadline = PlayerNumber::ALL
             .into_iter()
-            .filter(|player| self.turns.orders[player.index()].is_none())
+            .filter(|player| self.turns.accepted_plan(*player).is_none())
             .filter_map(|player| {
                 let clock = self.activity[player.index()]?;
                 clock.countdown_seconds(now).map(|_| clock.deadline())
@@ -173,7 +177,10 @@ impl Game {
             EntryStatus::Finished
         } else if warning_deadline.is_some() {
             EntryStatus::InactivityWarning
-        } else if self.turns.orders.iter().any(Option::is_some) {
+        } else if PlayerNumber::ALL
+            .into_iter()
+            .any(|player| self.turns.accepted_plan(player).is_some())
+        {
             EntryStatus::WaitingForPlayer
         } else {
             EntryStatus::Planning
@@ -191,7 +198,7 @@ impl Game {
                 .map(|player| {
                     AdminPlayer::new(
                         player,
-                        self.turns.orders[player.player_number.index()].is_some(),
+                        self.turns.accepted_plan(player.player_number).is_some(),
                     )
                 })
                 .collect(),
@@ -341,6 +348,16 @@ impl Game {
             .ok_or_else(|| FieldError::from("only joined players can enter the game."))?;
         // Observation and turn arrays are indexed by map side, never roster order.
         let index = player_number.index();
+        let accepted = self.turns.accepted_plan(player_number);
+        let movement_rules = movement::rules();
+        let accepted_unit_orders = accepted
+            .map(|plan| {
+                plan.unit_orders
+                    .iter()
+                    .map(|order| AcceptedUnitOrder::new(&self.scenario, &movement_rules, order))
+                    .collect::<FieldResult<_>>()
+            })
+            .transpose()?;
         let ObservedBoard {
             scenario,
             visible,
@@ -353,14 +370,13 @@ impl Game {
         );
         Ok(GameSnapshot {
             inactivity: self.activity[index].map(|clock| EnabledInactivity {
-                warning_seconds_remaining: if self.turns.outcome.is_none()
-                    && self.turns.orders[index].is_none()
-                {
+                warning_seconds_remaining: if self.turns.outcome.is_none() && accepted.is_none() {
                     clock.countdown_seconds(Instant::now())
                 } else {
                     None
                 },
             }),
+            accepted_unit_orders,
             replay_orders: Vec::new(),
             turn_number: self.turns.number,
             purse: self.scenario.purse(player_number).dollars(),
@@ -368,9 +384,16 @@ impl Game {
                 .scenario
                 .city_income(player_number)
                 .map(Income::dollars),
+            factory: FactorySnapshot::new(
+                &self.scenario,
+                player_number,
+                accepted
+                    .map(|plan| plan.factory_orders.clone())
+                    .unwrap_or_default(),
+            ),
             outcome: self.turns.outcome,
-            submitted: self.turns.orders[index].is_some(),
-            opponent_submitted: self.turns.orders[player_number.opponent().index()].is_some(),
+            submitted: accepted.is_some(),
+            opponent_submitted: self.turns.accepted_plan(player_number.opponent()).is_some(),
             last_resolution,
             id: self.source_lobby.to_string(),
             name: self.name.to_string(),
@@ -392,7 +415,7 @@ impl Game {
             game_url: Some(format!("/game/{}", self.source_lobby)),
             scenario,
             visible_tiles: visible,
-            movement_rules: movement::rules(),
+            movement_rules,
         })
     }
 
@@ -405,7 +428,7 @@ impl Game {
         let deadlines = PlayerNumber::ALL.map(|player| {
             let index = player.index();
             let deadline = self.activity[index]?.deadline();
-            (self.turns.orders[index].is_none() && now >= deadline).then_some(deadline)
+            (self.turns.accepted_plan(player).is_none() && now >= deadline).then_some(deadline)
         });
         let winner = match deadlines {
             [None, None] => return Ok(false),
@@ -462,7 +485,7 @@ impl Game {
         };
         if renewal_allowed
             && self.turns.outcome.is_none()
-            && self.turns.orders[player.index()].is_none()
+            && self.turns.accepted_plan(player).is_none()
             && let Some(clock) = &mut self.activity[player.index()]
         {
             clock.observe(reason, now);
@@ -509,6 +532,7 @@ impl Game {
         session: Option<&SessionToken>,
         turn_number: i32,
         orders: Vec<UnitOrderInput>,
+        factory_orders: FactoryOrdersInput,
         limits: &Limits,
     ) -> FieldResult<GameSnapshot> {
         if let GameAccess::DevelopmentPreview = self.access {
@@ -535,7 +559,7 @@ impl Game {
         // archive entry. Stale turn numbers still follow normal validation below.
         if self.turns.number == turn_number
             && self.turns.outcome.is_none()
-            && self.turns.orders[player_number.index()].is_some()
+            && self.turns.accepted_plan(player_number).is_some()
         {
             return self.player_view(identity);
         }
@@ -551,11 +575,12 @@ impl Game {
         // Reject stale, terminal and invalid human submissions before AI planning.
         // Preparing on copies keeps both pending orders and the board intact on error.
         next_turns
-            .submit(
+            .submit_with_factories(
                 &mut next_scenario,
                 player_number,
                 turn_number,
                 orders.clone(),
+                factory_orders.clone(),
             )
             .map_err(FieldError::from)?;
         // Admission happens after validation, before any authoritative change.
@@ -567,6 +592,7 @@ impl Game {
         let mut submissions = vec![Submission {
             player_number,
             orders,
+            factory_orders,
         }];
         if let Some((ai_player, opponent)) = ai_player {
             // Planning sees only the AI's observation of the pre-turn board. It never
@@ -621,6 +647,7 @@ impl Game {
             submissions.push(Submission {
                 player_number: ai_player,
                 orders: ai_orders,
+                factory_orders: FactoryOrdersInput::default(),
             });
         }
         if let Some(log) = &mut self.log {
@@ -794,10 +821,12 @@ impl GameSnapshot {
         };
         Self {
             inactivity: None,
+            accepted_unit_orders: None,
             replay_orders: Vec::new(),
             turn_number,
             purse: source.purse(player).dollars(),
             city_income_estimate: source.city_income(player).map(Income::dollars),
+            factory: FactorySnapshot::new(source, player, Default::default()),
             outcome,
             submitted: true,
             opponent_submitted: true,
@@ -934,6 +963,7 @@ pub fn submit_turn(
     id: LobbyId,
     turn_number: i32,
     orders: Vec<UnitOrderInput>,
+    factory_orders: FactoryOrdersInput,
 ) -> FieldResult<GameSnapshot> {
     let entry = context.store.entry(&id)?.ok_or_else(game_not_found)?;
     let mut entry = entry.try_lock().map_err(|error| {
@@ -959,6 +989,7 @@ pub fn submit_turn(
         context.identity().as_ref(),
         turn_number,
         orders,
+        factory_orders,
         &context.mutation_limits,
     )
 }
@@ -1160,7 +1191,7 @@ mod tests {
         let host = SessionToken::from_token("Player1".to_owned());
         let guest = SessionToken::from_token("Player2".to_owned());
         // A submitted player is safe even if their own activity is older.
-        game.turns.orders[0] = Some(Vec::new());
+        game.turns.plans[0] = Some(Default::default());
         let board = serde_json::to_value(&game.scenario)?;
         let deadline = game.activity[1].fixture()?.deadline();
         assert!(
@@ -1176,7 +1207,7 @@ mod tests {
             Some(GameOutcome::Inactivity(Some(PlayerNumber::Player1)))
         );
         assert_eq!(game.turns.number, 1);
-        assert!(game.turns.orders.iter().all(Option::is_none));
+        assert!(game.turns.plans.iter().all(Option::is_none));
         assert_eq!(serde_json::to_value(&game.scenario)?, board);
         let final_view = game.view(Some(&host)).fixture()?;
         assert_eq!(final_view.scenario.units.len(), game.scenario.units.len());
@@ -1224,7 +1255,13 @@ mod tests {
         let host = SessionToken::from_token("Player1".to_owned());
         late_submission.activity[1] = Some(ActivityClock::new(now));
         let snapshot = late_submission
-            .submit_turn(Some(&host), 1, Vec::new(), &Limits::default())
+            .submit_turn(
+                Some(&host),
+                1,
+                Vec::new(),
+                FactoryOrdersInput::default(),
+                &Limits::default(),
+            )
             .fixture()?;
         assert_eq!(
             snapshot.outcome,
@@ -1256,8 +1293,14 @@ mod tests {
                     }))?)
                 })
                 .collect::<TestResult<Vec<UnitOrderInput>>>()?;
-            game.submit_turn(Some(session), 1, orders, &Limits::default())
-                .fixture()?;
+            game.submit_turn(
+                Some(session),
+                1,
+                orders,
+                FactoryOrdersInput::default(),
+                &Limits::default(),
+            )
+            .fixture()?;
         }
         assert_eq!(game.turns.number, 2);
         let deadline = game.activity[0].fixture()?.deadline();
@@ -1356,14 +1399,14 @@ mod tests {
         let logs = Directory::open(directory.clone())?;
         let now = Instant::now();
         let mut game = inactivity_fixture(now)?;
-        game.turns.orders[0] = Some(Vec::new());
+        game.turns.plans[0] = Some(Default::default());
         game.record_start(&logs).fixture()?;
         let deadline = game.activity[1].fixture()?.deadline();
         let offline = directory.with_extension("offline");
         fs::rename(&directory, &offline)?;
         assert!(game.expire_inactive(deadline).is_err());
         assert_eq!(game.turns.outcome, None);
-        assert!(game.turns.orders[0].is_some());
+        assert!(game.turns.accepted_plan(PlayerNumber::Player1).is_some());
         assert_eq!(game.finished_at, None);
         fs::rename(&offline, &directory)?;
         game.expire_inactive(deadline).fixture()?;
@@ -1420,29 +1463,53 @@ mod tests {
         let permit = limits.acquire_ai().fixture()?;
         // Invalid requests are rejected before AI admission.
         let invalid = game
-            .submit_turn(Some(&host), 1, vec![], &limits)
+            .submit_turn(
+                Some(&host),
+                1,
+                vec![],
+                FactoryOrdersInput::default(),
+                &limits,
+            )
             .err()
             .fixture()?;
         assert!(!invalid.message().contains("ai is busy"));
         let busy = game
-            .submit_turn(Some(&host), 1, orders.clone(), &limits)
+            .submit_turn(
+                Some(&host),
+                1,
+                orders.clone(),
+                FactoryOrdersInput::default(),
+                &limits,
+            )
             .err()
             .fixture()?;
         assert!(busy.message().contains("ai is busy"));
         assert_eq!(game.scenario, scenario);
         assert_eq!(game.turns.number, 1);
-        assert!(game.turns.orders.iter().all(Option::is_none));
+        assert!(game.turns.plans.iter().all(Option::is_none));
         assert!(game.finished_at.is_none());
         // A human-only game uses no AI permit, even while another game owns it.
         game.players.get_mut(1).fixture()?.controller = PlayerController::Human(guest);
-        game.submit_turn(Some(&host), 1, orders.clone(), &limits)
-            .fixture()?;
-        assert!(game.turns.orders.first().fixture()?.is_some());
+        game.submit_turn(
+            Some(&host),
+            1,
+            orders.clone(),
+            FactoryOrdersInput::default(),
+            &limits,
+        )
+        .fixture()?;
+        assert!(game.turns.accepted_plan(PlayerNumber::Player1).is_some());
         game.turns = Turns::default();
         game.players.get_mut(1).fixture()?.controller = PlayerController::Ai(AiOpponent::Easy);
         drop(permit);
-        game.submit_turn(Some(&host), 1, orders, &limits)
-            .fixture()?;
+        game.submit_turn(
+            Some(&host),
+            1,
+            orders,
+            FactoryOrdersInput::default(),
+            &limits,
+        )
+        .fixture()?;
         assert_eq!(game.turns.number, 2);
         assert!(limits.acquire_ai().is_ok());
         Ok(())
@@ -1620,6 +1687,7 @@ mod tests {
                     Some(sessions.get(player.index()).fixture()?),
                     1,
                     orders,
+                    FactoryOrdersInput::default(),
                     &Limits::default(),
                 )
                 .fixture()?;

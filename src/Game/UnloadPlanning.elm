@@ -40,6 +40,7 @@ type alias UnloadChoice =
     { truck : UnloadingTruck
     , otherOrders : List PlannedOrder
     , checked : List UnloadCargo
+    , reservedPassengerExits : List Coordinate
     }
 
 
@@ -50,6 +51,7 @@ type alias UnloadPlanning =
     , remaining : List UnloadCargo
     , options : List Movement.Option
     , destinationFeedback : DestinationFeedback
+    , reservedPassengerExits : List Coordinate
     }
 
 
@@ -80,6 +82,7 @@ startChoice truck drafts =
             (\order -> order.unitId /= UnloadingTruck.unitId truck)
             drafts
     , checked = []
+    , reservedPassengerExits = []
     }
 
 
@@ -137,7 +140,11 @@ confirm :
     -> UnloadChoice
     -> InvariantCheck error Step
 confirm exitOptions choice =
-    next exitOptions choice.truck choice.otherOrders (List.reverse choice.checked)
+    next exitOptions
+        choice.truck
+        choice.otherOrders
+        choice.reservedPassengerExits
+        (List.reverse choice.checked)
 
 
 saveDestination :
@@ -152,6 +159,7 @@ saveDestination exitOptions destination planning =
         next exitOptions
             (UnloadCargo.saveExit destination planning.cargo planning.truck)
             planning.otherOrders
+            planning.reservedPassengerExits
             planning.remaining
 
     else
@@ -244,13 +252,17 @@ options map units ownPlayer movementRules supplyCrates occupancy planning =
                             destinations : Occupancy
                             destinations =
                                 occupancy passenger drafts
+
+                            reserved : List Coordinate
+                            reserved =
+                                planning.reservedPassengerExits ++ destinations.reserved
                         in
                         Movement.planningOptions movementRules map projectedUnits passenger
                             |> IC.mapError MovementInvariantViolated
                             |> IC.map
                                 (List.filter
                                     (Movement.canStop
-                                        destinations.reserved
+                                        reserved
                                         (List.map projectTruck destinations.units)
                                         passenger
                                     )
@@ -283,9 +295,10 @@ next :
     (UnloadPlanning -> InvariantCheck error (List Movement.Option))
     -> UnloadingTruck
     -> List PlannedOrder
+    -> List Coordinate
     -> List UnloadCargo
     -> InvariantCheck error Step
-next exitOptions truck otherOrders cargoes =
+next exitOptions truck otherOrders reservedPassengerExits cargoes =
     case cargoes of
         [] ->
             IC.happy (Finished truck otherOrders)
@@ -300,6 +313,7 @@ next exitOptions truck otherOrders cargoes =
                     , remaining = remaining
                     , options = []
                     , destinationFeedback = NoDestinationFeedback
+                    , reservedPassengerExits = reservedPassengerExits
                     }
 
                 withOptions : List Movement.Option -> Step

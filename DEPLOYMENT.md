@@ -444,11 +444,12 @@ bumps the application version. Production activation is an explicit operation.
 Preparation copies saved tracked and relevant untracked build inputs to a
 private temporary snapshot, excludes secrets/ignored assets, generates the silent
 replacement for the unlicensed truck clip, runs `npm ci`, `make check`, and the
-production frontend build, then packages without macOS metadata. Node.js 22+ is
-required. SSH verifies the recorded host key and uploaded bundle SHA-256. The
-remote helper builds both Rust binaries as `fightlines-build` while live
-processes remain running, installs the immutable game release, atomically updates
-the supervisor binary, then activates the release. The registry,
+production frontend build, then packages without macOS metadata. Preparation
+uses the project's Node.js 24 LTS runtime. SSH verifies the recorded host key
+and uploaded bundle SHA-256. The remote helper builds both Rust binaries as
+`fightlines-build` while live processes remain running, installs the immutable
+game release, atomically updates the supervisor binary, then activates the
+release. The registry,
 status, and drain file formats remain compatible across overlapping releases.
 
 A deployment lock serializes builds/activations, and a separate supervisor lock

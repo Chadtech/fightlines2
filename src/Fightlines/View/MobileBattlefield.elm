@@ -129,14 +129,14 @@ topBar :
     { surrender : Html msg
     , center : Html msg
     , submit : Html msg
-    , cashVisible : Bool
+    , financesVisible : Bool
     }
     -> Html msg
 topBar controls =
     let
         centerColumn : String
         centerColumn =
-            if controls.cashVisible then
+            if controls.financesVisible then
                 "minmax(0, clamp(0rem, calc(100vw - 13rem), 39rem))"
 
             else

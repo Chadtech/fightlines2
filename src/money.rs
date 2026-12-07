@@ -29,4 +29,12 @@ impl Purse {
         self.0 = self.0.saturating_add(income.0);
         Income(self.0 - before)
     }
+
+    pub(crate) fn debit(&mut self, dollars: i32) -> Result<(), &'static str> {
+        if dollars < 0 || dollars > self.0 {
+            return Err("you do not have enough cash for those purchases.");
+        }
+        self.0 -= dollars;
+        Ok(())
+    }
 }

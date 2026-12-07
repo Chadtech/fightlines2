@@ -15,11 +15,12 @@ import Css
 import Css.Media
 import Fightlines.View.Matchup as Matchup
 import Game.Dollars as Dollars
+import Game.Finances as Finances
 import Game.Matchup
     exposing
         ( Matchup
         )
-import Game.Purse as Purse
+import Game.Purse as Purse exposing (Purse)
 import Html.Styled as H exposing (Html)
 import Html.Styled.Attributes as A
 import Style as S
@@ -84,7 +85,7 @@ panel :
     , turnNumber : Int
     , mobile : Bool
     , matchup : Matchup
-    , cash : Maybe Purse.Status
+    , finances : Maybe Finances.Status
     }
     -> Html Msg
 panel config =
@@ -116,7 +117,7 @@ panel config =
                     , S.py0p5
                     , S.px1
                     , S.minH7p5
-                    , S.when hasMobileCash
+                    , S.when hasMobileFinances
                         [ S.shrink0
                         , S.grid
                         , S.alignContentCenter
@@ -127,8 +128,8 @@ panel config =
 
         status : Html Msg
         status =
-            case config.cash of
-                Just cash ->
+            case config.finances of
+                Just finances ->
                     H.div
                         [ A.css
                             [ S.row
@@ -143,7 +144,7 @@ panel config =
                             ]
                         ]
                         [ turnStatus
-                        , cashStatus config.mobile cash
+                        , financialStatus config.mobile finances
                         ]
 
                 Nothing ->
@@ -151,16 +152,16 @@ panel config =
 
         desktopStatusColumn : String
         desktopStatusColumn =
-            case config.cash of
+            case config.finances of
                 Just _ ->
                     "minmax(0, max-content)"
 
                 Nothing ->
                     "4.5rem"
 
-        hasMobileCash : Bool
-        hasMobileCash =
-            config.mobile && (config.cash /= Nothing)
+        hasMobileFinances : Bool
+        hasMobileFinances =
+            config.mobile && (config.finances /= Nothing)
 
         desktopPanel : Css.Style
         desktopPanel =
@@ -173,8 +174,8 @@ panel config =
 
         columns : Css.Style
         columns =
-            if hasMobileCash then
-                mobileCashColumns
+            if hasMobileFinances then
+                mobileFinancesColumns
 
             else if config.mobile then
                 Css.Media.withMediaQuery
@@ -208,9 +209,9 @@ panel config =
                     , S.maxWFull
                     , S.hAuto
                     , S.justifySelfCenter
-                    , S.when hasMobileCash
+                    , S.when hasMobileFinances
                         [ S.displayNone
-                        , wideCashHeader [ S.block ]
+                        , wideFinancesHeader [ S.block ]
                         ]
                     ]
                 ]
@@ -238,7 +239,7 @@ panel config =
             , S.justifyCenter
             , S.g2
             , S.px1p5
-            , S.when hasMobileCash [ S.g1, S.px1 ]
+            , S.when hasMobileFinances [ S.g1, S.px1 ]
             , S.maxWFull
             , S.childButtons
                 [ S.disabled
@@ -250,13 +251,13 @@ panel config =
         contents
 
 
-wideCashHeader : List Css.Style -> Css.Style
-wideCashHeader =
+wideFinancesHeader : List Css.Style -> Css.Style
+wideFinancesHeader =
     Css.Media.withMediaQuery [ "(min-width: 800px)" ]
 
 
-mobileCashColumns : Css.Style
-mobileCashColumns =
+mobileFinancesColumns : Css.Style
+mobileFinancesColumns =
     let
         buttonColumn : String
         buttonColumn =
@@ -279,7 +280,7 @@ mobileCashColumns =
         , Css.Media.withMediaQuery
             [ "(min-width: 660px) and (width < 800px)" ]
             [ S.gridColumns (withPlayers (buttonColumn ++ statusAndChat)) ]
-        , wideCashHeader
+        , wideFinancesHeader
             [ S.gridColumns
                 (withPlayers
                     (buttonColumn ++ " 4rem" ++ statusAndChat)
@@ -288,24 +289,12 @@ mobileCashColumns =
         ]
 
 
-cashStatus : Bool -> Purse.Status -> Html msg
-cashStatus mobile cash =
+financialStatus : Bool -> Finances.Status -> Html msg
+financialStatus mobile finances =
     let
-        balance : String
-        balance =
-            "cash " ++ Purse.label cash.balance
-
         incomePerTurn : String
         incomePerTurn =
-            Dollars.incomeLabel cash.estimatedIncome ++ "/turn"
-
-        forecast : String
-        forecast =
-            if mobile then
-                incomePerTurn
-
-            else
-                "est. " ++ incomePerTurn
+            Dollars.label finances.estimatedIncome ++ "/turn"
 
         layoutStyle : Css.Style
         layoutStyle =
@@ -330,6 +319,39 @@ cashStatus mobile cash =
 
             else
                 S.wrapAnywhere
+
+        balanceLine : Purse -> Html msg
+        balanceLine purse =
+            let
+                label : String
+                label =
+                    "cash " ++ Purse.label purse
+            in
+            H.span
+                [ A.title label
+                , A.css [ lineStyle ]
+                ]
+                [ H.text label ]
+
+        incomeLine : Html msg
+        incomeLine =
+            H.span
+                [ A.title ("estimated income " ++ incomePerTurn)
+                , A.css
+                    [ S.textGreen1
+                    , lineStyle
+                    ]
+                ]
+                [ H.text incomePerTurn ]
+
+        lines : List (Html msg)
+        lines =
+            case finances.balance of
+                Just purse ->
+                    [ balanceLine purse, incomeLine ]
+
+                Nothing ->
+                    [ incomeLine ]
     in
     H.span
         [ A.css
@@ -348,20 +370,7 @@ cashStatus mobile cash =
             , S.minH7p5
             ]
         ]
-        [ H.span
-            [ A.title balance
-            , A.css [ lineStyle ]
-            ]
-            [ H.text balance ]
-        , H.span
-            [ A.title ("estimated income " ++ incomePerTurn)
-            , A.css
-                [ S.textGreen1
-                , lineStyle
-                ]
-            ]
-            [ H.text forecast ]
-        ]
+        lines
 
 
 dialog : { resigning : Bool, mobile : Bool } -> Dialog Msg

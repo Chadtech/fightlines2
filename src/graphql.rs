@@ -492,9 +492,16 @@ impl Mutation {
         id: String,
         turn_number: i32,
         orders: Vec<crate::turns::UnitOrderInput>,
+        factory_orders: Option<crate::factory::FactoryOrdersInput>,
     ) -> FieldResult<GameSnapshot> {
         context.admit(Operation::SubmitTurn)?;
-        game::submit_turn(context, LobbyId::from_token(id), turn_number, orders)
+        game::submit_turn(
+            context,
+            LobbyId::from_token(id),
+            turn_number,
+            orders,
+            factory_orders.unwrap_or_default(),
+        )
     }
 
     fn renew_inactivity_timer(
@@ -2196,8 +2203,10 @@ mod tests {
                 assert!(started.get("errors").is_none(), "{started}");
                 let (late, _) = execute!(&choose, host.clone());
                 assert!(late["errors"].is_array());
+                let accepted_fields =
+                    "acceptedUnitOrders { unitId kind path { x y } movementCost }";
                 let game_query = format!(
-                    "{{ game(id: \"{id}\") {{ turnNumber submitted opponentSubmitted {roster} visibleTiles {{ x y }} scenario {{ units {{ id playerNumber }} }} lastResolution {{ reports {{ playerNumber }} }} }} }}"
+                    "{{ game(id: \"{id}\") {{ turnNumber submitted opponentSubmitted {accepted_fields} {roster} visibleTiles {{ x y }} scenario {{ units {{ id playerNumber }} }} lastResolution {{ reports {{ playerNumber }} }} }} }}"
                 );
                 let expected = MapId::parse(map_type.into())?.scenario().fixture()?;
                 let (game, _) = execute!(&game_query, host.clone());
@@ -2240,7 +2249,7 @@ mod tests {
                 let opponent_side = host_side.opponent();
                 let submit = |orders: &str| {
                     format!(
-                        "mutation {{ submitTurn(id: \"{id}\", turnNumber: 1, orders: [{orders}]) {{ turnNumber submitted opponentSubmitted }} }}"
+                        "mutation {{ submitTurn(id: \"{id}\", turnNumber: 1, orders: [{orders}]) {{ turnNumber submitted opponentSubmitted {accepted_fields} }} }}"
                     )
                 };
                 let (foreign, _) = execute!(submit(&hold_orders(opponent_side)?), host.clone());
@@ -2248,13 +2257,37 @@ mod tests {
                 let (unchanged, _) = execute!(&game_query, host.clone());
                 assert_eq!(unchanged["data"]["game"]["submitted"], false);
                 assert_eq!(unchanged["data"]["game"]["opponentSubmitted"], false);
+                assert!(unchanged["data"]["game"]["acceptedUnitOrders"].is_null());
                 let (submitted, _) = execute!(submit(&hold_orders(host_side)?), host.clone());
                 assert!(submitted.get("errors").is_none(), "{submitted}");
                 if !ai {
                     assert_eq!(submitted["data"]["submitTurn"]["submitted"], true);
+                    let accepted = &submitted["data"]["submitTurn"]["acceptedUnitOrders"];
+                    let owner_orders: Vec<_> = expected
+                        .units
+                        .iter()
+                        .filter(|unit| unit.player_number() == host_side)
+                        .map(|unit| {
+                            let position = unit.board_position().fixture()?;
+                            Ok(json!({
+                                "unitId": unit.id(),
+                                "kind": "HOLD",
+                                "path": [{ "x": position.x(), "y": position.y() }],
+                                "movementCost": 0
+                            }))
+                        })
+                        .collect::<TestResult<_>>()?;
+                    assert_eq!(accepted, &json!(owner_orders));
+                    let (owner_poll, _) = execute!(&game_query, host.clone());
+                    assert_eq!(&owner_poll["data"]["game"]["acceptedUnitOrders"], accepted);
+                    let (retry, _) = execute!(submit(""), host.clone());
+                    assert_eq!(&retry["data"]["submitTurn"]["acceptedUnitOrders"], accepted);
+                    let (outsider, _) = execute!(&game_query, outsider_cookie.clone());
+                    assert!(outsider["errors"].is_array());
                     let (waiting, _) = execute!(&game_query, guest.clone());
                     assert_eq!(waiting["data"]["game"]["submitted"], false);
                     assert_eq!(waiting["data"]["game"]["opponentSubmitted"], true);
+                    assert!(waiting["data"]["game"]["acceptedUnitOrders"].is_null());
                     let (resolved, _) =
                         execute!(submit(&hold_orders(opponent_side)?), guest.clone());
                     assert!(resolved.get("errors").is_none(), "{resolved}");
@@ -2265,6 +2298,7 @@ mod tests {
                 let (reconnected, _) = execute!(&game_query, host.clone());
                 assert_eq!(reconnected["data"]["game"]["turnNumber"], 2);
                 assert_eq!(reconnected["data"]["game"]["submitted"], false);
+                assert!(reconnected["data"]["game"]["acceptedUnitOrders"].is_null());
                 assert_eq!(
                     reconnected["data"]["game"]["players"][0]["playerNumber"],
                     side

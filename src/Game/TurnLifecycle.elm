@@ -1,13 +1,20 @@
 module Game.TurnLifecycle exposing
-    ( Phase(..)
+    ( AcceptedPlan
+    , Phase(..)
     , PlaybackCamera
+    , SavedDeployment
     , Submission
     , WaitingState
     , acknowledgeLoss
+    , applyPlanningEdit
+    , beginPlanning
     , canPoll
     , combatEnterHeld
     , continueCombat
+    , discardFactoryDraft
+    , draftFactoryPlan
     , finishSubmission
+    , mapFactoryPlan
     , mapPlanning
     , observeSubmission
     , orders
@@ -17,9 +24,11 @@ module Game.TurnLifecycle exposing
     , selection
     , setCombatEnterHeld
     , setCombatMapView
+    , setFactoryPlan
     , setOrders
     , setPlaybackCamera
     , setSelection
+    , startReplay
     , startSubmission
     , startTurn
     , tick
@@ -27,20 +36,36 @@ module Game.TurnLifecycle exposing
     , toLabel
     )
 
+import Game.Coordinate exposing (Coordinate)
+import Game.Factory.Plan as Plan exposing (Plan)
 import Game.Inspection as Inspection exposing (Inspection(..))
+import Game.OrderDependencies as OrderDependencies
 import Game.OrderPlanning as OrderPlanning
 import Game.PlannedOrder as PlannedOrder exposing (PlannedOrder)
 import Game.PlaybackPresentation as PlaybackPresentation
 import Game.Selection as Selection exposing (Selection(..))
 import Game.TurnPlayback as TurnPlayback
+import Game.Unit exposing (Unit)
 import Game.UnitId as UnitId exposing (UnitId)
 
 
 type Phase
-    = Planning OrderPlanning.Model
+    = Planning PlanningState
     | Submitting Submission
     | WaitingForOpponent WaitingState
     | Playing PlaybackState
+
+
+type alias PlanningState =
+    { unitPlanning : OrderPlanning.Model
+    , factoryPlan : Plan
+    }
+
+
+type alias SavedDeployment =
+    { factory : Coordinate
+    , unitId : UnitId
+    }
 
 
 type alias PlaybackState =
@@ -57,21 +82,38 @@ type alias PlaybackCamera =
 
 
 type AfterPlayback
-    = StartPlanning
-    | WaitForOpponent
+    = StartPlanning PlanningState
+    | WaitForOpponent AcceptedPlan
 
 
 type alias Submission =
     { turnNumber : Int
     , orders : List PlannedOrder
+    , factoryPlan : Plan
     , inspection : Maybe Inspection
+    }
+
+
+type alias AcceptedPlan =
+    { orders : List PlannedOrder
+    , factoryPlan : Plan
     }
 
 
 type alias WaitingState =
-    { orders : List PlannedOrder
+    { acceptedPlan : AcceptedPlan
     , inspection : Maybe Inspection
     }
+
+
+beginPlanning : OrderPlanning.Model -> Phase
+beginPlanning unitPlanning =
+    Planning { initialPlanning | unitPlanning = unitPlanning }
+
+
+initialPlanning : PlanningState
+initialPlanning =
+    { unitPlanning = OrderPlanning.init, factoryPlan = Plan.empty }
 
 
 setPlaybackAnimation : TurnPlayback.Playback -> PlaybackState -> PlaybackState
@@ -113,16 +155,65 @@ orders : Phase -> List PlannedOrder
 orders phase =
     case phase of
         Planning state ->
-            OrderPlanning.orders state
+            OrderPlanning.orders state.unitPlanning
 
         Submitting submission ->
             submission.orders
 
         WaitingForOpponent submitted ->
-            submitted.orders
+            submitted.acceptedPlan.orders
 
         Playing _ ->
             []
+
+
+draftFactoryPlan : Phase -> Plan
+draftFactoryPlan phase =
+    case phase of
+        Planning state ->
+            state.factoryPlan
+
+        Submitting submission ->
+            submission.factoryPlan
+
+        _ ->
+            Plan.empty
+
+
+setFactoryPlan : Plan -> Phase -> Phase
+setFactoryPlan plan phase =
+    mapFactoryPlan (always plan) phase
+
+
+mapFactoryPlan : (Plan -> Plan) -> Phase -> Phase
+mapFactoryPlan edit phase =
+    case phase of
+        Planning state ->
+            Planning { state | factoryPlan = edit state.factoryPlan }
+
+        _ ->
+            phase
+
+
+discardFactoryDraft : Phase -> Phase
+discardFactoryDraft phase =
+    case phase of
+        Submitting submission ->
+            Submitting { submission | factoryPlan = Plan.empty }
+
+        Playing playbackState ->
+            case playbackState.afterPlayback of
+                StartPlanning state ->
+                    Playing
+                        { playbackState
+                            | afterPlayback = StartPlanning { state | factoryPlan = Plan.empty }
+                        }
+
+                _ ->
+                    phase
+
+        _ ->
+            setFactoryPlan Plan.empty phase
 
 
 planningLocked : Phase -> Bool
@@ -147,17 +238,62 @@ mapPlanning : (OrderPlanning.Model -> OrderPlanning.Model) -> Phase -> Phase
 mapPlanning transition phase =
     case phase of
         Planning state ->
-            Planning (transition state)
+            Planning
+                { state
+                    | unitPlanning =
+                        state.unitPlanning
+                            |> transition
+                            |> OrderPlanning.reservePlanDestinations state.factoryPlan
+                }
 
         _ ->
             phase
+
+
+{-| A planning edit commits a finished deployment and reconciles any ordinary
+orders it depended on before returning control to the page.
+-}
+applyPlanningEdit :
+    List Unit
+    -> PlanningState
+    -> OrderPlanning.Model
+    -> { phase : Phase, savedDeployment : Maybe SavedDeployment }
+applyPlanningEdit units state updated =
+    let
+        retained : Plan
+        retained =
+            OrderDependencies.revokeDependentDeployments
+                units
+                { before = OrderPlanning.orders state.unitPlanning
+                , after = OrderPlanning.orders updated
+                }
+                state.factoryPlan
+    in
+    case OrderPlanning.completedFactoryDeployment updated of
+        Just { factory, deployment } ->
+            { phase =
+                Planning
+                    { unitPlanning = OrderPlanning.setSelection Nothing updated
+                    , factoryPlan = Plan.addDeployment deployment retained
+                    }
+            , savedDeployment = Just { factory = factory, unitId = deployment.unitId }
+            }
+
+        Nothing ->
+            { phase =
+                Planning
+                    { unitPlanning = OrderPlanning.reservePlanDestinations retained updated
+                    , factoryPlan = retained
+                    }
+            , savedDeployment = Nothing
+            }
 
 
 planning : Phase -> Maybe OrderPlanning.Model
 planning phase =
     case phase of
         Planning state ->
-            Just state
+            Just state.unitPlanning
 
         _ ->
             Nothing
@@ -175,7 +311,7 @@ selection : Phase -> Maybe Selection
 selection phase =
     case phase of
         Planning state ->
-            OrderPlanning.selection state
+            OrderPlanning.selection state.unitPlanning
 
         Submitting submission ->
             Maybe.map Inspecting submission.inspection
@@ -190,8 +326,8 @@ selection phase =
 setSelection : Maybe Selection -> Phase -> Phase
 setSelection selected phase =
     case phase of
-        Planning state ->
-            Planning (OrderPlanning.setSelection selected state)
+        Planning _ ->
+            mapPlanning (OrderPlanning.setSelection selected) phase
 
         _ ->
             case selected of
@@ -208,12 +344,12 @@ setSelection selected phase =
 setInspection : Maybe Inspection -> Phase -> Phase
 setInspection inspection phase =
     case phase of
-        Planning state ->
-            Planning
+        Planning _ ->
+            mapPlanning
                 (OrderPlanning.setSelection
                     (Maybe.map Inspecting inspection)
-                    state
                 )
+                phase
 
         Submitting submission ->
             Submitting { submission | inspection = inspection }
@@ -229,24 +365,20 @@ startSubmission : Int -> Phase -> Phase
 startSubmission turnNumber phase =
     case phase of
         Planning state ->
-            case OrderPlanning.submissionDrafts state of
+            case OrderPlanning.submissionDrafts state.unitPlanning of
                 Just drafts ->
-                    submissionFromDrafts turnNumber drafts
+                    Submitting
+                        { turnNumber = turnNumber
+                        , orders = drafts.orders
+                        , factoryPlan = state.factoryPlan
+                        , inspection = Maybe.map Selection.toInspection drafts.selection
+                        }
 
                 Nothing ->
                     phase
 
         _ ->
             phase
-
-
-submissionFromDrafts : Int -> OrderPlanning.Drafts -> Phase
-submissionFromDrafts turnNumber drafts =
-    Submitting
-        { turnNumber = turnNumber
-        , orders = drafts.orders
-        , inspection = Maybe.map Selection.toInspection drafts.selection
-        }
 
 
 {-| Return drafts after the matching request finishes. A poll may already have
@@ -257,7 +389,10 @@ finishSubmission turnNumber phase =
     case phase of
         Submitting submission ->
             if submission.turnNumber == turnNumber then
-                resumePlanning submission.orders submission.inspection
+                beginPlanning
+                    (OrderPlanning.setOrders submission.orders OrderPlanning.init)
+                    |> setFactoryPlan submission.factoryPlan
+                    |> setInspection submission.inspection
 
             else
                 phase
@@ -266,24 +401,35 @@ finishSubmission turnNumber phase =
             phase
 
 
-observeSubmission : Bool -> Phase -> Phase
-observeSubmission submitted phase =
-    if submitted then
-        case phase of
-            Planning _ ->
-                WaitingForOpponent { orders = orders phase, inspection = Maybe.map Selection.toInspection (selection phase) }
+observeSubmission : Maybe AcceptedPlan -> Phase -> Phase
+observeSubmission accepted phase =
+    case accepted of
+        Just plan ->
+            case phase of
+                Planning state ->
+                    let
+                        inspection : Maybe Inspection
+                        inspection =
+                            case OrderPlanning.factoryDraft state.unitPlanning of
+                                Just _ ->
+                                    Nothing
 
-            Submitting submission ->
-                WaitingForOpponent { orders = submission.orders, inspection = submission.inspection }
+                                Nothing ->
+                                    Maybe.map Selection.toInspection (selection phase)
+                    in
+                    WaitingForOpponent { acceptedPlan = plan, inspection = inspection }
 
-            WaitingForOpponent _ ->
-                phase
+                Submitting submission ->
+                    WaitingForOpponent { acceptedPlan = plan, inspection = submission.inspection }
 
-            Playing playing ->
-                Playing { playing | afterPlayback = WaitForOpponent }
+                WaitingForOpponent _ ->
+                    phase
 
-    else
-        phase
+                Playing playing ->
+                    Playing { playing | afterPlayback = WaitForOpponent plan }
+
+        Nothing ->
+            phase
 
 
 playback : Phase -> Maybe TurnPlayback.Playback
@@ -383,20 +529,21 @@ canPoll phase =
             False
 
 
-startTurn : Bool -> List TurnPlayback.Frame -> Phase
-startTurn submitted frames =
+startTurn : Maybe AcceptedPlan -> List TurnPlayback.Frame -> Phase
+startTurn accepted frames =
     let
         ready : Phase
         ready =
-            observeSubmission submitted (Planning OrderPlanning.init)
+            observeSubmission accepted (Planning initialPlanning)
 
         afterPlayback : AfterPlayback
         afterPlayback =
-            if submitted then
-                WaitForOpponent
+            case accepted of
+                Just plan ->
+                    WaitForOpponent plan
 
-            else
-                StartPlanning
+                Nothing ->
+                    StartPlanning initialPlanning
     in
     case TurnPlayback.start frames of
         Just animation ->
@@ -410,6 +557,23 @@ startTurn submitted frames =
 
         Nothing ->
             ready
+
+
+startReplay : List TurnPlayback.Frame -> Phase -> Maybe Phase
+startReplay frames phase =
+    case ( phase, startTurn Nothing frames ) of
+        ( Planning state, Playing playbackState ) ->
+            Just
+                (Playing
+                    { playbackState
+                        | afterPlayback =
+                            StartPlanning
+                                { state | unitPlanning = OrderPlanning.setSelection Nothing state.unitPlanning }
+                    }
+                )
+
+        _ ->
+            Nothing
 
 
 tick : Float -> Phase -> Maybe { phase : Phase, frame : TurnPlayback.Frame }
@@ -433,11 +597,12 @@ tickWith advance delta phase =
                 ready : Phase
                 ready =
                     case playing.afterPlayback of
-                        StartPlanning ->
-                            resumePlanning [] playing.inspection
+                        StartPlanning state ->
+                            Planning state |> setInspection playing.inspection
 
-                        WaitForOpponent ->
-                            WaitingForOpponent { orders = [], inspection = playing.inspection }
+                        WaitForOpponent plan ->
+                            WaitingForOpponent
+                                { acceptedPlan = plan, inspection = playing.inspection }
 
                 next : Phase
                 next =
@@ -455,11 +620,3 @@ tickWith advance delta phase =
 
         _ ->
             Nothing
-
-
-resumePlanning : List PlannedOrder -> Maybe Inspection -> Phase
-resumePlanning drafts inspection =
-    OrderPlanning.init
-        |> OrderPlanning.setOrders drafts
-        |> OrderPlanning.setSelection (Maybe.map Inspecting inspection)
-        |> Planning

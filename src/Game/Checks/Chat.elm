@@ -3,9 +3,10 @@ port module Game.Checks.Chat exposing (main)
 import Api.Enum.PlayerNumber as PlayerNumber
 import Audio
 import Game.Chat as Chat exposing (Delivery(..), Panel(..))
-import Game.View.Chat as ChatView
 import Json.Decode as Decode
 import Json.Encode as Encode
+import KeyCmd exposing (KeyCmd)
+import OperatingSystem
 import Platform
 import Random
 
@@ -19,6 +20,7 @@ type alias KeyEvent =
     , ctrl : Bool
     , meta : Bool
     , alt : Bool
+    , shift : Bool
     , composing : Bool
     , repeated : Bool
     }
@@ -97,31 +99,44 @@ checks =
             , ctrl = False
             , meta = False
             , alt = False
+            , shift = False
             , composing = False
             , repeated = False
             }
 
-        shortcut : KeyEvent -> Result Decode.Error ChatView.Msg
-        shortcut event =
+        decodeKey : KeyCmd () -> KeyEvent -> Result Decode.Error ()
+        decodeKey binding event =
             Encode.object
                 [ ( "key", Encode.string event.key )
                 , ( "target"
                   , Encode.object
-                        [ ( "id", Encode.string "" )
-                        , ( "tagName", Encode.string event.tag )
-                        ]
+                        [ ( "tagName", Encode.string event.tag ) ]
                   )
                 , ( "ctrlKey", Encode.bool event.ctrl )
                 , ( "metaKey", Encode.bool event.meta )
                 , ( "altKey", Encode.bool event.alt )
+                , ( "shiftKey", Encode.bool event.shift )
                 , ( "isComposing", Encode.bool event.composing )
                 , ( "repeat", Encode.bool event.repeated )
                 ]
-                |> Decode.decodeValue ChatView.openKeyDecoder
+                |> Decode.decodeValue
+                    (KeyCmd.decoder OperatingSystem.Unknown [ binding ])
+
+        letterC : KeyCmd ()
+        letterC =
+            KeyCmd.c ()
+
+        shortcut : KeyEvent -> Result Decode.Error ()
+        shortcut =
+            decodeKey
+                (letterC
+                    |> KeyCmd.firstPress
+                    |> KeyCmd.outsideTextEntry
+                )
 
         cOpensChat : String -> Bool
         cOpensChat tag =
-            shortcut { chatKey | tag = tag } == Ok ChatView.OpenPressed
+            shortcut { chatKey | tag = tag } == Ok ()
 
         enterKeepsActivation : String -> Bool
         enterKeepsActivation tag =
@@ -286,7 +301,16 @@ checks =
                 , assert "old notification expiry must preserve newer messages" (Chat.expire (polled.overlayVersion - 1) polled == polled)
                 , assert "current notification expiry hides only the overlay" (List.isEmpty (Chat.expire polled.overlayVersion polled).recent && ((Chat.expire polled.overlayVersion polled).messages == polled.messages))
                 , assert "C opens chat on the battlefield and focused buttons" (List.all cOpensChat [ "DIV", "svg", "rect", "BUTTON", "A" ])
-                , assert "uppercase C also opens chat" (shortcut { chatKey | key = "C" } == Ok ChatView.OpenPressed)
+                , assert "Caps Lock C also opens chat"
+                    (shortcut { chatKey | key = "C" } == Ok ())
+                , assert "Shift+C leaves chat closed"
+                    (ignoresEvent { chatKey | key = "C", shift = True })
+                , assert "navigation keys still repeat"
+                    (decodeKey (KeyCmd.rightArrow ()) { chatKey | key = "ArrowRight", repeated = True } == Ok ())
+                , assert "the first-press filter alone allows the initial key in text entry"
+                    (decodeKey (KeyCmd.firstPress letterC) { chatKey | tag = "INPUT", composing = True } == Ok ())
+                , assert "the text-entry filter alone allows repeats outside text entry"
+                    (decodeKey (KeyCmd.outsideTextEntry letterC) { chatKey | repeated = True } == Ok ())
                 , assert "Enter retains battlefield and native control activation" (List.all enterKeepsActivation [ "DIV", "rect", "INPUT", "TEXTAREA", "SELECT", "BUTTON", "A" ])
                 , assert "C retains typing and native select behavior" (List.all cKeepsTextEntry [ "INPUT", "TEXTAREA", "SELECT" ])
                 , assert "modified, repeated, and composing keys do not open chat"

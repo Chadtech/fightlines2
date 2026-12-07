@@ -1,0 +1,217 @@
+module Game.Factory.Plan exposing
+    ( Deployment
+    , Plan
+    , Purchase
+    , addDeployment
+    , addPurchase
+    , deploymentFor
+    , deployments
+    , empty
+    , finalPosition
+    , purchases
+    , reservedSquares
+    , revokeDeployment
+    , revokeDeploymentsAt
+    , revokePurchase
+    , selection
+    , toInput
+    )
+
+import Api.Enum.Direction exposing (Direction)
+import Api.Enum.UnitKind exposing (UnitKind)
+import Api.InputObject as Input
+import Api.Object
+import Api.Object.FactoryDeployment as DeploymentApi
+import Api.Object.FactoryOrders as OrdersApi
+import Api.Object.FactoryPurchase as PurchaseApi
+import Game.Coordinate as Coordinate exposing (Coordinate)
+import Game.UnitId as UnitId exposing (UnitId)
+import Graphql.OptionalArgument exposing (OptionalArgument(..))
+import Graphql.SelectionSet as SS exposing (SelectionSet)
+import Util.List as ListUtil
+
+
+type Plan
+    = Plan
+        { purchases : List Purchase
+        , deployments : List Deployment
+        }
+
+
+type alias Purchase =
+    { factory : Coordinate
+    , kind : UnitKind
+    }
+
+
+type alias Deployment =
+    { unitId : UnitId
+    , destination : Coordinate
+    , path : List Coordinate
+    , attackDirection : Maybe Direction
+    }
+
+
+empty : Plan
+empty =
+    Plan
+        { purchases = []
+        , deployments = []
+        }
+
+
+purchases : Plan -> List Purchase
+purchases (Plan plan) =
+    plan.purchases
+
+
+deployments : Plan -> List Deployment
+deployments (Plan plan) =
+    plan.deployments
+
+
+finalPosition : Deployment -> Coordinate
+finalPosition deployment =
+    deployment.path
+        |> List.reverse
+        |> List.head
+        |> Maybe.withDefault deployment.destination
+
+
+reservedSquares : List Deployment -> List Coordinate
+reservedSquares =
+    List.concatMap (\deployment -> [ deployment.destination, finalPosition deployment ])
+
+
+deploymentFor : UnitId -> Plan -> Maybe Deployment
+deploymentFor id (Plan plan) =
+    ListUtil.find
+        (\deployment -> deployment.unitId == id)
+        plan.deployments
+
+
+addPurchase : Purchase -> Plan -> Plan
+addPurchase purchase (Plan plan) =
+    Plan { plan | purchases = plan.purchases ++ [ purchase ] }
+
+
+addDeployment : Deployment -> Plan -> Plan
+addDeployment deployment (Plan plan) =
+    Plan { plan | deployments = plan.deployments ++ [ deployment ] }
+
+
+{-| The index is the purchase's position in the plan across all factories.
+-}
+revokePurchase : Coordinate -> Int -> Plan -> Plan
+revokePurchase factory index (Plan plan) =
+    let
+        keepPurchase : Int -> Purchase -> Maybe Purchase
+        keepPurchase purchaseIndex purchase =
+            if
+                (purchaseIndex == index)
+                    && (purchase.factory == factory)
+            then
+                Nothing
+
+            else
+                Just purchase
+
+        remaining : List Purchase
+        remaining =
+            plan.purchases
+                |> List.indexedMap keepPurchase
+                |> List.filterMap identity
+    in
+    Plan { plan | purchases = remaining }
+
+
+revokeDeployment : UnitId -> Plan -> Plan
+revokeDeployment id (Plan plan) =
+    let
+        remaining : List Deployment
+        remaining =
+            List.filter
+                (\deployment -> deployment.unitId /= id)
+                plan.deployments
+    in
+    Plan { plan | deployments = remaining }
+
+
+revokeDeploymentsAt : List Coordinate -> Plan -> Plan
+revokeDeploymentsAt occupied (Plan plan) =
+    let
+        available : Deployment -> Bool
+        available deployment =
+            not
+                (List.member deployment.destination occupied
+                    || List.member (finalPosition deployment) occupied
+                )
+
+        remaining : List Deployment
+        remaining =
+            List.filter available plan.deployments
+    in
+    Plan { plan | deployments = remaining }
+
+
+selection : SelectionSet Plan Api.Object.FactoryOrders
+selection =
+    let
+        fromOrders : List Purchase -> List Deployment -> Plan
+        fromOrders orderedPurchases orderedDeployments =
+            Plan { purchases = orderedPurchases, deployments = orderedDeployments }
+
+        deploymentSelection : SelectionSet Deployment Api.Object.FactoryDeployment
+        deploymentSelection =
+            SS.succeed Deployment
+                |> SS.with (SS.mapOrFail UnitId.parse DeploymentApi.unitId)
+                |> SS.with (DeploymentApi.destination Coordinate.selection)
+                |> SS.with (DeploymentApi.path Coordinate.selection)
+                |> SS.with DeploymentApi.attackDirection
+
+        purchaseSelection : SelectionSet Purchase Api.Object.FactoryPurchase
+        purchaseSelection =
+            SS.succeed Purchase
+                |> SS.with (PurchaseApi.factory Coordinate.selection)
+                |> SS.with PurchaseApi.kind
+    in
+    SS.succeed fromOrders
+        |> SS.with (OrdersApi.purchases purchaseSelection)
+        |> SS.with (OrdersApi.deployments deploymentSelection)
+
+
+toInput : Plan -> Input.FactoryOrdersInput
+toInput (Plan plan) =
+    let
+        purchaseInput : Purchase -> Input.FactoryPurchaseInput
+        purchaseInput purchase =
+            Input.buildFactoryPurchaseInput
+                { factory = Input.buildCoordinateInput purchase.factory
+                , kind = purchase.kind
+                }
+
+        deploymentInput : Deployment -> Input.FactoryDeploymentInput
+        deploymentInput deployment =
+            Input.buildFactoryDeploymentInput
+                { unitId = UnitId.toString deployment.unitId
+                , destination = Input.buildCoordinateInput deployment.destination
+                }
+                (\optionals ->
+                    { optionals
+                        | path =
+                            case deployment.path of
+                                [] ->
+                                    Absent
+
+                                path ->
+                                    Present (List.map Input.buildCoordinateInput path)
+                        , attackDirection =
+                            Maybe.map Present deployment.attackDirection
+                                |> Maybe.withDefault Absent
+                    }
+                )
+    in
+    Input.buildFactoryOrdersInput
+        { purchases = List.map purchaseInput plan.purchases
+        , deployments = List.map deploymentInput plan.deployments
+        }

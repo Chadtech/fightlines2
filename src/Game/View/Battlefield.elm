@@ -4,6 +4,7 @@ module Game.View.Battlefield exposing
     , DestinationPurpose(..)
     , DirectionArgs
     , DirectionPurpose(..)
+    , FactoryDeployment
     , FreightUnload
     , IndirectTargetArgs
     , Interaction(..)
@@ -13,6 +14,7 @@ module Game.View.Battlefield exposing
     , Presentation(..)
     , SavedOverlays
     , UnloadRoute
+    , buildingHtmlId
     , camera
     , htmlId
     , inspection
@@ -20,6 +22,7 @@ module Game.View.Battlefield exposing
     , navigationControls
     , pointerPressedDecoder
     , projection
+    , tileHtmlId
     , toSvg
     , touchInputDecoder
     , viewportAttributes
@@ -206,6 +209,7 @@ emptySavedOverlays =
     { orders = []
     , unloadRoutes = []
     , freightUnloads = []
+    , factoryDeployments = []
     }
 
 
@@ -1029,6 +1033,14 @@ type alias SavedOverlays =
     { orders : List PlannedOrder
     , unloadRoutes : List UnloadRoute
     , freightUnloads : List FreightUnload
+    , factoryDeployments : List FactoryDeployment
+    }
+
+
+type alias FactoryDeployment =
+    { unit : Unit
+    , path : List Coordinate
+    , attackDirection : Maybe Direction
     }
 
 
@@ -1057,6 +1069,7 @@ type DestinationPurpose
     | AttackMoveDestination
     | UnloadExit
     | FreightExit ResourceKind
+    | FactoryDeploymentSquare
 
 
 type alias IndirectTargetArgs =
@@ -1338,9 +1351,13 @@ toSvg args =
                                     unit.combatFacing
                                     unit
 
+        units : List Unit
+        units =
+            args.units ++ List.map .unit saved.factoryDeployments
+
         unitsWithFacing : List ( Unit, Maybe CombatFacingView.Cue )
         unitsWithFacing =
-            List.map (\unit -> ( unit, combatFacingCue unit )) args.units
+            List.map (\unit -> ( unit, combatFacingCue unit )) units
 
         combatFacingLayers : { wash : Svg Msg, edges : Svg Msg }
         combatFacingLayers =
@@ -1737,6 +1754,7 @@ toSvg args =
             , facingCoverage
             , [ unloadOverlay ]
             , List.map (plannedFreightUnloadMarker passengerExitKeys) saved.freightUnloads
+            , List.map factoryDeploymentOverlay saved.factoryDeployments
             , previewFreightUnloads passengerExitKeys boardInteraction
             , [ shotOverlay ]
             , [ recordedOrders ]
@@ -1779,7 +1797,8 @@ boardTileTarget destinationAction reachable x y =
         movementAttributes : List (Svg.Attribute Msg)
         movementAttributes =
             if reachable then
-                [ HA.attribute "tabindex" "0"
+                [ SA.id (tileHtmlId position)
+                , HA.attribute "tabindex" "0"
                 , Aria.svgRole Aria.Button
                 , Aria.svgLabel
                     (destinationAction
@@ -1840,6 +1859,16 @@ boardCrate filter visible crate =
         ]
 
 
+tileHtmlId : Coordinate -> String
+tileHtmlId position =
+    "battlefield-tile-" ++ String.fromInt position.x ++ "-" ++ String.fromInt position.y
+
+
+buildingHtmlId : Coordinate -> String
+buildingHtmlId position =
+    "building-" ++ tileHtmlId position
+
+
 boardDepot : String -> Building -> Svg Msg
 boardDepot filter depot =
     at depot.position
@@ -1853,7 +1882,8 @@ boardDepot filter depot =
             ]
             []
         , Svg.rect
-            [ SA.width "16"
+            [ SA.id (buildingHtmlId depot.position)
+            , SA.width "16"
             , SA.height "16"
             , SA.fill "transparent"
             , HA.attribute "tabindex" "0"
@@ -2329,6 +2359,9 @@ destinationActionLabel purpose =
         FreightExit kind ->
             "unload " ++ Supply.cargoLabel kind ++ " at"
 
+        FactoryDeploymentSquare ->
+            "deploy at"
+
 
 movementTileTargets : Map -> List Movement.Option -> String -> Svg Msg
 movementTileTargets map options action =
@@ -2389,6 +2422,47 @@ interactionMovement map orders boardInteraction =
 
         Inspecting ->
             SvgLazy.lazy savedMovement orders
+
+
+factoryDeploymentOverlay : FactoryDeployment -> Svg Msg
+factoryDeploymentOverlay deployment =
+    let
+        purpose : MovementRoute.Purpose
+        purpose =
+            deployment.attackDirection
+                |> Maybe.map MovementRoute.DirectedAttack
+                |> Maybe.withDefault MovementRoute.Travel
+
+        route : List (Svg Msg)
+        route =
+            MovementRoute.planned purpose deployment.path
+
+        outline : Coordinate -> Svg Msg
+        outline position =
+            at position
+                [ Svg.rect
+                    [ SA.x "0.8"
+                    , SA.y "0.8"
+                    , SA.width "14.4"
+                    , SA.height "14.4"
+                    , SA.fill "none"
+                    , SA.stroke S.yellow5Str
+                    , SA.strokeWidth "0.6"
+                    , SA.strokeDasharray "1.5 1"
+                    ]
+                    []
+                ]
+
+        children : List (Svg Msg)
+        children =
+            case Unit.mapPosition deployment.unit of
+                Just position ->
+                    outline position :: route
+
+                Nothing ->
+                    route
+    in
+    Svg.g [ SA.pointerEvents "none", Aria.svgHidden True ] children
 
 
 destinationMovement : List Movement.Option -> List PlannedOrder -> MovementRoute.Purpose -> List Coordinate -> Svg Msg

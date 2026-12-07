@@ -18,8 +18,9 @@ fn building_condition_visible(
     player: PlayerNumber,
     visible: &BTreeSet<Coordinate>,
 ) -> bool {
-    // The owner can still see a city's condition after it stops providing sight.
-    owns_city(building, player) || visible.contains(&building.position)
+    // Owners retain their economic buildings' condition, even when under fog.
+    (building.kind.requires_owner() && building.owner == Some(player))
+        || visible.contains(&building.position)
 }
 
 /// Per-player building condition and freight observations, advanced during resolution.
@@ -273,6 +274,7 @@ pub fn observed_scenario(
 ) -> Scenario {
     let mut observed = scenario.clone();
     observed.conceal_opponent_purse(player_number);
+    observed.conceal_opponent_factory_units(player_number);
     observed.units.retain(|unit| {
         unit.player_number() == player_number || unit_observable(&scenario.map, visible, unit)
     });

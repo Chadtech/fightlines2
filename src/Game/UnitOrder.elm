@@ -4,6 +4,7 @@ module Game.UnitOrder exposing
     , all
     , assetName
     , available
+    , canDeployWith
     , canUse
     , enabledOptions
     , image
@@ -41,6 +42,11 @@ type MenuOption
 all : List Order
 all =
     [ Move, AttackMove, Ambush, HoldPosition, IndirectFire, StandGround, DigIn, Sabotage ]
+
+
+canDeployWith : Order -> Bool
+canDeployWith order =
+    List.member order [ Move, AttackMove, HoldPosition ]
 
 
 enabledOptions : Map -> List Building -> Unit -> List MenuOption

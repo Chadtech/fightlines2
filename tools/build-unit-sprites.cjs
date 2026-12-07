@@ -1,4 +1,4 @@
-// Usage: npm run build-sprites (after npm ci, with Node.js 22 or newer).
+// Usage: npm run build-sprites (after npm ci).
 // --import-generated rebuilds editable masters from the saved imagegen artwork.
 const fs = require("node:fs/promises");
 const path = require("node:path");

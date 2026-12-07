@@ -11,7 +11,7 @@ import Api.Object
 import Api.Object.Shot as ShotApi
 import Game.CombatHealth as CombatHealth exposing (CombatHealth)
 import Game.Coordinate as Coordinate exposing (Coordinate)
-import Game.Unit as Unit exposing (Unit)
+import Game.Unit exposing (Unit)
 import Graphql.SelectionSet as SS exposing (SelectionSet)
 
 
@@ -29,14 +29,14 @@ type alias Shot =
     }
 
 
-selection : SelectionSet Shot Api.Object.Shot
-selection =
+selection : SelectionSet Unit Api.Object.Unit -> SelectionSet Shot Api.Object.Shot
+selection unit =
     SS.succeed Shot
         |> SS.with ShotApi.kind
         |> SS.with (ShotApi.origin Coordinate.selection)
         |> SS.with (ShotApi.destination Coordinate.selection)
-        |> SS.with (ShotApi.attacker Unit.selection)
-        |> SS.with (ShotApi.target Unit.selection)
+        |> SS.with (ShotApi.attacker unit)
+        |> SS.with (ShotApi.target unit)
         |> SS.with ShotApi.damage
         |> SS.with ShotApi.flankBonus
         |> SS.with ShotApi.ambushBonus

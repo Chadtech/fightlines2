@@ -612,6 +612,7 @@ mod tests {
                 vec![Submission {
                     player_number: player,
                     orders,
+                    factory_orders: Default::default(),
                 }],
                 &scenario,
                 &turns,

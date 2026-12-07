@@ -4,6 +4,7 @@ module Game.MovePlanning exposing
     , canStop
     , extendPath
     , previewTo
+    , reserveDestinations
     , setDestinationFeedback
     , start
     , traceTo
@@ -39,6 +40,7 @@ type alias MovePlanning =
     { purpose : MovePurpose
     , preview : Movement.Option
     , options : List Movement.Option
+    , reservedDestinations : List Coordinate
     , destinationFeedback : DestinationFeedback
     }
 
@@ -75,11 +77,27 @@ start purpose map units movementRules drafts unit origin =
             { purpose = purpose
             , preview = Movement.start origin
             , options = List.filter (canStopAt purpose destinations dismounting unit) options
+            , reservedDestinations = []
             , destinationFeedback = NoDestinationFeedback
             }
     in
     Movement.planningOptions movementRules map units (movementUnit purpose unit)
         |> IC.map withOptions
+
+
+{-| Apply deployment reservations to both displayed options and confirmation.
+-}
+reserveDestinations : List Coordinate -> MovePlanning -> MovePlanning
+reserveDestinations reserved planning =
+    let
+        available : Movement.Option -> Bool
+        available option =
+            not (List.member option.destination reserved)
+    in
+    { planning
+        | options = List.filter available planning.options
+        , reservedDestinations = reserved
+    }
 
 
 traceTo :
@@ -132,18 +150,19 @@ setDestinationFeedback feedback planning =
 
 
 canStop :
-    MovePurpose
+    MovePlanning
     -> List Unit
     -> Unit
     -> List PlannedOrder
     -> Movement.Option
     -> Bool
-canStop purpose units unit drafts option =
-    canStopAt purpose
-        (PlannedTransport.occupancy units unit drafts)
-        (PlannedTransport.isDismounting units unit)
-        unit
-        option
+canStop planning units unit drafts option =
+    not (List.member option.destination planning.reservedDestinations)
+        && canStopAt planning.purpose
+            (PlannedTransport.occupancy units unit drafts)
+            (PlannedTransport.isDismounting units unit)
+            unit
+            option
 
 
 {-| Resolve transport reservations once when filtering a unit's destinations.

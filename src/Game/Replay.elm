@@ -226,7 +226,10 @@ init config shared id flags =
         model : Model
         model =
             { returnUrl = config.returnUrl
-            , shared = shared |> Shared.addError lossError |> Shared.addError combatError
+            , shared =
+                shared
+                    |> Shared.maybeAddError lossError
+                    |> Shared.maybeAddError combatError
             , id = id
             , game = flags.game
             , messages = flags.messages
@@ -459,13 +462,11 @@ startTurnPlayback model =
                             |> setPlaybackIntent SingleTurnPlayback
                             |> setShared
                                 (Shared.addError
-                                    (Just
-                                        (Error.TurnPlaybackInvariantViolated
-                                            (TurnPlayback.TooFewFrames
-                                                { resolvedTurn = model.position.turn
-                                                , frameCount = List.length model.frames
-                                                }
-                                            )
+                                    (Error.TurnPlaybackInvariantViolated
+                                        (TurnPlayback.TooFewFrames
+                                            { resolvedTurn = model.position.turn
+                                            , frameCount = List.length model.frames
+                                            }
                                         )
                                     )
                                     model.shared
@@ -943,7 +944,7 @@ updateLossDialog previousHtmlId model =
 
             else
                 ( model
-                    |> setShared (Shared.addError (PlaybackPresentation.lossError model.battlefield.players (Just loss)) model.shared)
+                    |> setShared (Shared.maybeAddError (PlaybackPresentation.lossError model.battlefield.players (Just loss)) model.shared)
                 , E.toJs (ToJs.OpenDialog { htmlId = htmlId })
                 )
 
@@ -984,7 +985,7 @@ update msg model =
                 Err error ->
                     if model.chatHistoryOpen then
                         model
-                            |> setShared (Shared.addError (Just (Error.ElementScrollFailed error)) model.shared)
+                            |> setShared (Shared.addError (Error.ElementScrollFailed error) model.shared)
                             |> E.withOut
 
                     else
@@ -1038,7 +1039,7 @@ update msg model =
 
                 Err error ->
                     model
-                        |> setShared (Shared.addError (Just (Error.ElementFocusFailed error)) model.shared)
+                        |> setShared (Shared.addError (Error.ElementFocusFailed error) model.shared)
                         |> E.withOut
 
         EscapePressed ->
@@ -1110,7 +1111,7 @@ update msg model =
 
                 Err error ->
                     (model
-                        |> setShared (Shared.addError (Just (Error.BattlefieldMeasurementFailed error)) model.shared)
+                        |> setShared (Shared.addError (Error.BattlefieldMeasurementFailed error) model.shared)
                     )
                         |> E.withOut
 
@@ -1124,7 +1125,7 @@ update msg model =
 
                 Err error ->
                     (model
-                        |> setShared (Shared.addError (Just (Error.BattlefieldMeasurementFailed error)) model.shared)
+                        |> setShared (Shared.addError (Error.BattlefieldMeasurementFailed error) model.shared)
                     )
                         |> E.withOut
 
@@ -1148,7 +1149,7 @@ update msg model =
                 Err error ->
                     (model
                         |> setShared
-                            (Shared.addError (Just (Error.BattlefieldMeasurementFailed error)) model.shared)
+                            (Shared.addError (Error.BattlefieldMeasurementFailed error) model.shared)
                     )
                         |> E.withOut
 

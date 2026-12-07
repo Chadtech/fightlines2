@@ -79,7 +79,7 @@ init shared =
                 Err error ->
                     ( "", Just error )
     in
-    { shared = Shared.addError maybeError shared
+    { shared = Shared.maybeAddError maybeError shared
     , name = name
     , lobbyName = ""
     , busy = False

@@ -9,6 +9,10 @@ type Aboard
     = Aboard
 
 
+type AcceptedUnitOrder
+    = AcceptedUnitOrder
+
+
 type AdminEntry
     = AdminEntry
 
@@ -113,6 +117,10 @@ type Coordinate
     = Coordinate
 
 
+type CrateUnload
+    = CrateUnload
+
+
 type DamageCalculation
     = DamageCalculation
 
@@ -139,6 +147,30 @@ type EnabledInactivity
 
 type ExhaustedUnitLoss
     = ExhaustedUnitLoss
+
+
+type FactoryDeployment
+    = FactoryDeployment
+
+
+type FactoryOrders
+    = FactoryOrders
+
+
+type FactoryPrice
+    = FactoryPrice
+
+
+type FactoryPurchase
+    = FactoryPurchase
+
+
+type FactorySnapshot
+    = FactorySnapshot
+
+
+type FactoryUnit
+    = FactoryUnit
 
 
 type FeedbackPage
@@ -363,3 +395,7 @@ type UnitResources
 
 type UnitStats
     = UnitStats
+
+
+type UnloadOrder
+    = UnloadOrder

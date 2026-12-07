@@ -26,6 +26,13 @@ inactivity object____ =
     Object.selectionForCompositeField "inactivity" [] object____ (Basics.identity >> Decode.nullable)
 
 
+acceptedUnitOrders :
+    SelectionSet decodesTo Api.Object.AcceptedUnitOrder
+    -> SelectionSet (Maybe (List decodesTo)) Api.Object.GameSnapshot
+acceptedUnitOrders object____ =
+    Object.selectionForCompositeField "acceptedUnitOrders" [] object____ (Basics.identity >> Decode.list >> Decode.nullable)
+
+
 replayOrders :
     SelectionSet decodesTo Api.Object.RecordedOrder
     -> SelectionSet (List decodesTo) Api.Object.GameSnapshot
@@ -48,6 +55,13 @@ purse =
 cityIncomeEstimate : SelectionSet (Maybe Int) Api.Object.GameSnapshot
 cityIncomeEstimate =
     Object.selectionForField "(Maybe Int)" "cityIncomeEstimate" [] (Decode.int |> Decode.nullable)
+
+
+factory :
+    SelectionSet decodesTo Api.Object.FactorySnapshot
+    -> SelectionSet decodesTo Api.Object.GameSnapshot
+factory object____ =
+    Object.selectionForCompositeField "factory" [] object____ Basics.identity
 
 
 outcome :

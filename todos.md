@@ -1,11 +1,18 @@
 # Todo
 
 ## doing now
+- Factories
 
 ## Bugs
 - explore keeping match making connection when you tab away
 
+
 ## Immediately
+- Improve LLM use
+- Refactor
+- Darken factory windows
+- Review decision to have separate `checks` modules.
+
 - Frontend AI engine
 - Tutorial missions
 - Key commands section in settings
@@ -19,9 +26,9 @@
 - Day Night Cycle
 
 ## Later
-- Horse logistics unit
+- Horse logistics unit?
 - Spectators
-- Name units
+- Name units and cities
 - Non-taxi cab distance?
 
 ### Future units

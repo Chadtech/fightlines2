@@ -1,5 +1,6 @@
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
+mod accepted_unit_order;
 mod admin;
 mod ai;
 mod analytics;
@@ -11,6 +12,7 @@ mod deployment;
 mod deployment_id;
 mod deployment_routing;
 mod environment;
+mod factory;
 mod feedback;
 mod game;
 mod game_activity;

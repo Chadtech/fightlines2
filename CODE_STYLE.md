@@ -1,8 +1,7 @@
 # Code style
 
 Read this guide before changing FightLines code. It applies to the active
-Rust and Elm code in `src/`. `old/` is reference material for the earlier
-prototype; do not update it unless the task explicitly requires that.
+Rust and Elm code in `src/`.
 
 ## General
 
@@ -16,7 +15,7 @@ prototype; do not update it unless the task explicitly requires that.
   reformatting unrelated code.
 - Use concrete domain names and small functions with clear responsibilities.
 - Represent distinct concepts with named types rather than interchangeable
-  strings, booleans, or positional tuples. Ordinary update/effect pairs are fine.
+  strings, booleans, or positional tuples.
 - Use custom types for meaningful statuses and errors; convert them to text at
   the presentation boundary. Keep identifiers and domain values typed in
   internal collections rather than converting them to strings or integers just
@@ -26,7 +25,7 @@ prototype; do not update it unless the task explicitly requires that.
   strings, or messages.
 - Put dependent state inside the variant that permits it. A pending unit
   order belongs inside unit selection; fields specific to one alternative
-  belong in that alternative. Make impossible combinations unrepresentable.
+  belong in that alternative. Make impossible combinations unrepresentable. Make impossible states impossible.
 - Replace ambiguous nested optional values with named alternatives. If a nested
   `Maybe` or `Option` distinguishes failure, absence, and success, model those
   outcomes explicitly.

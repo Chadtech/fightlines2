@@ -1,9 +1,8 @@
 module Game.Purse exposing
     ( Purse
-    , Status
+    , dollars
     , fromDollars
     , label
-    , status
     )
 
 import Game.Dollars as Dollars exposing (Dollars)
@@ -15,22 +14,16 @@ type Purse
     = Purse Dollars
 
 
-type alias Status =
-    { balance : Purse
-    , estimatedIncome : Dollars
-    }
-
-
 fromDollars : Dollars -> Purse
 fromDollars =
     Purse
 
 
-status : Purse -> Maybe Dollars -> Maybe Status
-status balance =
-    Maybe.map (Status balance)
+dollars : Purse -> Dollars
+dollars (Purse amount) =
+    amount
 
 
 label : Purse -> String
-label (Purse dollars) =
-    Dollars.label dollars
+label =
+    dollars >> Dollars.label

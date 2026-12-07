@@ -447,7 +447,7 @@ fn create_match(
             },
         ],
         map.definition
-            .scenario()
+            .playable_scenario()
             .map_err(|error| error.to_string())?,
         generate_collision_seed()?,
     );

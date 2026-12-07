@@ -235,6 +235,107 @@ encodeCrateUnloadInput input____ =
         [ ( "cargoIndex", Encode.int input____.cargoIndex |> Just ), ( "destination", encodeCoordinateInput input____.destination |> Just ) ]
 
 
+buildFactoryDeploymentInput :
+    FactoryDeploymentInputRequiredFields
+    -> (FactoryDeploymentInputOptionalFields -> FactoryDeploymentInputOptionalFields)
+    -> FactoryDeploymentInput
+buildFactoryDeploymentInput required____ fillOptionals____ =
+    let
+        optionals____ =
+            fillOptionals____
+                { path = Absent, attackDirection = Absent }
+    in
+    { unitId = required____.unitId, destination = required____.destination, path = optionals____.path, attackDirection = optionals____.attackDirection }
+
+
+type alias FactoryDeploymentInputRequiredFields =
+    { unitId : String
+    , destination : CoordinateInput
+    }
+
+
+type alias FactoryDeploymentInputOptionalFields =
+    { path : OptionalArgument (List CoordinateInput)
+    , attackDirection : OptionalArgument Api.Enum.Direction.Direction
+    }
+
+
+{-| Type for the FactoryDeploymentInput input object.
+-}
+type alias FactoryDeploymentInput =
+    { unitId : String
+    , destination : CoordinateInput
+    , path : OptionalArgument (List CoordinateInput)
+    , attackDirection : OptionalArgument Api.Enum.Direction.Direction
+    }
+
+
+{-| Encode a FactoryDeploymentInput into a value that can be used as an argument.
+-}
+encodeFactoryDeploymentInput : FactoryDeploymentInput -> Value
+encodeFactoryDeploymentInput input____ =
+    Encode.maybeObject
+        [ ( "unitId", Encode.string input____.unitId |> Just ), ( "destination", encodeCoordinateInput input____.destination |> Just ), ( "path", (encodeCoordinateInput |> Encode.list) |> Encode.optional input____.path ), ( "attackDirection", Encode.enum Api.Enum.Direction.toString |> Encode.optional input____.attackDirection ) ]
+
+
+buildFactoryOrdersInput :
+    FactoryOrdersInputRequiredFields
+    -> FactoryOrdersInput
+buildFactoryOrdersInput required____ =
+    { purchases = required____.purchases, deployments = required____.deployments }
+
+
+type alias FactoryOrdersInputRequiredFields =
+    { purchases : List FactoryPurchaseInput
+    , deployments : List FactoryDeploymentInput
+    }
+
+
+{-| Type for the FactoryOrdersInput input object.
+-}
+type alias FactoryOrdersInput =
+    { purchases : List FactoryPurchaseInput
+    , deployments : List FactoryDeploymentInput
+    }
+
+
+{-| Encode a FactoryOrdersInput into a value that can be used as an argument.
+-}
+encodeFactoryOrdersInput : FactoryOrdersInput -> Value
+encodeFactoryOrdersInput input____ =
+    Encode.maybeObject
+        [ ( "purchases", (encodeFactoryPurchaseInput |> Encode.list) input____.purchases |> Just ), ( "deployments", (encodeFactoryDeploymentInput |> Encode.list) input____.deployments |> Just ) ]
+
+
+buildFactoryPurchaseInput :
+    FactoryPurchaseInputRequiredFields
+    -> FactoryPurchaseInput
+buildFactoryPurchaseInput required____ =
+    { factory = required____.factory, kind = required____.kind }
+
+
+type alias FactoryPurchaseInputRequiredFields =
+    { factory : CoordinateInput
+    , kind : Api.Enum.UnitKind.UnitKind
+    }
+
+
+{-| Type for the FactoryPurchaseInput input object.
+-}
+type alias FactoryPurchaseInput =
+    { factory : CoordinateInput
+    , kind : Api.Enum.UnitKind.UnitKind
+    }
+
+
+{-| Encode a FactoryPurchaseInput into a value that can be used as an argument.
+-}
+encodeFactoryPurchaseInput : FactoryPurchaseInput -> Value
+encodeFactoryPurchaseInput input____ =
+    Encode.maybeObject
+        [ ( "factory", encodeCoordinateInput input____.factory |> Just ), ( "kind", Encode.enum Api.Enum.UnitKind.toString input____.kind |> Just ) ]
+
+
 buildMapDefinitionInput :
     MapDefinitionInputRequiredFields
     -> (MapDefinitionInputOptionalFields -> MapDefinitionInputOptionalFields)

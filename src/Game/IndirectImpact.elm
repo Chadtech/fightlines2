@@ -17,7 +17,7 @@ import Api.Object.IndirectImpact as ImpactApi
 import Game.Building as Building
 import Game.CombatHealth as CombatHealth exposing (CombatHealth)
 import Game.Coordinate as Coordinate exposing (Coordinate)
-import Game.Unit as Unit exposing (Unit)
+import Game.Unit exposing (Unit)
 import Game.Unit.HitPoints as HitPoints exposing (HitPoints)
 import Game.UnitId as UnitId exposing (UnitId)
 import Graphql.SelectionSet as SS exposing (SelectionSet)
@@ -51,21 +51,23 @@ type alias Target =
     }
 
 
-selection : SelectionSet IndirectImpact Api.Object.IndirectImpact
-selection =
+selection :
+    SelectionSet Unit Api.Object.Unit
+    -> SelectionSet IndirectImpact Api.Object.IndirectImpact
+selection unit =
     SS.succeed IndirectImpact
         |> SS.with (ImpactApi.destination Coordinate.selection)
         |> SS.with
             (ImpactApi.attacker
                 (SS.succeed Attacker
-                    |> SS.with (AttackerApi.unit Unit.selection)
+                    |> SS.with (AttackerApi.unit unit)
                     |> SS.with (AttackerApi.health HitPoints.selection)
                 )
             )
         |> SS.with
             (ImpactApi.target
                 (SS.succeed Target
-                    |> SS.with (TargetApi.unit Unit.selection)
+                    |> SS.with (TargetApi.unit unit)
                     |> SS.with (TargetApi.health CombatHealth.selection)
                 )
             )

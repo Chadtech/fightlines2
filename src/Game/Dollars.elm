@@ -3,6 +3,7 @@ module Game.Dollars exposing
     , fromInt
     , incomeLabel
     , label
+    , toInt
     )
 
 {-| An amount in whole dollars.
@@ -16,6 +17,11 @@ type Dollars
 fromInt : Int -> Dollars
 fromInt =
     Dollars
+
+
+toInt : Dollars -> Int
+toInt (Dollars amount) =
+    amount
 
 
 label : Dollars -> String

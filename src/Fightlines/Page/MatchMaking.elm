@@ -181,7 +181,7 @@ init id shared flags =
 
         model : Model
         model =
-            { shared = Shared.addError storageError shared
+            { shared = Shared.maybeAddError storageError shared
             , visit = id
             , name = name
             , stage = Entry

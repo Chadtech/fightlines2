@@ -3,10 +3,12 @@ port module Game.Checks.TurnLifecycle exposing (main)
 import Api.Enum.BuildingKind as BuildingKind
 import Api.Enum.InactivityRenewalReason exposing (InactivityRenewalReason)
 import Api.Enum.PlayerNumber as PlayerNumber
+import Api.Enum.UnitKind as UnitKind
 import Game.Building exposing (Building)
 import Game.Coordinate as Coordinate
 import Game.CurrentTurn as CurrentTurn
 import Game.DestinationFeedback exposing (DestinationFeedback(..))
+import Game.Factory.Plan as Plan exposing (Plan)
 import Game.Inactivity as Inactivity exposing (Inactivity)
 import Game.Inspection as Inspection exposing (Inspection(..))
 import Game.MovePlanning as MovePlanning
@@ -60,7 +62,15 @@ setTurnOutcome outcome model =
 
 setObservationTurn : Turn.Snapshot -> CurrentTurn.Observation -> CurrentTurn.Observation
 setObservationTurn turn model =
-    { model | turn = turn }
+    { model
+        | turn = turn
+        , acceptedPlan =
+            if turn.submitted then
+                model.acceptedPlan
+
+            else
+                Nothing
+    }
 
 
 main : Program () () Never
@@ -109,7 +119,7 @@ combatEnterChecks =
 
         showing : Maybe Phase
         showing =
-            TurnLifecycle.startTurn False [ before, after ]
+            TurnLifecycle.startTurn Nothing [ before, after ]
                 |> advance 180
                 |> Maybe.andThen (advance 300)
 
@@ -133,8 +143,8 @@ combatEnterChecks =
     List.concat
         [ expect "combat enter is held only during an open combat panel"
             ((Maybe.map TurnLifecycle.combatEnterHeld held == Just True)
-                && not (TurnLifecycle.combatEnterHeld (TurnLifecycle.setCombatEnterHeld True (Planning OrderPlanning.init)))
-                && not (TurnLifecycle.combatEnterHeld (TurnLifecycle.setCombatEnterHeld True (TurnLifecycle.startTurn False [ before, after ])))
+                && not (TurnLifecycle.combatEnterHeld (TurnLifecycle.setCombatEnterHeld True (TurnLifecycle.beginPlanning OrderPlanning.init)))
+                && not (TurnLifecycle.combatEnterHeld (TurnLifecycle.setCombatEnterHeld True (TurnLifecycle.startTurn Nothing [ before, after ])))
             )
         , expect "combat enter survives animation within the same encounter"
             (held |> Maybe.andThen (advance 1) |> Maybe.map TurnLifecycle.combatEnterHeld |> (==) (Just True))
@@ -262,11 +272,8 @@ activityChecks =
 
 checks : List String
 checks =
-    case UnitId.parse "1" of
-        Err _ ->
-            [ "could not construct lifecycle fixture ID" ]
-
-        Ok unitId ->
+    case ( UnitId.parse "1", UnitId.parse "2" ) of
+        ( Ok unitId, Ok readyUnitId ) ->
             let
                 drafts : List PlannedOrder.PlannedOrder
                 drafts =
@@ -276,7 +283,14 @@ checks =
                 selection =
                     UnitSelection
                         { id = unitId
-                        , interaction = ChoosingMove { purpose = MovePlanning.NormalMove, preview = Movement.start { x = 1, y = 1 }, options = [], destinationFeedback = DestinationUnavailable }
+                        , interaction =
+                            ChoosingMove
+                                { purpose = MovePlanning.NormalMove
+                                , preview = Movement.start { x = 1, y = 1 }
+                                , options = []
+                                , reservedDestinations = []
+                                , destinationFeedback = DestinationUnavailable
+                                }
                         }
 
                 inspectedTile : Selection
@@ -285,15 +299,21 @@ checks =
 
                 choosingMove : Phase
                 choosingMove =
-                    Planning (OrdinaryPlanning { orders = drafts, selection = Just selection })
+                    TurnLifecycle.beginPlanning (OrdinaryPlanning { orders = drafts, selection = Just selection })
 
                 pending : Phase
                 pending =
-                    Submitting { turnNumber = 1, orders = drafts, inspection = Just (UnitInspection unitId) }
+                    Submitting { turnNumber = 1, orders = drafts, factoryPlan = Plan.empty, inspection = Just (UnitInspection unitId) }
+
+                acceptedPlan : TurnLifecycle.AcceptedPlan
+                acceptedPlan =
+                    { orders = [ { unitId = unitId, action = PlannedOrder.DigIn { x = 1, y = 1 } } ]
+                    , factoryPlan = Plan.addPurchase { factory = { x = 3, y = 1 }, kind = UnitKind.Truck } Plan.empty
+                    }
 
                 confirmed : Phase
                 confirmed =
-                    TurnLifecycle.observeSubmission True pending
+                    TurnLifecycle.observeSubmission (Just acceptedPlan) pending
 
                 frames : List TurnPlayback.Frame
                 frames =
@@ -329,7 +349,7 @@ checks =
 
                 playing : Phase
                 playing =
-                    TurnLifecycle.startTurn False frames
+                    TurnLifecycle.startTurn Nothing frames
 
                 framedPlayback : Phase
                 framedPlayback =
@@ -342,10 +362,11 @@ checks =
 
                 alreadySubmittedPlayback : Phase
                 alreadySubmittedPlayback =
-                    TurnLifecycle.startTurn True frames
+                    TurnLifecycle.startTurn (Just acceptedPlan) frames
             in
             List.concat
-                [ expect "playback camera survives inspection changes and intermediate frames"
+                [ factoryDraftChecks readyUnitId drafts frames
+                , expect "playback camera survives inspection changes and intermediate frames"
                     (case TurnLifecycle.tick 1 (TurnLifecycle.setSelection (Just inspectedTile) framedPlayback) of
                         Just { phase } ->
                             case ( phase, framedPlayback ) of
@@ -361,7 +382,7 @@ checks =
                 , expect "finishing playback discards its camera in planning or waiting"
                     (TurnLifecycle.tick 1000 framedPlayback
                         == TurnLifecycle.tick 1000 playing
-                        && TurnLifecycle.tick 1000 (TurnLifecycle.observeSubmission True framedPlayback)
+                        && TurnLifecycle.tick 1000 (TurnLifecycle.observeSubmission (Just acceptedPlan) framedPlayback)
                         == TurnLifecycle.tick 1000 alreadySubmittedPlayback
                     )
                 , expect "starting submission must lock editing and retain the inspected unit"
@@ -391,7 +412,7 @@ checks =
                 , expect "a failed submission must preserve inspection changed while the request was pending"
                     (TurnLifecycle.selection (TurnLifecycle.finishSubmission 1 (TurnLifecycle.setSelection (Just inspectedTile) pending)) == Just inspectedTile)
                 , expect "poll confirmation must preserve inspection changed while submitting"
-                    (TurnLifecycle.selection (TurnLifecycle.observeSubmission True (TurnLifecycle.setSelection (Just inspectedTile) pending)) == Just inspectedTile)
+                    (TurnLifecycle.selection (TurnLifecycle.observeSubmission (Just acceptedPlan) (TurnLifecycle.setSelection (Just inspectedTile) pending)) == Just inspectedTile)
                 , expect "playback completion must preserve inspection chosen during animation"
                     (Maybe.map (.phase >> TurnLifecycle.selection) (TurnLifecycle.tick 1000 (TurnLifecycle.setSelection (Just inspectedTile) playing))
                         == Just (Just inspectedTile)
@@ -399,17 +420,17 @@ checks =
                         == Just (Just inspectedTile)
                     )
                 , expect "a new turn must start without carrying selection from the previous turn"
-                    (TurnLifecycle.selection (TurnLifecycle.startTurn False frames)
+                    (TurnLifecycle.selection (TurnLifecycle.startTurn Nothing frames)
                         == Nothing
-                        && TurnLifecycle.selection (TurnLifecycle.startTurn True [])
+                        && TurnLifecycle.selection (TurnLifecycle.startTurn (Just acceptedPlan) [])
                         == Nothing
                     )
                 , expect "editing an order must preserve the active planning interaction"
-                    (TurnLifecycle.setOrders [] choosingMove == Planning (OrdinaryPlanning { orders = [], selection = Just selection }))
+                    (TurnLifecycle.setOrders [] choosingMove == TurnLifecycle.beginPlanning (OrdinaryPlanning { orders = [], selection = Just selection }))
                 , expect "submission confirmed by polling must discard editable interactions"
-                    (TurnLifecycle.observeSubmission True choosingMove == WaitingForOpponent { orders = drafts, inspection = Just (UnitInspection unitId) })
+                    (TurnLifecycle.observeSubmission (Just acceptedPlan) choosingMove == WaitingForOpponent { acceptedPlan = acceptedPlan, inspection = Just (UnitInspection unitId) })
                 , expect "unsubmitted polling must preserve the active planning interaction"
-                    (TurnLifecycle.observeSubmission False choosingMove == choosingMove)
+                    (TurnLifecycle.observeSubmission Nothing choosingMove == choosingMove)
                 , expect "locked phases must reject attempts to open an editable interaction"
                     (TurnLifecycle.setSelection (Just selection) pending
                         == pending
@@ -423,28 +444,28 @@ checks =
                 , expect "playback without a selected object must finish with no selection"
                     (Maybe.map (.phase >> TurnLifecycle.selection) (TurnLifecycle.tick 1000 playing) == Just Nothing)
                 , expect "submission failure must restore the exact drafts"
-                    (TurnLifecycle.finishSubmission 1 pending == Planning (OrdinaryPlanning { orders = drafts, selection = Just (Inspecting (UnitInspection unitId)) }))
+                    (TurnLifecycle.finishSubmission 1 pending == TurnLifecycle.beginPlanning (OrdinaryPlanning { orders = drafts, selection = Just (Inspecting (UnitInspection unitId)) }))
                 , expect "an older request must not finish a newer submission"
                     (TurnLifecycle.finishSubmission 0 pending == pending)
                 , expect "poll confirmation must lock drafts before the submit request finishes"
-                    (confirmed == WaitingForOpponent { orders = drafts, inspection = Just (UnitInspection unitId) })
+                    (confirmed == WaitingForOpponent { acceptedPlan = acceptedPlan, inspection = Just (UnitInspection unitId) })
                 , expect "late failure must not unlock a turn already confirmed by polling"
                     (TurnLifecycle.finishSubmission 1 confirmed == confirmed)
                 , expect "an unsubmitted poll must not regress waiting or pending submission"
-                    (TurnLifecycle.observeSubmission False confirmed == confirmed && TurnLifecycle.observeSubmission False pending == pending)
+                    (TurnLifecycle.observeSubmission Nothing confirmed == confirmed && TurnLifecycle.observeSubmission Nothing pending == pending)
                 , expect "order edits are allowed only during planning"
-                    (TurnLifecycle.setOrders [] (Planning (OrdinaryPlanning { orders = drafts, selection = Nothing })) == Planning (OrdinaryPlanning { orders = [], selection = Nothing }) && TurnLifecycle.setOrders [] pending == pending && TurnLifecycle.setOrders [] confirmed == confirmed)
+                    (TurnLifecycle.setOrders [] (TurnLifecycle.beginPlanning (OrdinaryPlanning { orders = drafts, selection = Nothing })) == TurnLifecycle.beginPlanning (OrdinaryPlanning { orders = [], selection = Nothing }) && TurnLifecycle.setOrders [] pending == pending && TurnLifecycle.setOrders [] confirmed == confirmed)
                 , expect "polling remains available in planning and waiting, but not submitting or playback"
-                    (TurnLifecycle.canPoll (Planning (OrdinaryPlanning { orders = drafts, selection = Nothing })) && TurnLifecycle.canPoll confirmed && not (TurnLifecycle.canPoll pending) && not (TurnLifecycle.canPoll playing))
+                    (TurnLifecycle.canPoll (TurnLifecycle.beginPlanning (OrdinaryPlanning { orders = drafts, selection = Nothing })) && TurnLifecycle.canPoll confirmed && not (TurnLifecycle.canPoll pending) && not (TurnLifecycle.canPoll playing))
                 , expect "late submission completion must not interrupt playback or restore old drafts"
                     (TurnLifecycle.finishSubmission 1 playing == playing && TurnLifecycle.orders playing == [])
                 , expect "same-turn submission flags must not interrupt playback"
-                    (TurnLifecycle.playback (TurnLifecycle.observeSubmission True playing) == TurnLifecycle.playback playing)
+                    (TurnLifecycle.playback (TurnLifecycle.observeSubmission (Just acceptedPlan) playing) == TurnLifecycle.playback playing)
                 , expect "playback completion must open a fresh planning turn and use the final frame"
                     (TurnLifecycle.tick 1000 playing
                         == Just
                             { phase =
-                                Planning
+                                TurnLifecycle.beginPlanning
                                     (OrdinaryPlanning
                                         { orders = []
                                         , selection = Nothing
@@ -474,7 +495,7 @@ checks =
                         == Just
                             { phase =
                                 WaitingForOpponent
-                                    { orders = []
+                                    { acceptedPlan = acceptedPlan
                                     , inspection = Nothing
                                     }
                             , frame =
@@ -497,11 +518,11 @@ checks =
                             }
                     )
                 , expect "submission observed during playback must lock the completed turn"
-                    (TurnLifecycle.tick 1000 (TurnLifecycle.observeSubmission True playing)
+                    (TurnLifecycle.tick 1000 (TurnLifecycle.observeSubmission (Just acceptedPlan) playing)
                         == Just
                             { phase =
                                 WaitingForOpponent
-                                    { orders = []
+                                    { acceptedPlan = acceptedPlan
                                     , inspection = Nothing
                                     }
                             , frame =
@@ -524,10 +545,84 @@ checks =
                             }
                     )
                 , expect "turns without playback must enter planning or waiting immediately"
-                    (TurnLifecycle.startTurn False [] == Planning (OrdinaryPlanning { orders = [], selection = Nothing }) && TurnLifecycle.startTurn True [] == WaitingForOpponent { orders = [], inspection = Nothing })
+                    (TurnLifecycle.startTurn Nothing [] == TurnLifecycle.beginPlanning (OrdinaryPlanning { orders = [], selection = Nothing }) && TurnLifecycle.startTurn (Just acceptedPlan) [] == WaitingForOpponent { acceptedPlan = acceptedPlan, inspection = Nothing })
                 , expect "stray animation messages must not advance a planning or waiting turn"
-                    (TurnLifecycle.tick 1000 (Planning (OrdinaryPlanning { orders = drafts, selection = Nothing })) == Nothing && TurnLifecycle.tick 1000 confirmed == Nothing)
+                    (TurnLifecycle.tick 1000 (TurnLifecycle.beginPlanning (OrdinaryPlanning { orders = drafts, selection = Nothing })) == Nothing && TurnLifecycle.tick 1000 confirmed == Nothing)
                 ]
+
+        _ ->
+            [ "could not construct lifecycle fixture IDs" ]
+
+
+factoryDraftChecks :
+    UnitId.UnitId
+    -> List PlannedOrder.PlannedOrder
+    -> List TurnPlayback.Frame
+    -> List String
+factoryDraftChecks readyUnitId orders frames =
+    let
+        factoryPlan : Plan
+        factoryPlan =
+            Plan.empty
+                |> Plan.addPurchase { factory = { x = 3, y = 1 }, kind = UnitKind.Truck }
+                |> Plan.addDeployment
+                    { unitId = readyUnitId
+                    , destination = { x = 3, y = 2 }
+                    , path = []
+                    , attackDirection = Nothing
+                    }
+
+        initial : CurrentTurn.Model
+        initial =
+            CurrentTurn.init
+                { turn = { number = 1, submitted = False, opponentSubmitted = False, outcome = Nothing, resolution = Nothing }
+                , playbackFrames = frames
+                , acceptedPlan = Nothing
+                }
+
+        planning : CurrentTurn.Model
+        planning =
+            initial
+                |> CurrentTurn.mapPhase
+                    (TurnLifecycle.setFactoryPlan factoryPlan
+                        >> TurnLifecycle.setOrders orders
+                        >> TurnLifecycle.mapPlanning OrderPlanning.showSubmissionWarning
+                    )
+
+        replayedPhase : Maybe Phase
+        replayedPhase =
+            CurrentTurn.replay planning
+                |> Maybe.andThen (\replay -> TurnLifecycle.tick 1000 replay.currentTurn.phase)
+                |> Maybe.map .phase
+    in
+    case CurrentTurn.startSubmission planning of
+        Just { currentTurn, submission } ->
+            let
+                recovered : CurrentTurn.Model
+                recovered =
+                    CurrentTurn.submissionFailed 1 "offline" currentTurn
+
+                confirmed : Phase
+                confirmed =
+                    TurnLifecycle.observeSubmission (Just { orders = orders, factoryPlan = factoryPlan }) currentTurn.phase
+            in
+            List.concat
+                [ expect "submission captures purchases and deployments with the unit orders"
+                    ((submission.factoryPlan == factoryPlan) && (submission.orders == orders))
+                , expect "a failed submission retries the same factory and unit orders"
+                    (Maybe.map .submission (CurrentTurn.startSubmission recovered) == Just submission)
+                , expect "factory edits are blocked while the submission is in flight"
+                    (TurnLifecycle.setFactoryPlan Plan.empty currentTurn.phase == currentTurn.phase)
+                , expect "accepting a submission consumes the factory draft"
+                    (TurnLifecycle.draftFactoryPlan confirmed == Plan.empty)
+                , expect "replaying the prior turn preserves the current turn's drafts"
+                    ((Maybe.map TurnLifecycle.draftFactoryPlan replayedPhase == Just factoryPlan)
+                        && (Maybe.map TurnLifecycle.orders replayedPhase == Just orders)
+                    )
+                ]
+
+        Nothing ->
+            [ "could not submit the turn containing factory drafts" ]
 
 
 unloadChecks : List String
@@ -545,7 +640,7 @@ unloadChecks =
 
                 ordinary : Phase
                 ordinary =
-                    Planning (OrdinaryPlanning { orders = [ order ], selection = Just (Inspecting (UnitInspection truck)) })
+                    TurnLifecycle.beginPlanning (OrdinaryPlanning { orders = [ order ], selection = Just (Inspecting (UnitInspection truck)) })
 
                 checklist : Phase
                 checklist =
@@ -661,8 +756,8 @@ unloadChecks =
 
                 hasOneOwner : Bool
                 hasOneOwner =
-                    case checklist of
-                        Planning (ChoosingPassengers choice) ->
+                    case TurnLifecycle.planning checklist of
+                        Just (ChoosingPassengers choice) ->
                             List.isEmpty choice.otherOrders && UnloadingTruck.destination choice.truck == move.destination
 
                         _ ->
@@ -712,7 +807,7 @@ unloadChecks =
                     (hasOneOwner && TurnLifecycle.orders checklist == [ order ] && TurnLifecycle.selection checklist == Just (Inspecting (UnitInspection truck)))
                 , expect "canceling the checklist discards the move and returns to ordinary planning"
                     (TurnLifecycle.mapPlanning OrderPlanning.dismissDialog checked
-                        == Planning (OrdinaryPlanning { orders = [], selection = Just (Inspecting (UnitInspection truck)) })
+                        == TurnLifecycle.beginPlanning (OrdinaryPlanning { orders = [], selection = Just (Inspecting (UnitInspection truck)) })
                     )
                 , expect "proceeding without passengers retains the move"
                     (TurnLifecycle.mapPlanning (OrderPlanning.confirmUnloadPassengers [] [] [] exitOptions >> fixtureValue) checklist == ordinary)
@@ -745,11 +840,19 @@ unloadChecks =
                 , expect "unfinished unloading cannot be submitted"
                     (TurnLifecycle.startSubmission 1 checklist == checklist && TurnLifecycle.startSubmission 1 secondPassenger == secondPassenger)
                 , expect "unsubmitted polls preserve both unload stages"
-                    (TurnLifecycle.observeSubmission False checked == checked && TurnLifecycle.observeSubmission False secondPassenger == secondPassenger)
-                , expect "submission confirmed elsewhere retains the move and drops the workflow"
-                    (TurnLifecycle.orders (TurnLifecycle.observeSubmission True checklist) == [ order ] && planningExits (TurnLifecycle.observeSubmission True secondPassenger) == Nothing && List.concatMap PlannedOrder.unloads (TurnLifecycle.orders (TurnLifecycle.observeSubmission True secondPassenger)) == [ { unitId = first, destination = { x = 2, y = 2 } } ])
+                    (TurnLifecycle.observeSubmission Nothing checked == checked && TurnLifecycle.observeSubmission Nothing secondPassenger == secondPassenger)
+                , expect "submission confirmed elsewhere shows the accepted truck order and drops the unfinished workflow"
+                    (let
+                        accepted : Maybe TurnLifecycle.AcceptedPlan
+                        accepted =
+                            Just { orders = [ completedOrder ], factoryPlan = Plan.empty }
+                     in
+                     (TurnLifecycle.orders (TurnLifecycle.observeSubmission accepted checklist) == [ completedOrder ])
+                        && (planningExits (TurnLifecycle.observeSubmission accepted secondPassenger) == Nothing)
+                        && (TurnLifecycle.orders (TurnLifecycle.observeSubmission accepted secondPassenger) == [ completedOrder ])
+                    )
                 , expect "advancing the turn discards the old unload workflow"
-                    (TurnLifecycle.startTurn False [] == Planning OrderPlanning.init)
+                    (TurnLifecycle.startTurn Nothing [] == TurnLifecycle.beginPlanning OrderPlanning.init)
                 , expect "completed unload orders can be revoked normally"
                     (TurnLifecycle.orders (TurnLifecycle.setOrders [] complete) == [])
                 , expect "submission warning dismissal preserves selection and drafts"
@@ -832,12 +935,13 @@ currentTurnChecks =
     let
         initial : CurrentTurn.Model
         initial =
-            CurrentTurn.init { turn = { number = 1, submitted = False, opponentSubmitted = False, outcome = Nothing, resolution = Nothing }, playbackFrames = [] }
+            CurrentTurn.init { turn = { number = 1, submitted = False, opponentSubmitted = False, outcome = Nothing, resolution = Nothing }, playbackFrames = [], acceptedPlan = Nothing }
 
         observation : CurrentTurn.Observation
         observation =
             { turn = { number = 1, submitted = True, opponentSubmitted = True, outcome = Nothing, resolution = Nothing }
             , playbackFrames = []
+            , acceptedPlan = Just { orders = [], factoryPlan = Plan.empty }
             }
 
         pendingPoll : CurrentTurn.Model
@@ -846,7 +950,9 @@ currentTurnChecks =
 
         submitting : CurrentTurn.Model
         submitting =
-            CurrentTurn.startSubmission pendingPoll |> Maybe.withDefault initial
+            CurrentTurn.startSubmission pendingPoll
+                |> Maybe.map .currentTurn
+                |> Maybe.withDefault initial
 
         waiting : CurrentTurn.Model
         waiting =
@@ -892,6 +998,7 @@ currentTurnChecks =
                     |> setTurnSubmitted False
                     |> setTurnOpponentSubmitted False
             , playbackFrames = frames
+            , acceptedPlan = Nothing
             }
 
         advanced : CurrentTurn.Model
@@ -904,7 +1011,7 @@ currentTurnChecks =
 
         unsubmittedObservation : CurrentTurn.Observation
         unsubmittedObservation =
-            { observation | turn = setTurnSubmitted False turn }
+            setObservationTurn (setTurnSubmitted False turn) observation
 
         failedPoll : CurrentTurn.Model
         failedPoll =
@@ -947,6 +1054,7 @@ currentTurnChecks =
                         |> setTurnOutcome (Just (GameOutcome.Victory PlayerNumber.Player1))
                         |> setTurnSubmitted False
                 , playbackFrames = []
+                , acceptedPlan = Nothing
                 }
 
         resignation : CurrentTurn.Observation
@@ -1114,7 +1222,7 @@ currentTurnChecks =
             (not (CurrentTurn.introductionPending (CurrentTurn.init observation)))
         , expect "new introduction waits until playback finishes"
             (not (CurrentTurn.introductionPending advanced)
-                && CurrentTurn.introductionPending { advanced | phase = Planning OrderPlanning.init }
+                && CurrentTurn.introductionPending { advanced | phase = TurnLifecycle.beginPlanning OrderPlanning.init }
             )
         , expect "submission retains a poll already in flight"
             submitting.refreshing
@@ -1148,7 +1256,7 @@ currentTurnChecks =
         , expect "poll confirmation clears a submission error once the server reports acceptance"
             ((CurrentTurn.pollSucceeded observation recovered).error == Nothing)
         , expect "retrying submission clears the previous error"
-            (Maybe.map .error (CurrentTurn.startSubmission recovered) == Just Nothing)
+            (Maybe.map (.currentTurn >> .error) (CurrentTurn.startSubmission recovered) == Just Nothing)
         , expect "dismissing a submission error preserves recovered orders and phase"
             (CurrentTurn.dismissError recovered == CurrentTurn.setError Nothing recovered)
         , expect "dismissing an outage suppresses repeated failures until recovery"

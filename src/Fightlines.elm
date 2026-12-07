@@ -569,7 +569,7 @@ update msg page =
 
                     else
                         page
-                            |> mapShared (Shared.addError (Just (Error.AnalyticsRecordingFailed error)))
+                            |> mapShared (Shared.addError (Error.AnalyticsRecordingFailed error))
                             |> E.withOut
 
         DeploymentPollTimerElapsed _ ->
@@ -585,7 +585,7 @@ update msg page =
                         updatedShared : Shared.Model
                         updatedShared =
                             { shared | deployment = deployment }
-                                |> Shared.addError (Maybe.map Error.DeploymentStatusFailed failure)
+                                |> Shared.maybeAddError (Maybe.map Error.DeploymentStatusFailed failure)
                     in
                     ( setShared updatedShared page, E.none )
 
@@ -1112,7 +1112,7 @@ pageSubscriptions page =
                     |> Sub.map (MatchMakingMsg (MatchMaking.visitId model))
 
             Lobby id model ->
-                LobbyPage.subscriptions model
+                LobbyPage.subscriptions
                     |> Sub.map (LobbyMsg id (LobbyPage.currentLocation model))
 
             Game id model ->
@@ -1151,6 +1151,10 @@ keyCommands page =
 pageKeyCommands : Page -> KeyCmd.KeyCmd Msg
 pageKeyCommands page =
     case page of
+        Lobby id model ->
+            LobbyPage.keyCommands model
+                |> KeyCmd.map (LobbyMsg id (LobbyPage.currentLocation model))
+
         Game id model ->
             GamePage.keyCommands model |> KeyCmd.map (GameMsg id)
 

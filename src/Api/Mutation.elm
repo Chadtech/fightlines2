@@ -400,6 +400,10 @@ setLobbySide requiredArgs____ object____ =
     Object.selectionForCompositeField "setLobbySide" [ Argument.required "id" requiredArgs____.id Encode.string, Argument.required "playerNumber" requiredArgs____.playerNumber (Encode.enum Api.Enum.PlayerNumber.toString) ] object____ Basics.identity
 
 
+type alias SubmitTurnOptionalArguments =
+    { factoryOrders : OptionalArgument Api.InputObject.FactoryOrdersInput }
+
+
 type alias SubmitTurnRequiredArguments =
     { id : String
     , turnNumber : Int
@@ -408,11 +412,20 @@ type alias SubmitTurnRequiredArguments =
 
 
 submitTurn :
-    SubmitTurnRequiredArguments
+    (SubmitTurnOptionalArguments -> SubmitTurnOptionalArguments)
+    -> SubmitTurnRequiredArguments
     -> SelectionSet decodesTo Api.Object.GameSnapshot
     -> SelectionSet decodesTo RootMutation
-submitTurn requiredArgs____ object____ =
-    Object.selectionForCompositeField "submitTurn" [ Argument.required "id" requiredArgs____.id Encode.string, Argument.required "turnNumber" requiredArgs____.turnNumber Encode.int, Argument.required "orders" requiredArgs____.orders (Api.InputObject.encodeUnitOrderInput |> Encode.list) ] object____ Basics.identity
+submitTurn fillInOptionals____ requiredArgs____ object____ =
+    let
+        filledInOptionals____ =
+            fillInOptionals____ { factoryOrders = Absent }
+
+        optionalArgs____ =
+            [ Argument.optional "factoryOrders" filledInOptionals____.factoryOrders Api.InputObject.encodeFactoryOrdersInput ]
+                |> List.filterMap Basics.identity
+    in
+    Object.selectionForCompositeField "submitTurn" (optionalArgs____ ++ [ Argument.required "id" requiredArgs____.id Encode.string, Argument.required "turnNumber" requiredArgs____.turnNumber Encode.int, Argument.required "orders" requiredArgs____.orders (Api.InputObject.encodeUnitOrderInput |> Encode.list) ]) object____ Basics.identity
 
 
 type alias RenewInactivityTimerRequiredArguments =

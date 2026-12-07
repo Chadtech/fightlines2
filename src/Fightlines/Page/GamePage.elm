@@ -22,7 +22,7 @@ import Api.Enum.InactivityRenewalReason as RenewalReason exposing (InactivityRen
 import Api.Enum.PlayerNumber as PlayerNumberEnum exposing (PlayerNumber)
 import Api.Enum.ResourceKind as ResourceKind
 import Api.Enum.TurnEventKind as TurnEventKind
-import Api.Enum.UnitKind as UnitKind
+import Api.Enum.UnitKind as UnitKind exposing (UnitKind)
 import Api.Mutation
 import Api.Object
 import Api.Object.GameEntry as GameEntryApi
@@ -47,12 +47,14 @@ import Effect as E
 import Error exposing (Error)
 import Features
 import Fightlines.Feedback as Feedback
+import Fightlines.GameChat as GameChat
 import Fightlines.GameOrigin as GameOrigin
     exposing
         ( GameOrigin
         )
 import Fightlines.Route as Route
 import Fightlines.View.About as About
+import Fightlines.View.FactoryDialog as FactoryDialog
 import Fightlines.View.Feedback as FeedbackView
 import Fightlines.View.GameMenu as GameMenu
 import Fightlines.View.MobileBattlefield as MobileBattlefield
@@ -62,6 +64,7 @@ import Fightlines.View.Settings as Settings
 import Fightlines.View.TurnIntroduction as TurnIntroduction
 import Fightlines.View.UnloadPassenger as UnloadPassenger
 import Fightlines.View.WelcomeBriefing as WelcomeBriefing
+import Game.AcceptedUnitOrder as AcceptedUnitOrder
 import Game.AnimationFrame as AnimationFrame
 import Game.ArmyStyle exposing (ArmyStyle)
 import Game.Assets as Assets
@@ -81,7 +84,12 @@ import Game.CurrentTurn as CurrentTurn
 import Game.DestinationFeedback exposing (DestinationFeedback(..))
 import Game.Direction as Direction
 import Game.DirectionPlanning as DirectionPlanning
-import Game.Dollars as Dollars
+import Game.Dollars as Dollars exposing (Dollars)
+import Game.Factory as Factory
+import Game.Factory.Plan as Plan exposing (Plan)
+import Game.Factory.Price as Price
+import Game.Factory.QueuedUnit as QueuedUnit exposing (QueuedUnit)
+import Game.Finances as Finances exposing (Finances)
 import Game.Inactivity as Inactivity exposing (Inactivity)
 import Game.IndirectFirePlanning as IndirectFirePlanning
 import Game.Inspection as Inspection exposing (Inspection(..))
@@ -102,7 +110,7 @@ import Game.PlannedOrder as PlannedOrder
 import Game.PlannedTransport as PlannedTransport exposing (DismountedInfantry)
 import Game.PlaybackPresentation as PlaybackPresentation
 import Game.PlayerNumber as PlayerNumber
-import Game.Purse as Purse
+import Game.Purse exposing (Purse)
 import Game.Selection
     exposing
         ( Selection(..)
@@ -140,6 +148,7 @@ import Game.View.UnitDeath as UnitDeath
 import Game.View.UnitSprite as UnitSprite
 import Game.View.UnitStatus as UnitStatus
 import Graphql.Http
+import Graphql.OptionalArgument as OptionalArgument
 import Graphql.SelectionSet as SS exposing (SelectionSet)
 import Html.Styled as H
     exposing
@@ -222,7 +231,8 @@ type alias Model =
     , name : String
     , mapType : MapId
     , matchup : Matchup
-    , cash : Maybe Purse.Status
+    , finances : Finances
+    , factory : Factory.Snapshot
     , map : Map
     , units : List Unit
     , buildings : List Building
@@ -264,12 +274,13 @@ type alias WorkspaceLayout =
 
 type alias Snapshot =
     { inactivity : Inactivity
-    , cash : Maybe Purse.Status
+    , finances : Finances
+    , factory : Factory.Observation
     , battlefield : BattlefieldSnapshot.Snapshot
     , supplyRules : Supply.Rules
-    , movementRules : List Movement.Rule
     , turn : Turn.Snapshot
     , playbackFrames : List TurnPlayback.Frame
+    , acceptedUnitOrders : Maybe (List PlannedOrder)
     }
 
 
@@ -295,6 +306,7 @@ type Menu
     | FeedbackMenu
     | AboutMenu
     | SettingsMenu Settings.Tab
+    | FactoryOpen Coordinate (Maybe FactoryDialog.Focus)
 
 
 {-| The cached battlefield can outlive its server session. Only the available
@@ -344,12 +356,7 @@ type Msg
     | FeedbackResponseReceived Feedback.RequestId (ApiRequest.Response Bool)
     | PlanningErrorReportTick Time.Posix
     | PlanningErrorReportReceived (ApiRequest.Response Bool)
-    | ChatMsg ChatView.Msg
-    | ChatPollElapsed Time.Posix
-    | ChatPollReceived (ApiRequest.Response (List Chat.Message))
-    | ChatSendReceived Chat.Submission (ApiRequest.Response Chat.Message)
-    | ChatOverlayExpired Int
-    | ChatScrollCompleted (Result Browser.Dom.Error ())
+    | ChatMsg GameChat.Msg
     | CombatEnterPressed
     | InspectorSizeReceived { battlefield : Browser.Dom.Element, mobile : Bool } (Result Browser.Dom.Error Browser.Dom.Element)
     | ControlsSizeReceived { battlefield : Browser.Dom.Element, inspector : Browser.Dom.Element } (Result Browser.Dom.Error Browser.Dom.Element)
@@ -398,6 +405,8 @@ type Msg
     | MobileTabNavigationPressed MobileBattlefield.Tab
     | InspectionHelpClicked InspectionHelp.Help
     | InspectionHelpFocusReturned (Result Browser.Dom.Error ())
+    | InspectedFactoryClicked Coordinate
+    | FactoryMsg FactoryDialog.Msg
     | EscapePressed
     | WelcomeBriefingDismissed
     | DialogDismissed
@@ -477,11 +486,11 @@ init shared origin flags =
             , chat = Chat.initGame flags.messages
             , shared =
                 shared
-                    |> Shared.addError maybeError
-                    |> Shared.addError lossPreferenceError
-                    |> Shared.addError welcomePreferenceError
-                    |> Shared.addError introductionPreferenceError
-                    |> Shared.addError submissionPreferenceError
+                    |> Shared.maybeAddError maybeError
+                    |> Shared.maybeAddError lossPreferenceError
+                    |> Shared.maybeAddError welcomePreferenceError
+                    |> Shared.maybeAddError introductionPreferenceError
+                    |> Shared.maybeAddError submissionPreferenceError
             , origin = origin
             , welcomeBriefingPending = not welcomeBriefingDismissed && (flags.snapshot.turn.outcome == Nothing)
             , skipTurnIntroduction = skipTurnIntroduction
@@ -491,14 +500,15 @@ init shared origin flags =
             , name = flags.snapshot.battlefield.name
             , mapType = flags.snapshot.battlefield.mapType
             , matchup = flags.matchup
-            , cash = flags.snapshot.cash
+            , finances = flags.snapshot.finances
+            , factory = flags.snapshot.factory.stock
             , map = flags.snapshot.battlefield.map
             , units = flags.snapshot.battlefield.units
             , buildings = flags.snapshot.battlefield.depots
             , supplyCrates = flags.snapshot.battlefield.supplyCrates
             , supplyRules = flags.snapshot.supplyRules
             , visibleTiles = flags.snapshot.battlefield.visibleTiles
-            , movementRules = flags.snapshot.movementRules
+            , movementRules = List.map .movement flags.snapshot.battlefield.unitStats
             , unitStats = flags.snapshot.battlefield.unitStats
             , navigation =
                 BattlefieldNavigation.init
@@ -867,15 +877,25 @@ mapCheckedPlanning :
     -> Model
 mapCheckedPlanning transition model =
     let
-        checked : InvariantCheck OrderPlanning.InvariantViolation CurrentTurn.Model
+        checked : InvariantCheck OrderPlanning.InvariantViolation CurrentTurn.PlanningEdit
         checked =
-            CurrentTurn.mapPlanning transition model.currentTurn
+            CurrentTurn.mapPlanning model.units transition model.currentTurn
 
-        applyChecked : Maybe OrderPlanning.InvariantViolation -> CurrentTurn.Model -> Model
-        applyChecked violation currentTurn =
-            model
-                |> setCurrentTurn currentTurn
-                |> recordPlanningViolation violation
+        applyChecked : Maybe OrderPlanning.InvariantViolation -> CurrentTurn.PlanningEdit -> Model
+        applyChecked violation { currentTurn, savedDeployment } =
+            let
+                updated : Model
+                updated =
+                    model
+                        |> setCurrentTurn currentTurn
+                        |> recordPlanningViolation violation
+            in
+            case savedDeployment of
+                Just { factory, unitId } ->
+                    reopenFactoryDialog factory (FactoryDialog.PlannedExit unitId) updated
+
+                Nothing ->
+                    updated
     in
     IC.resolve applyChecked checked
 
@@ -914,7 +934,7 @@ recordPlanningViolation violation model =
                 }
                     |> mapShared
                         (Shared.addError
-                            (Just (Error.OrderPlanningInvariantViolated failure))
+                            (Error.OrderPlanningInvariantViolated failure)
                         )
 
         Nothing ->
@@ -996,15 +1016,26 @@ isChoosingUnload model =
 dismissDialog : Model -> ( Model, Eff Msg )
 dismissDialog model =
     if model.inspectionHelp /= Nothing then
-        { model | inspectionHelp = Nothing } |> E.withOut
+        { model | inspectionHelp = Nothing }
+            |> E.withOut
 
     else if model.menu /= MenuClosed then
-        model
-            |> setMenu MenuClosed
-            |> E.withOut
+        case model.menu of
+            FactoryOpen position _ ->
+                closeFactoryDialog position model
+
+            _ ->
+                model
+                    |> setMenu MenuClosed
+                    |> E.withOut
 
     else if showTurnIntroduction model then
         acknowledgeTurnIntroduction model
+
+    else if orderingFactoryDeployment model then
+        model
+            |> mapPlanning OrderPlanning.dismissDialog
+            |> E.withOut
 
     else
         model
@@ -1107,36 +1138,32 @@ readyToSubmit model =
 submitTurn : LobbyId -> Model -> ( Model, Eff Msg )
 submitTurn lobbyId model =
     case CurrentTurn.startSubmission model.currentTurn of
-        Just currentTurn ->
+        Just { currentTurn, submission } ->
             let
-                sendOrders :
-                    Maybe OrderPlanning.InvariantViolation
-                    -> List PlannedOrder
-                    -> ( Model, Eff Msg )
-                sendOrders violation orders =
-                    case violation of
-                        Nothing ->
-                            model
-                                |> setCurrentTurn currentTurn
-                                |> resumeChatOverlay (showTurnIntroduction model)
-                                |> E.and
-                                    (E.request
-                                        (SubmitResponseReceived model.currentTurn.number)
-                                        (submitRequest lobbyId model.currentTurn.number orders)
-                                    )
-
-                        Just failure ->
-                            model
-                                |> mapPlanning OrderPlanning.dismissDialog
-                                |> setSubmissionPreparationError failure
-                                |> E.withOut
+                context : OrderPlanning.SubmissionContext
+                context =
+                    { map = model.map
+                    , units = model.units
+                    , ownPlayer = ownPlayerNumber model
+                    , movementRules = model.movementRules
+                    , queuedUnits = model.factory.units
+                    }
             in
-            OrderPlanning.submissionOrders
-                model.map
-                model.units
-                (ownPlayerNumber model)
-                (plannedOrders model)
-                |> IC.resolve sendOrders
+            case OrderPlanning.submissionOrders context submission.orders submission.factoryPlan of
+                Ok orders ->
+                    model
+                        |> setCurrentTurn currentTurn
+                        |> resumeChatOverlay (showTurnIntroduction model)
+                        |> E.and
+                            (E.request
+                                (SubmitResponseReceived submission.turnNumber)
+                                (submitRequest lobbyId submission orders)
+                            )
+
+                Err failure ->
+                    model
+                        |> setSubmissionPreparationError failure
+                        |> E.withOut
 
         Nothing ->
             ( model, E.none )
@@ -1144,8 +1171,8 @@ submitTurn lobbyId model =
 
 canSubmitWithKeyboard : Model -> Bool
 canSubmitWithKeyboard model =
-    case ( hasDialog model, model.currentTurn.phase ) of
-        ( False, TurnLifecycle.Planning (OrderPlanning.OrdinaryPlanning { selection }) ) ->
+    case ( hasDialog model, TurnLifecycle.planning model.currentTurn.phase ) of
+        ( False, Just (OrderPlanning.OrdinaryPlanning { selection }) ) ->
             let
                 idleSelection : Bool
                 idleSelection =
@@ -1156,7 +1183,9 @@ canSubmitWithKeyboard model =
                         _ ->
                             True
             in
-            idleSelection && gameInProgress model && not (BattlefieldNavigation.active model.navigation)
+            idleSelection
+                && gameInProgress model
+                && not (BattlefieldNavigation.active model.navigation)
 
         _ ->
             False
@@ -1167,6 +1196,7 @@ requestSubmission lobbyId model =
     if
         planningLocked model
             || isChoosingUnload model
+            || orderingFactoryDeployment model
             || (unloadChoice model.currentTurn.phase /= Nothing)
     then
         model
@@ -1184,8 +1214,8 @@ requestSubmission lobbyId model =
 
 confirmSubmission : LobbyId -> Model -> ( Model, Eff Msg )
 confirmSubmission lobbyId model =
-    case model.currentTurn.phase of
-        TurnLifecycle.Planning (OrderPlanning.ConfirmingSubmission _) ->
+    case TurnLifecycle.planning model.currentTurn.phase of
+        Just (OrderPlanning.ConfirmingSubmission _) ->
             submitTurn lobbyId model
 
         _ ->
@@ -1198,9 +1228,24 @@ setSubmissionPreparationError failure model =
     let
         message : String
         message =
-            "an order could not be prepared for one of your units."
+            case failure of
+                OrderPlanning.FactoryDeploymentBlocked _ (OrderPlanning.DeploymentExit _ _) ->
+                    "the factory exit is blocked. revoke the deployment and choose another square."
+
+                OrderPlanning.FactoryDeploymentBlocked _ (OrderPlanning.DeploymentDestination _ _) ->
+                    "the factory unit’s destination is blocked. revoke the deployment and choose another square."
+
+                OrderPlanning.FactoryDeploymentUnitNotFound _ ->
+                    "a unit scheduled for deployment is missing from the factory queue."
+
+                OrderPlanning.OrderUnitHasNoPosition _ ->
+                    "a unit’s position couldn’t be determined."
+
+                _ ->
+                    "there was a problem preparing your orders."
     in
     model
+        |> mapPlanning OrderPlanning.dismissDialog
         |> mapCurrentTurn
             (CurrentTurn.setError
                 (Just (CurrentTurn.SubmissionError message))
@@ -1231,9 +1276,40 @@ selectedUnitId model =
 
 selectedBattlefieldUnit : Model -> Maybe Unit
 selectedBattlefieldUnit model =
-    OrderPlanning.selectedUnitFromSelection
-        model.units
-        (currentSelection model)
+    case ( factoryOrderUnit model, currentSelection model ) of
+        ( Just unit, _ ) ->
+            Just unit
+
+        ( Nothing, Just (Inspecting (UnitInspection id)) ) ->
+            battlefieldUnit id model
+
+        ( Nothing, selection ) ->
+            OrderPlanning.selectedUnitFromSelection model.units selection
+
+
+battlefieldUnit : UnitId -> Model -> Maybe Unit
+battlefieldUnit id model =
+    case
+        ListUtil.find
+            (\unit -> unit.id == id)
+            (unitsWithActiveDeployment model)
+    of
+        Just unit ->
+            Just unit
+
+        Nothing ->
+            Plan.deploymentFor id (shownFactoryPlan model)
+                |> Maybe.andThen (factoryDeploymentUnit model)
+
+
+unitsWithActiveDeployment : Model -> List Unit
+unitsWithActiveDeployment model =
+    case factoryOrderUnit model of
+        Just unit ->
+            model.units ++ [ unit ]
+
+        Nothing ->
+            model.units
 
 
 selectedPosition : Model -> Maybe Coordinate
@@ -1350,6 +1426,23 @@ orderMenuUnit model =
             (OrderPlanning.orderMenuUnit model.map model.units)
 
 
+orderMenuChoices : Model -> Unit -> OrderMenu.Choices
+orderMenuChoices model unit =
+    let
+        available : List UnitOrder.Order
+        available =
+            UnitOrder.available model.buildings unit
+    in
+    { unit = unit
+    , orders =
+        if orderingFactoryDeployment model then
+            List.filter UnitOrder.canDeployWith available
+
+        else
+            available
+    }
+
+
 dismountOrderProgress : Model -> Maybe OrderPlanning.DismountOrderProgress
 dismountOrderProgress model =
     TurnLifecycle.planning model.currentTurn.phase
@@ -1402,22 +1495,33 @@ cancelPlanningInteraction model =
 
 closeOrderMenu : UnitId -> Model -> ( Model, Eff Msg )
 closeOrderMenu id model =
-    case dismountOrderProgress model of
-        Just _ ->
-            cancelPlanningInteraction model
-                |> E.withOut
+    if orderingFactoryDeployment model then
+        model
+            |> cancelFactoryDeployment
+            |> E.withOut
 
-        Nothing ->
-            ( setSelection (Just (Inspecting (UnitInspection id))) model
-            , E.focus { htmlId = Battlefield.htmlId } FocusCompleted
-            )
+    else
+        case dismountOrderProgress model of
+            Just _ ->
+                cancelPlanningInteraction model
+                    |> E.withOut
+
+            Nothing ->
+                ( setSelection (Just (Inspecting (UnitInspection id))) model
+                , E.focus { htmlId = Battlefield.htmlId } FocusCompleted
+                )
 
 
-submitRequest : LobbyId -> Int -> List PlannedOrder -> Graphql.Http.Request Snapshot
-submitRequest lobbyId turnNumber orders =
+submitRequest :
+    LobbyId
+    -> TurnLifecycle.Submission
+    -> List PlannedOrder
+    -> Graphql.Http.Request Snapshot
+submitRequest lobbyId submission orders =
     Api.Mutation.submitTurn
+        (\optionals -> { optionals | factoryOrders = OptionalArgument.Present (Plan.toInput submission.factoryPlan) })
         { id = LobbyId.toString lobbyId
-        , turnNumber = turnNumber
+        , turnNumber = submission.turnNumber
         , orders = List.map PlannedOrder.toInput orders
         }
         snapshotSelection
@@ -1426,8 +1530,16 @@ submitRequest lobbyId turnNumber orders =
 
 turnObservation : Snapshot -> CurrentTurn.Observation
 turnObservation snapshot =
+    let
+        acceptedPlan : List PlannedOrder -> TurnLifecycle.AcceptedPlan
+        acceptedPlan orders =
+            { orders = orders
+            , factoryPlan = snapshot.factory.submitted
+            }
+    in
     { turn = snapshot.turn
     , playbackFrames = snapshot.playbackFrames
+    , acceptedPlan = Maybe.map acceptedPlan snapshot.acceptedUnitOrders
     }
 
 
@@ -1439,6 +1551,11 @@ applyTurnSnapshot :
     -> ( Model, Eff Msg )
 applyTurnSnapshot lobbyId snapshot currentTurn model =
     let
+        turnFinished : Bool
+        turnFinished =
+            (currentTurn.number > model.currentTurn.number)
+                || (currentTurn.outcome /= Nothing)
+
         reports : PlanningReports
         reports =
             model.planningReports
@@ -1453,7 +1570,21 @@ applyTurnSnapshot lobbyId snapshot currentTurn model =
 
         next : Model
         next =
-            { model | planningReports = planningReports }
+            { model
+                | planningReports = planningReports
+                , factory =
+                    if snapshot.turn.number == currentTurn.number then
+                        snapshot.factory.stock
+
+                    else
+                        model.factory
+                , menu =
+                    if turnFinished then
+                        closeFactoryMenu model.menu
+
+                    else
+                        model.menu
+            }
                 |> setCurrentTurn currentTurn
                 |> resetMobileTab (selectedUnitId model)
                 |> reconcileActivityTurn model.currentTurn.number
@@ -1515,7 +1646,7 @@ reconcileTurnSnapshot snapshot previousTurn model =
             applyFrame violation frame =
                 { model
                     | supplyRules = snapshot.supplyRules
-                    , cash = snapshot.cash
+                    , finances = snapshot.finances
                 }
                     |> setMap snapshot.battlefield.map
                     |> setBuildings frame.depots
@@ -1523,7 +1654,7 @@ reconcileTurnSnapshot snapshot previousTurn model =
                     |> setUnits frame.units
                     |> setVisibleTiles frame.visibleTiles
                     |> mapShared
-                        (Shared.addError
+                        (Shared.maybeAddError
                             (Maybe.map Error.TurnPlaybackInvariantViolated violation)
                         )
         in
@@ -1570,9 +1701,16 @@ focusOrder order model =
 
 revokeSelectedOrder : Model -> Model
 revokeSelectedOrder model =
-    model
-        |> mapCheckedPlanning
-            (OrderPlanning.revokeSelectedOrder model.map model.units (ownPlayerNumber model))
+    case revocableInspectedDeployment model of
+        Just unit ->
+            model
+                |> revokeFactoryDeployment unit.id
+                |> reopenFactoryDialog unit.factory (FactoryDialog.DeployButton unit.id)
+
+        Nothing ->
+            model
+                |> mapCheckedPlanning
+                    (OrderPlanning.revokeSelectedOrder model.map model.units (ownPlayerNumber model))
 
 
 choosingDirection : Model -> Bool
@@ -1684,29 +1822,15 @@ pollStatusSelection =
 
 snapshotSelection : SelectionSet Snapshot Api.Object.GameSnapshot
 snapshotSelection =
-    let
-        cashSelection : SelectionSet (Maybe Purse.Status) Api.Object.GameSnapshot
-        cashSelection =
-            SS.succeed Purse.status
-                |> SS.with
-                    (SS.map
-                        (Dollars.fromInt >> Purse.fromDollars)
-                        SnapshotApi.purse
-                    )
-                |> SS.with
-                    (SS.map
-                        (Maybe.map Dollars.fromInt)
-                        SnapshotApi.cityIncomeEstimate
-                    )
-    in
     SS.succeed Snapshot
         |> SS.with Inactivity.selection
-        |> SS.with cashSelection
+        |> SS.with Finances.selection
+        |> SS.with (SnapshotApi.factory Factory.selection)
         |> SS.with BattlefieldSnapshot.selection
         |> SS.with (SnapshotApi.scenario (Scenario.supplyRules Supply.rulesSelection))
-        |> SS.with (SnapshotApi.movementRules Movement.ruleSelection)
         |> SS.with Turn.selection
-        |> SS.with (TurnPlayback.selection Unit.selection Coordinate.selection)
+        |> SS.with (TurnPlayback.selection Unit.liveSelection Coordinate.selection)
+        |> SS.with (SnapshotApi.acceptedUnitOrders AcceptedUnitOrder.selection)
 
 
 destinationFeedback : Model -> DestinationFeedback
@@ -1729,17 +1853,53 @@ clearSelection model =
 
 selectUnit : UnitId -> Model -> Model
 selectUnit id model =
-    if planningLocked model then
-        case ListUtil.find (\unit -> unit.id == id) model.units of
-            Just unit ->
-                if Maybe.map .id (selectedUnit model) == Just id then
-                    clearSelection model
+    case Plan.deploymentFor id (shownFactoryPlan model) of
+        Just deployment ->
+            let
+                choosingTile : Bool
+                choosingTile =
+                    orderingFactoryDeployment model
+                        || (pathPreview model /= Nothing)
+                        || isChoosingUnload model
+                        || choosingIndirectFire model
+            in
+            if choosingTile then
+                selectTile deployment.destination model
 
-                else
-                    setSelection (Just (Inspecting (UnitInspection unit.id))) model
+            else
+                toggleUnitInspection id model
 
-            Nothing ->
-                model
+        Nothing ->
+            selectBattlefieldUnit id model
+
+
+selectBattlefieldUnit : UnitId -> Model -> Model
+selectBattlefieldUnit id model =
+    if orderingFactoryDeployment model then
+        let
+            choosingRoute : Bool
+            choosingRoute =
+                pathPreview model /= Nothing
+        in
+        if choosingRoute && (selectedUnitId model == Just id) then
+            cancelFactoryDeployment model
+
+        else if (factoryDeploymentSquares model /= Nothing) || choosingRoute then
+            model.units
+                |> ListUtil.find (\candidate -> candidate.id == id)
+                |> Maybe.andThen Unit.mapPosition
+                |> Maybe.map (\position -> selectBattlefieldTile position model)
+                |> Maybe.withDefault model
+
+        else
+            model
+
+    else if planningLocked model then
+        if List.any (\unit -> unit.id == id) model.units then
+            toggleUnitInspection id model
+
+        else
+            model
 
     else
         model
@@ -1757,8 +1917,32 @@ selectUnit id model =
             |> centerDismountOrder (selectedUnitId model)
 
 
+toggleUnitInspection : UnitId -> Model -> Model
+toggleUnitInspection id model =
+    if selectedUnitId model == Just id then
+        clearSelection model
+
+    else
+        setSelection (Just (Inspecting (UnitInspection id))) model
+
+
 selectTile : Coordinate -> Model -> Model
 selectTile position model =
+    if factoryDeploymentSquares model /= Nothing then
+        selectBattlefieldTile position model
+
+    else if orderingFactoryDeployment model && pathPreview model == Nothing then
+        model
+
+    else if canOpenFactory position model then
+        openFactory position model
+
+    else
+        selectBattlefieldTile position model
+
+
+selectBattlefieldTile : Coordinate -> Model -> Model
+selectBattlefieldTile position model =
     if planningLocked model then
         setSelection (Just (Inspecting (TileInspection position))) model
 
@@ -1785,6 +1969,7 @@ selectDepotStock position model =
         choosingTargetTile =
             (pathPreview model /= Nothing)
                 || isChoosingUnload model
+                || orderingFactoryDeployment model
                 || choosingIndirectFire model
     in
     if choosingTargetTile then
@@ -1794,14 +1979,172 @@ selectDepotStock position model =
         setSelection (Just (Inspecting (TileInspection position))) model
 
 
+canOpenFactory : Coordinate -> Model -> Bool
+canOpenFactory position model =
+    let
+        canChangeSelection : Bool
+        canChangeSelection =
+            case currentSelection model of
+                Just (UnitSelection selection) ->
+                    case selection.interaction of
+                        OrderMenu _ ->
+                            True
+
+                        _ ->
+                            False
+
+                _ ->
+                    True
+    in
+    gameInProgress model
+        && canOpenDialog model
+        && not (orderingFactoryDeployment model)
+        && canChangeSelection
+        && not (isChoosingUnload model)
+        && (dismountOrderProgress model == Nothing)
+        && Factory.owns (ownPlayerNumber model) model.buildings position
+
+
+openFactory : Coordinate -> Model -> Model
+openFactory position model =
+    model
+        |> setMenu (FactoryOpen position Nothing)
+        |> clearSelection
+
+
+factoryDraft : Model -> Maybe OrderPlanning.FactoryDraft
+factoryDraft model =
+    TurnLifecycle.planning model.currentTurn.phase
+        |> Maybe.andThen OrderPlanning.factoryDraft
+
+
+factoryOrderUnit : Model -> Maybe Unit
+factoryOrderUnit model =
+    TurnLifecycle.planning model.currentTurn.phase
+        |> Maybe.andThen OrderPlanning.factoryOrderUnit
+
+
+factoryDeploymentSquares : Model -> Maybe (List Coordinate)
+factoryDeploymentSquares model =
+    TurnLifecycle.planning model.currentTurn.phase
+        |> Maybe.andThen OrderPlanning.factoryDeploymentSquares
+
+
+orderingFactoryDeployment : Model -> Bool
+orderingFactoryDeployment model =
+    factoryDraft model /= Nothing
+
+
+factoryExitContext : Model -> Factory.ExitContext
+factoryExitContext model =
+    { map = model.map
+    , rules = model.movementRules
+    , ownPlayer = ownPlayerNumber model
+    , units = model.units
+    , orders = plannedOrders model
+    , deployments = Plan.deployments (shownFactoryPlan model)
+    }
+
+
+reopenFactoryDialog : Coordinate -> FactoryDialog.Focus -> Model -> Model
+reopenFactoryDialog position focus model =
+    model
+        |> clearSelection
+        |> setMenu (FactoryOpen position (Just focus))
+
+
+cancelFactoryDeployment : Model -> Model
+cancelFactoryDeployment model =
+    case factoryDraft model of
+        Just draft ->
+            model
+                |> reopenFactoryDialog draft.factory (FactoryDialog.DeployButton draft.unit.id)
+
+        Nothing ->
+            model
+
+
+closeFactoryMenu : Menu -> Menu
+closeFactoryMenu menu =
+    case menu of
+        FactoryOpen _ _ ->
+            MenuClosed
+
+        _ ->
+            menu
+
+
+closeFactoryDialog : Coordinate -> Model -> ( Model, Eff Msg )
+closeFactoryDialog position model =
+    ( setMenu MenuClosed model
+    , E.focus { htmlId = Battlefield.buildingHtmlId position } FocusCompleted
+    )
+
+
+focusFactoryDialogBalance : Eff Msg
+focusFactoryDialogBalance =
+    E.focus
+        { htmlId = FactoryDialog.balanceHtmlId }
+        FocusCompleted
+
+
+shownFactoryPlan : Model -> Plan
+shownFactoryPlan model =
+    case model.currentTurn.phase of
+        TurnLifecycle.WaitingForOpponent waiting ->
+            waiting.acceptedPlan.factoryPlan
+
+        _ ->
+            TurnLifecycle.draftFactoryPlan model.currentTurn.phase
+
+
+mapFactoryPlan : (Plan -> Plan) -> Model -> Model
+mapFactoryPlan edit =
+    mapCurrentTurn (CurrentTurn.mapPhase (TurnLifecycle.mapFactoryPlan edit))
+
+
+revokeFactoryDeployment : UnitId -> Model -> Model
+revokeFactoryDeployment id =
+    mapFactoryPlan (Plan.revokeDeployment id)
+
+
+factoryAvailableCash : Model -> Dollars
+factoryAvailableCash model =
+    Factory.availableCash
+        model.finances.balance
+        model.factory.catalog
+        (shownFactoryPlan model)
+
+
+centerFactory : Coordinate -> Model -> Model
+centerFactory position model =
+    case model.battlefieldViewport of
+        Just viewport ->
+            let
+                camera : Camera.Camera
+                camera =
+                    Camera.centerOn Battlefield.projection
+                        viewport.camera
+                        model.map
+                        position
+                        (BattlefieldNavigation.camera model.navigation)
+            in
+            model.navigation
+                |> BattlefieldNavigation.setOffset camera.offset
+                |> BattlefieldNavigation.finishReturn
+                |> (\navigation -> setNavigation navigation model)
+
+        Nothing ->
+            model
+
+
 previewUnit : UnitId -> Model -> Model
 previewUnit id model =
     if planningLocked model then
         model
 
     else
-        model.units
-            |> ListUtil.find (\unit -> unit.id == id)
+        battlefieldUnit id model
             |> Maybe.andThen Unit.mapPosition
             |> Maybe.map (\position -> previewTile position model)
             |> Maybe.withDefault model
@@ -1882,8 +2225,10 @@ focusAdjacentOrder arrangeOptions current model =
             let
                 orders : List UnitOrder.MenuOption
                 orders =
-                    UnitOrder.enabledOptions model.map model.buildings unit
-                        |> arrangeOptions
+                    (orderMenuChoices model unit).orders
+                        |> List.filter (UnitOrder.canUse model.map model.buildings unit)
+                        |> List.map UnitOrder.OrderOption
+                        |> (\available -> arrangeOptions (available ++ [ UnitOrder.CancelOption ]))
 
                 adjacent : Maybe UnitOrder.MenuOption
                 adjacent =
@@ -1942,22 +2287,54 @@ choosingIndirectFire model =
 
 canRevokeOrder : Model -> Unit -> Bool
 canRevokeOrder model unit =
-    TurnLifecycle.planning model.currentTurn.phase
-        |> Maybe.map
-            (OrderPlanning.canRevokeOrder
-                model.map
-                model.units
-                (ownPlayerNumber model)
-                unit.id
-            )
-        |> Maybe.withDefault False
+    case revocableInspectedDeployment model of
+        Just queued ->
+            queued.id == unit.id
+
+        Nothing ->
+            TurnLifecycle.planning model.currentTurn.phase
+                |> Maybe.map
+                    (OrderPlanning.canRevokeOrder
+                        model.map
+                        model.units
+                        (ownPlayerNumber model)
+                        unit.id
+                    )
+                |> Maybe.withDefault False
+
+
+revocableInspectedDeployment : Model -> Maybe QueuedUnit
+revocableInspectedDeployment model =
+    if planningLocked model || hasDialog model then
+        Nothing
+
+    else
+        case currentSelection model of
+            Just (Inspecting (UnitInspection id)) ->
+                let
+                    readyAtOwnedFactory : QueuedUnit -> Bool
+                    readyAtOwnedFactory unit =
+                        (unit.id == id)
+                            && QueuedUnit.isReady unit
+                            && Factory.owns
+                                (ownPlayerNumber model)
+                                model.buildings
+                                unit.factory
+                in
+                Plan.deploymentFor id (shownFactoryPlan model)
+                    |> Maybe.andThen (\_ -> ListUtil.find readyAtOwnedFactory model.factory.units)
+
+            _ ->
+                Nothing
 
 
 mobileOrdersAvailable : Model -> Bool
 mobileOrdersAvailable model =
     case selectedUnit model of
         Just unit ->
-            isOwnUnit model unit && not (planningLocked model)
+            isOwnUnit model unit
+                && not (planningLocked model)
+                && (Plan.deploymentFor unit.id (shownFactoryPlan model) == Nothing)
 
         Nothing ->
             False
@@ -2060,7 +2437,7 @@ recordFocusResult result model =
             model
                 |> mapShared
                     (Shared.addError
-                        (Just (Error.ElementFocusFailed error))
+                        (Error.ElementFocusFailed error)
                     )
 
 
@@ -2393,7 +2770,7 @@ turnActivity model =
     let
         submitLocked : Bool
         submitLocked =
-            planningLocked model || isChoosingUnload model || choosingDirection model
+            planningLocked model || isChoosingUnload model || choosingDirection model || orderingFactoryDeployment model
     in
     case ( model.session, model.currentTurn.phase ) of
         ( SessionUnavailable, _ ) ->
@@ -2471,7 +2848,9 @@ scrollChatHistory { fullHistory, devPanelOpen } chat =
                 && not devPanelOpen
     in
     if canFollow then
-        E.scrollToBottom { htmlId = ChatView.messagesHtmlId } ChatScrollCompleted
+        E.scrollToBottom
+            { htmlId = ChatView.messagesHtmlId }
+            (GameChat.ScrollCompleted >> ChatMsg)
 
     else
         E.none
@@ -2483,7 +2862,8 @@ chatExpiration model =
         E.none
 
     else
-        E.after 8000 (ChatOverlayExpired model.chat.overlayVersion)
+        E.after 8000
+            (ChatMsg (GameChat.OverlayExpired model.chat.overlayVersion))
 
 
 chatOverlayPaused : Model -> Bool
@@ -2507,7 +2887,9 @@ openChat model =
             focus : Eff Msg
             focus =
                 if sessionIsAvailable model then
-                    E.focus { htmlId = ChatView.inputHtmlId } FocusCompleted
+                    E.focus
+                        { htmlId = ChatView.inputHtmlId }
+                        FocusCompleted
 
                 else
                     E.none
@@ -2535,7 +2917,9 @@ sendChat lobbyId model =
                     |> setChat (Chat.close chat)
                     |> mapShared (Shared.setSeed seed)
                 , E.batch
-                    [ E.request (ChatSendReceived submission) (Chat.sendRequest lobbyId submission)
+                    [ E.request
+                        (GameChat.SendReceived submission >> ChatMsg)
+                        (Chat.sendRequest lobbyId submission)
                     , E.audio Audio.chatSent
                     , E.focus { htmlId = Battlefield.htmlId } FocusCompleted
                     ]
@@ -2562,7 +2946,7 @@ pollChat lobbyId model =
                     |> setChat chat
                 , Chat.query lobbyId chat.cursor
                     |> ApiRequest.queryRequest
-                    |> E.request ChatPollReceived
+                    |> E.request (GameChat.PollReceived >> ChatMsg)
                 )
 
 
@@ -2729,7 +3113,7 @@ keepBattlefield session model =
                     MenuClosed
 
                 other ->
-                    other
+                    closeFactoryMenu other
 
         availableBoard : Model
         availableBoard =
@@ -2741,12 +3125,16 @@ keepBattlefield session model =
                 |> mapCurrentTurn
                     (CurrentTurn.setRefreshing False
                         >> CurrentTurn.setError Nothing
+                        >> CurrentTurn.mapPhase TurnLifecycle.discardFactoryDraft
                     )
                 |> mapChat Chat.dismissErrors
 
         retainedBoard : Model
         retainedBoard =
-            if gameInProgress model then
+            if orderingFactoryDeployment model then
+                clearSelection availableBoard
+
+            else if gameInProgress model then
                 case currentSelection model of
                     Just (UnitSelection selection) ->
                         setSelection
@@ -2924,24 +3312,28 @@ receiveSubmission :
     -> Model
     -> ApiRequest.Response Snapshot
     -> ( Model, Eff Msg )
-receiveSubmission lobbyId turnNumber model result =
+receiveSubmission lobbyId originatingTurn model result =
     case result of
         Ok snapshot ->
-            model
-                |> applyTurnSnapshot
-                    lobbyId
-                    snapshot
-                    (CurrentTurn.submissionSucceeded
-                        turnNumber
-                        (turnObservation snapshot)
-                        model.currentTurn
-                    )
+            if originatingTurn /= model.currentTurn.number then
+                E.withOut model
+
+            else
+                model
+                    |> applyTurnSnapshot
+                        lobbyId
+                        snapshot
+                        (CurrentTurn.submissionSucceeded
+                            originatingTurn
+                            (turnObservation snapshot)
+                            model.currentTurn
+                        )
 
         Err error ->
             model
                 |> mapCurrentTurn
                     (CurrentTurn.submissionFailed
-                        turnNumber
+                        originatingTurn
                         (ApiRequest.errorMessage error)
                     )
                 |> E.withOut
@@ -2979,10 +3371,27 @@ receivePollStatus lobbyId activitySequence model session result =
                     model
                         |> setAvailableSession { session | inactivity = activity }
 
+                submissionConfirmed : Bool
+                submissionConfirmed =
+                    if status.submitted && (status.number == currentTurn.number) then
+                        case currentTurn.phase of
+                            TurnLifecycle.Planning _ ->
+                                True
+
+                            TurnLifecycle.Submitting _ ->
+                                True
+
+                            _ ->
+                                False
+
+                    else
+                        False
+
                 needsSnapshot : Bool
                 needsSnapshot =
                     (currentTurn.outcome == Nothing)
-                        && ((status.outcome /= Nothing)
+                        && (submissionConfirmed
+                                || (status.outcome /= Nothing)
                                 || ((status.number > currentTurn.number)
                                         && (playback model == Nothing)
                                    )
@@ -2998,6 +3407,7 @@ receivePollStatus lobbyId activitySequence model session result =
                         , resolution = currentTurn.resolution
                         }
                     , playbackFrames = []
+                    , acceptedPlan = Nothing
                     }
             in
             if needsSnapshot then
@@ -3059,9 +3469,158 @@ receiveSnapshot lobbyId model result =
                 |> E.withOut
 
 
+handleFactoryDialogMsg :
+    Coordinate
+    -> Maybe FactoryDialog.Focus
+    -> FactoryDialog.Msg
+    -> Model
+    -> ( Model, Eff Msg )
+handleFactoryDialogMsg position focus msg model =
+    let
+        factoryPlanning : Maybe OrderPlanning.Model
+        factoryPlanning =
+            if
+                gameInProgress model
+                    && Factory.owns
+                        (ownPlayerNumber model)
+                        model.buildings
+                        position
+            then
+                TurnLifecycle.planning model.currentTurn.phase
+
+            else
+                Nothing
+
+        editPlan : (Plan -> Plan) -> Eff Msg -> ( Model, Eff Msg )
+        editPlan edit effect =
+            if factoryPlanning /= Nothing then
+                ( mapFactoryPlan edit model, effect )
+
+            else
+                E.withOut model
+    in
+    case msg of
+        FactoryDialog.Closed ->
+            closeFactoryDialog position model
+
+        FactoryDialog.Opened ->
+            let
+                effect : Eff Msg
+                effect =
+                    case focus of
+                        Just target ->
+                            E.focus
+                                { htmlId = FactoryDialog.focusHtmlId target }
+                                FocusCompleted
+
+                        Nothing ->
+                            E.none
+            in
+            ( setMenu (FactoryOpen position Nothing) model
+            , effect
+            )
+
+        FactoryDialog.BuyClicked kind ->
+            case Price.costOf kind model.factory.catalog of
+                Just price ->
+                    let
+                        balance : Int
+                        balance =
+                            Dollars.toInt (factoryAvailableCash model)
+
+                        cost : Int
+                        cost =
+                            Dollars.toInt price
+
+                        purchaseEffect : Eff Msg
+                        purchaseEffect =
+                            if balance - cost < cost then
+                                focusFactoryDialogBalance
+
+                            else
+                                E.none
+                    in
+                    if cost <= balance then
+                        editPlan
+                            (Plan.addPurchase { factory = position, kind = kind })
+                            purchaseEffect
+
+                    else
+                        E.withOut model
+
+                Nothing ->
+                    E.withOut model
+
+        FactoryDialog.RevokePurchaseClicked index ->
+            editPlan (Plan.revokePurchase position index) focusFactoryDialogBalance
+
+        FactoryDialog.DeployClicked id ->
+            case QueuedUnit.findReady position id model.factory.units of
+                Just unit ->
+                    let
+                        context : Factory.ExitContext
+                        context =
+                            factoryExitContext model
+
+                        choosingSquare : Maybe OrderPlanning.Model
+                        choosingSquare =
+                            Maybe.map2
+                                (OrderPlanning.startFactoryDeployment context unit)
+                                (Factory.previewUnit (ownPlayerNumber model) model.unitStats unit)
+                                factoryPlanning
+                                |> Maybe.withDefault Nothing
+
+                        firstSquare : Maybe Coordinate
+                        firstSquare =
+                            choosingSquare
+                                |> Maybe.andThen OrderPlanning.factoryDeploymentSquares
+                                |> Maybe.andThen List.head
+                    in
+                    case ( choosingSquare, firstSquare ) of
+                        ( Just planning, Just square ) ->
+                            ( model
+                                |> setMenu MenuClosed
+                                |> mapPlanning (always planning)
+                                |> centerFactory position
+                                |> resetMobileTab (selectedUnitId model)
+                            , E.focus
+                                { htmlId = Battlefield.tileHtmlId square }
+                                FocusCompleted
+                            )
+
+                        _ ->
+                            E.withOut model
+
+                Nothing ->
+                    E.withOut model
+
+        FactoryDialog.RevokeDeploymentClicked id ->
+            case QueuedUnit.findReady position id model.factory.units of
+                Just _ ->
+                    editPlan (Plan.revokeDeployment id) focusFactoryDialogBalance
+
+                Nothing ->
+                    E.withOut model
+
+
 update : LobbyId -> Msg -> Model -> ( Model, Eff Msg )
 update lobbyId msg model =
     case msg of
+        InspectedFactoryClicked position ->
+            if canOpenFactory position model then
+                E.withOut (openFactory position model)
+
+            else
+                E.withOut model
+
+        FactoryMsg factoryMsg ->
+            case model.menu of
+                FactoryOpen position focus ->
+                    handleFactoryDialogMsg position focus factoryMsg model
+
+                _ ->
+                    E.withOut model
+
         CombatEnterPressed ->
             model
                 |> setCombatEnterHeld (not (hasDialog model))
@@ -3098,90 +3657,8 @@ update lobbyId msg model =
         ChatMsg chatMsg ->
             handleChatMsg lobbyId chatMsg model
 
-        ChatPollElapsed _ ->
-            pollChat lobbyId model
-
-        ChatPollReceived result ->
-            handleSessionResponse model
-                result
-                (always (receiveChatPoll model))
-
-        ChatSendReceived submission result ->
-            handleSessionResponse model
-                result
-                (always (receiveChatSend submission model))
-
-        ChatScrollCompleted result ->
-            case result of
-                Err error ->
-                    let
-                        shouldReportError : Bool
-                        shouldReportError =
-                            chatHistoryVisible (fullChatHistory model) model.chat
-                                && not model.shared.devPanelOpen
-                    in
-                    if shouldReportError then
-                        model
-                            |> mapShared
-                                (Shared.addError
-                                    (Just (Error.ElementScrollFailed error))
-                                )
-                            |> E.withOut
-
-                    else
-                        model
-                            |> E.withOut
-
-                Ok () ->
-                    model
-                        |> E.withOut
-
-        ChatOverlayExpired version ->
-            if showTurnIntroduction model then
-                model
-                    |> E.withOut
-
-            else
-                model
-                    |> mapChat (Chat.expire version)
-                    |> E.withOut
-
         FeedbackMsg feedbackMsg ->
-            case feedbackMsg of
-                FeedbackView.TextChanged text ->
-                    model
-                        |> mapFeedback (Feedback.edit text)
-                        |> E.withOut
-
-                FeedbackView.CloseClicked ->
-                    let
-                        focusHtmlId : String
-                        focusHtmlId =
-                            if showTurnIntroduction model then
-                                TurnIntroduction.feedbackButtonHtmlId
-
-                            else
-                                GameMenu.buttonHtmlId
-                    in
-                    ( model |> setMenu MenuClosed
-                    , E.focus { htmlId = focusHtmlId } FocusCompleted
-                    )
-
-                FeedbackView.SubmitClicked ->
-                    let
-                        ( id, seed ) =
-                            Random.step Feedback.requestId model.shared.seed
-                    in
-                    case Feedback.beginSubmission id model.feedback of
-                        Just pending ->
-                            ( model
-                                |> mapShared (Shared.setSeed seed)
-                                |> setFeedback pending
-                            , E.request (FeedbackResponseReceived id) (Feedback.request pending)
-                            )
-
-                        Nothing ->
-                            ( model, E.none )
+            handleFeedbackMsg feedbackMsg model
 
         FeedbackResponseReceived id response ->
             model
@@ -3200,7 +3677,9 @@ update lobbyId msg model =
                     model
                         |> mapShared
                             (Shared.addError
-                                (Just (Error.PlanningErrorReportFailed (ApiRequest.errorMessage error)))
+                                (Error.PlanningErrorReportFailed
+                                    (ApiRequest.errorMessage error)
+                                )
                             )
                         |> E.withOut
 
@@ -3250,8 +3729,25 @@ update lobbyId msg model =
                 (receiveResignation lobbyId model)
 
         BattlefieldMsg boardMsg ->
-            handleBattlefieldMsg boardMsg model
-                |> E.withOut
+            let
+                next : Model
+                next =
+                    handleBattlefieldMsg boardMsg model
+
+                choseDeploymentSquare : Bool
+                choseDeploymentSquare =
+                    (factoryDeploymentSquares model /= Nothing)
+                        && (factoryOrderUnit next /= Nothing)
+            in
+            if choseDeploymentSquare then
+                ( next
+                , E.focus
+                    { htmlId = OrderMenu.optionHtmlId (UnitOrder.OrderOption UnitOrder.Move) }
+                    FocusCompleted
+                )
+
+            else
+                E.withOut next
 
         CameraReturnFinished ->
             model
@@ -3292,7 +3788,7 @@ update lobbyId msg model =
                     model
                         |> mapShared
                             (Shared.addError
-                                (Just (Error.BattlefieldMeasurementFailed error))
+                                (Error.BattlefieldMeasurementFailed error)
                             )
                         |> E.withOut
 
@@ -3327,7 +3823,7 @@ update lobbyId msg model =
                         model
                             |> mapShared
                                 (Shared.addError
-                                    (Just (Error.BattlefieldMeasurementFailed error))
+                                    (Error.BattlefieldMeasurementFailed error)
                                 )
                             |> E.withOut
 
@@ -3356,7 +3852,7 @@ update lobbyId msg model =
                         model
                             |> mapShared
                                 (Shared.addError
-                                    (Just (Error.BattlefieldMeasurementFailed error))
+                                    (Error.BattlefieldMeasurementFailed error)
                                 )
                             |> E.withOut
 
@@ -3588,8 +4084,14 @@ update lobbyId msg model =
                 |> E.withOut
 
         CancelOrderClicked ->
-            cancelPlanningInteraction model
-                |> E.withOut
+            if orderingFactoryDeployment model then
+                model
+                    |> cancelFactoryDeployment
+                    |> E.withOut
+
+            else
+                cancelPlanningInteraction model
+                    |> E.withOut
 
         ClearMoveClicked ->
             model
@@ -3602,9 +4104,15 @@ update lobbyId msg model =
                 |> E.withOut
 
         InspectorCloseClicked ->
-            model
-                |> clearSelection
-                |> E.withOut
+            if orderingFactoryDeployment model then
+                model
+                    |> cancelFactoryDeployment
+                    |> E.withOut
+
+            else
+                model
+                    |> clearSelection
+                    |> E.withOut
 
         MobileTabClicked tab ->
             { model | mobileTab = tab }
@@ -3634,9 +4142,14 @@ update lobbyId msg model =
             if model.inspectionHelp /= Nothing then
                 dismissInspectionHelp model
 
-            else if (model.menu /= MenuClosed) || showTurnIntroduction model then
+            else if (model.menu /= MenuClosed) || showTurnIntroduction model || orderGuideOpen model then
                 model
                     |> dismissDialog
+
+            else if orderingFactoryDeployment model then
+                model
+                    |> cancelFactoryDeployment
+                    |> E.withOut
 
             else if planningLocked model then
                 model
@@ -3674,8 +4187,8 @@ update lobbyId msg model =
                     |> dismissDialog
 
         SubmissionCancelled ->
-            case model.currentTurn.phase of
-                TurnLifecycle.Planning (OrderPlanning.ConfirmingSubmission _) ->
+            case TurnLifecycle.planning model.currentTurn.phase of
+                Just (OrderPlanning.ConfirmingSubmission _) ->
                     dismissDialog model
 
                 _ ->
@@ -3750,7 +4263,7 @@ update lobbyId msg model =
                     if UnitDeath.dialogHtmlId loss == htmlId then
                         model
                             |> mapShared
-                                (Shared.addError
+                                (Shared.maybeAddError
                                     (PlaybackPresentation.lossError (Matchup.players model.matchup) (Just loss))
                                 )
                             |> E.withOut
@@ -4234,12 +4747,75 @@ handleCombatTheaterMsg panelMsg model =
                 |> E.withOut
 
 
-handleChatMsg : LobbyId -> ChatView.Msg -> Model -> ( Model, Eff Msg )
+handleChatMsg :
+    LobbyId
+    -> GameChat.Msg
+    -> Model
+    -> ( Model, Eff Msg )
 handleChatMsg lobbyId msg model =
     case msg of
-        ChatView.OpenPressed ->
+        GameChat.ViewEvent chatMsg ->
+            handleChatViewMsg lobbyId chatMsg model
+
+        GameChat.OpenShortcutPressed ->
             openChat model
 
+        GameChat.PollElapsed _ ->
+            pollChat lobbyId model
+
+        GameChat.PollReceived result ->
+            handleSessionResponse model
+                result
+                (always (receiveChatPoll model))
+
+        GameChat.SendReceived submission result ->
+            handleSessionResponse model
+                result
+                (always (receiveChatSend submission model))
+
+        GameChat.ScrollCompleted result ->
+            case result of
+                Err error ->
+                    let
+                        shouldReportError : Bool
+                        shouldReportError =
+                            chatHistoryVisible (fullChatHistory model) model.chat
+                                && not model.shared.devPanelOpen
+                    in
+                    if shouldReportError then
+                        model
+                            |> mapShared
+                                (Shared.addError
+                                    (Error.ElementScrollFailed error)
+                                )
+                            |> E.withOut
+
+                    else
+                        model
+                            |> E.withOut
+
+                Ok () ->
+                    model
+                        |> E.withOut
+
+        GameChat.OverlayExpired version ->
+            if showTurnIntroduction model then
+                model
+                    |> E.withOut
+
+            else
+                model
+                    |> mapChat (Chat.expire version)
+                    |> E.withOut
+
+
+handleChatViewMsg :
+    LobbyId
+    -> ChatView.Msg
+    -> Model
+    -> ( Model, Eff Msg )
+handleChatViewMsg lobbyId msg model =
+    case msg of
         ChatView.CloseClicked ->
             ( model
                 |> mapChat Chat.close
@@ -4311,6 +4887,52 @@ handleChatMsg lobbyId msg model =
                 |> mapChat Chat.dismissErrors
             , E.focus { htmlId = focusHtmlId } FocusCompleted
             )
+
+
+handleFeedbackMsg :
+    FeedbackView.Msg
+    -> Model
+    -> ( Model, Eff Msg )
+handleFeedbackMsg feedbackMsg model =
+    case feedbackMsg of
+        FeedbackView.TextChanged text ->
+            model
+                |> mapFeedback (Feedback.edit text)
+                |> E.withOut
+
+        FeedbackView.CloseClicked ->
+            let
+                focusHtmlId : String
+                focusHtmlId =
+                    if showTurnIntroduction model then
+                        TurnIntroduction.feedbackButtonHtmlId
+
+                    else
+                        GameMenu.buttonHtmlId
+            in
+            ( model |> setMenu MenuClosed
+            , E.focus { htmlId = focusHtmlId } FocusCompleted
+            )
+
+        FeedbackView.SubmitClicked ->
+            let
+                ( id, seed ) =
+                    Random.step
+                        Feedback.requestId
+                        model.shared.seed
+            in
+            case Feedback.beginSubmission id model.feedback of
+                Just pending ->
+                    ( model
+                        |> mapShared (Shared.setSeed seed)
+                        |> setFeedback pending
+                    , E.request
+                        (FeedbackResponseReceived id)
+                        (Feedback.request pending)
+                    )
+
+                Nothing ->
+                    ( model, E.none )
 
 
 canNavigateFromMainMenu : Model -> Bool
@@ -4683,35 +5305,23 @@ recordPlayerActivity lobbyId model =
 isUserInteraction : Msg -> Bool
 isUserInteraction msg =
     case msg of
+        InspectedFactoryClicked _ ->
+            True
+
+        FactoryMsg FactoryDialog.Opened ->
+            False
+
+        FactoryMsg _ ->
+            True
+
         StillHereClicked ->
             True
 
         FeedbackMsg _ ->
             True
 
-        ChatMsg ChatView.OpenPressed ->
-            True
-
-        ChatMsg ChatView.CloseClicked ->
-            True
-
-        ChatMsg (ChatView.TextChanged _) ->
-            True
-
-        ChatMsg ChatView.HistoryClicked ->
-            True
-
-        ChatMsg ChatView.SendPressed ->
-            True
-
-        ChatMsg ChatView.RetrySendPressed ->
-            True
-
-        ChatMsg ChatView.RetryUpdatesPressed ->
-            True
-
-        ChatMsg ChatView.DismissErrorClicked ->
-            True
+        ChatMsg chatMsg ->
+            GameChat.isUserInteraction chatMsg
 
         BattlefieldMsg battlefieldMsg ->
             battlefieldMsgCountsAsInteraction battlefieldMsg
@@ -5018,6 +5628,20 @@ Clicks ignored after panning also stay silent.
 playAudio : Msg -> Model -> Audio.Event
 playAudio msg model =
     case msg of
+        InspectedFactoryClicked _ ->
+            Audio.affirm
+
+        FactoryMsg factoryMsg ->
+            case factoryMsg of
+                FactoryDialog.Opened ->
+                    Audio.none
+
+                FactoryDialog.Closed ->
+                    Audio.cancel
+
+                _ ->
+                    Audio.affirm
+
         CombatEnterPressed ->
             Audio.none
 
@@ -5040,21 +5664,6 @@ playAudio msg model =
             Audio.none
 
         ChatMsg _ ->
-            Audio.none
-
-        ChatPollElapsed _ ->
-            Audio.none
-
-        ChatPollReceived _ ->
-            Audio.none
-
-        ChatSendReceived _ _ ->
-            Audio.none
-
-        ChatScrollCompleted _ ->
-            Audio.none
-
-        ChatOverlayExpired _ ->
             Audio.none
 
         BattlefieldSizeReceived _ ->
@@ -5624,6 +6233,12 @@ stopPlaybackAudio model =
 track : Msg -> Analytics.Event
 track msg =
     case msg of
+        InspectedFactoryClicked _ ->
+            Analytics.none
+
+        FactoryMsg _ ->
+            Analytics.none
+
         StillHereClicked ->
             Analytics.none
 
@@ -5658,21 +6273,6 @@ track msg =
             Analytics.none
 
         ChatMsg _ ->
-            Analytics.none
-
-        ChatPollElapsed _ ->
-            Analytics.none
-
-        ChatPollReceived _ ->
-            Analytics.none
-
-        ChatSendReceived _ _ ->
-            Analytics.none
-
-        ChatOverlayExpired _ ->
-            Analytics.none
-
-        ChatScrollCompleted _ ->
             Analytics.none
 
         CombatEnterPressed ->
@@ -5904,7 +6504,7 @@ view model =
             else
                 desktopView model
     in
-    ChatView.overlay model.chat.recent :: workspace
+    GameChat.overlay model.chat :: workspace
 
 
 armyStyle : Model -> Maybe { style : ArmyStyle, player : PlayerNumber }
@@ -5928,7 +6528,7 @@ battlefieldView model =
         args : Battlefield.Args
         args =
             { map = model.map
-            , units = model.units
+            , units = unitsWithActiveDeployment model
             , buildings = model.buildings
             , supplyCrates = model.supplyCrates
             , visibleTiles = model.visibleTiles
@@ -5988,13 +6588,62 @@ battlefieldPresentation model =
                     { orders = orders
                     , unloadRoutes = plannedUnloadRoutes model
                     , freightUnloads = plannedFreightUnloads model.units orders
+                    , factoryDeployments = plannedFactoryDeployments model
                     }
-                , interaction = battlefieldInteraction model
+                , interaction = unitBattlefieldInteraction model
                 }
 
 
-battlefieldInteraction : Model -> Battlefield.Interaction
-battlefieldInteraction model =
+plannedFactoryDeployments : Model -> List Battlefield.FactoryDeployment
+plannedFactoryDeployments model =
+    let
+        marker : Plan.Deployment -> Maybe Battlefield.FactoryDeployment
+        marker deployment =
+            factoryDeploymentUnit model deployment
+                |> Maybe.map
+                    (\unit ->
+                        { unit = unit
+                        , path = deployment.path
+                        , attackDirection = deployment.attackDirection
+                        }
+                    )
+    in
+    shownFactoryPlan model |> Plan.deployments |> List.filterMap marker
+
+
+factoryDeploymentUnit : Model -> Plan.Deployment -> Maybe Unit
+factoryDeploymentUnit model deployment =
+    let
+        preview : QueuedUnit -> Maybe Unit
+        preview queued =
+            Factory.previewUnit
+                (ownPlayerNumber model)
+                model.unitStats
+                queued
+                |> Maybe.map
+                    (Factory.deployPreview queued.factory deployment.destination)
+    in
+    model.factory.units
+        |> ListUtil.find (\unit -> unit.id == deployment.unitId)
+        |> Maybe.andThen preview
+
+
+unitBattlefieldInteraction : Model -> Battlefield.Interaction
+unitBattlefieldInteraction model =
+    case factoryDeploymentSquares model of
+        Just squares ->
+            Battlefield.ChoosingDestination
+                { options = List.map Movement.start squares
+                , purpose = Battlefield.FactoryDeploymentSquare
+                , path = []
+                }
+
+        Nothing ->
+            orderBattlefieldInteraction model
+
+
+orderBattlefieldInteraction : Model -> Battlefield.Interaction
+orderBattlefieldInteraction model =
     case unloadPlanning model.currentTurn.phase of
         Just unloading ->
             let
@@ -6099,13 +6748,22 @@ viewControls zoom =
         |> H.map BattlefieldMsg
 
 
-visibleCash : Model -> Maybe Purse.Status
-visibleCash model =
-    if playback model == Nothing then
-        model.cash
+visibleFinances : Model -> Maybe Finances.Status
+visibleFinances model =
+    let
+        balance : Maybe Purse
+        balance =
+            if playback model == Nothing then
+                Just model.finances.balance
 
-    else
-        Nothing
+            else
+                Nothing
+    in
+    Finances.estimatedCityIncome
+        (ownPlayerNumber model)
+        model.buildings
+        model.finances
+        |> Maybe.map (Finances.Status balance)
 
 
 desktopView : Model -> List (Html Msg)
@@ -6121,13 +6779,13 @@ desktopView model =
                 { enabled = canOpenDialog model
                 , turnNumber = displayedTurnNumber model
                 , matchup = model.matchup
-                , cash = visibleCash model
+                , finances = visibleFinances model
                 , mobile = False
                 }
                 |> H.map GameMenuMsg
                 |> Just
         , controls = turnPanel model
-        , notification = requestErrorCard model
+        , notification = battlefieldNotification model
         , inspection = selectionView Layout.Desktop model
         , hasSelection = currentSelection model /= Nothing
         , onCloseInspection = InspectorCloseClicked
@@ -6148,9 +6806,9 @@ desktopView model =
 mobileView : Model -> List (Html Msg)
 mobileView model =
     let
-        cash : Maybe Purse.Status
-        cash =
-            visibleCash model
+        finances : Maybe Finances.Status
+        finances =
+            visibleFinances model
 
         close : Button Msg
         close =
@@ -6182,14 +6840,14 @@ mobileView model =
                         { enabled = canOpenDialog model
                         , turnNumber = displayedTurnNumber model
                         , matchup = model.matchup
-                        , cash = cash
+                        , finances = finances
                         , mobile = True
                         }
                         |> H.map GameMenuMsg
                 , submit =
                     TurnControls.headerSubmit activity (turnSubmitLabel model)
                         |> H.map TurnControlsMsg
-                , cashVisible = cash /= Nothing
+                , financesVisible = finances /= Nothing
                 }
         , battlefield = battlefieldView model
         , hasSelection = currentSelection model /= Nothing
@@ -6200,7 +6858,7 @@ mobileView model =
             close
                 |> Button.fullWidth
                 |> Button.toHtml
-        , notification = requestErrorCard model
+        , notification = battlefieldNotification model
         , focus =
             { loss = unitLoss model /= Nothing
             , combat = combatEncounter model /= Nothing
@@ -6322,7 +6980,7 @@ mobileOrdersPanel model =
             H.div
                 [ A.css [ S.col, S.g2 ] ]
                 [ title
-                , OrderMenu.embedded model.buildings model.map unit
+                , OrderMenu.embedded model.buildings model.map (orderMenuChoices model unit)
                     |> H.map OrderMenuMsg
                 ]
 
@@ -6533,7 +7191,7 @@ unitThumbnail use unit =
             , S.shrink0
             ]
         ]
-        [ UnitSprite.toSvg 0 unit ]
+        [ UnitSprite.toSvg 0 (UnitSprite.appearance unit) ]
 
 
 orderMenu : Model -> Html Msg
@@ -6557,7 +7215,7 @@ orderMenu model =
                         model.map
                         (BattlefieldNavigation.camera model.navigation)
                         position
-                        unit
+                        (orderMenuChoices model unit)
                         |> H.map OrderMenuMsg
 
                 Nothing ->
@@ -6621,6 +7279,23 @@ battlefieldSelectionView layout model =
         unitContent : Unit -> { unit : Unit, content : List (Html Msg) }
         unitContent unit =
             let
+                factoryAction : List (Html Msg)
+                factoryAction =
+                    case Unit.mapPosition unit of
+                        Just factoryPosition ->
+                            if canOpenFactory factoryPosition model then
+                                [ Button.secondary
+                                    "open factory"
+                                    (InspectedFactoryClicked factoryPosition)
+                                    |> Button.toHtml
+                                ]
+
+                            else
+                                []
+
+                        Nothing ->
+                            []
+
                 actions : List (Html Msg)
                 actions =
                     if Maybe.map .id (selectedUnit model) == Just unit.id then
@@ -6682,6 +7357,7 @@ battlefieldSelectionView layout model =
                         unit
                     ]
                         ++ actions
+                        ++ factoryAction
             in
             { unit = unit, content = content }
 
@@ -6729,7 +7405,12 @@ movementView model =
                         ]
 
                     else if planningLocked model then
-                        []
+                        case model.currentTurn.phase of
+                            TurnLifecycle.WaitingForOpponent _ ->
+                                unitOrderView model unit
+
+                            _ ->
+                                []
 
                     else if isChoosingUnload model then
                         []
@@ -6764,7 +7445,7 @@ movementView model =
             if destinationFeedback model == DestinationUnavailable then
                 [ H.p
                     [ Aria.role Aria.Status ]
-                    [ H.text "that square cannot be a destination within this unit’s movement budget." ]
+                    [ H.text "that square is unavailable as a destination." ]
                 ]
 
             else
@@ -7703,24 +8384,12 @@ depotLoadingDialog model id source =
 
 chatDialog : Model -> () -> Maybe (Dialog Msg)
 chatDialog model _ =
-    case model.chat.panel of
-        Chat.Composing composer ->
-            let
-                chat : Dialog ChatView.Msg
-                chat =
-                    if not (sessionIsAvailable model) then
-                        ChatView.readOnlyDialog model.chat
-
-                    else
-                        ChatView.dialog
-                            { mobile = isMobileView model }
-                            model.chat
-                            composer
-            in
-            Just (Dialog.map ChatMsg chat)
-
-        _ ->
-            Nothing
+    GameChat.dialog
+        { mobile = isMobileView model
+        , sessionAvailable = sessionIsAvailable model
+        }
+        model.chat
+        |> Maybe.map (Dialog.map ChatMsg)
 
 
 {-| Dialogs derive from the rotation notice, inactivity warnings, the welcome briefing, chat, inspector help, the game menu, order guide, turn introduction, playback loss, or the active planning workflow.
@@ -7883,6 +8552,15 @@ gameMenuDialog model _ =
         MobileOrdersHelp ->
             Just (OrderGuide.dialog (GameMenuMsg GameMenu.CloseClicked))
 
+        FactoryOpen position _ ->
+            if gameInProgress model && Factory.owns (ownPlayerNumber model) model.buildings position then
+                FactoryDialog.dialog (factoryDetails position model)
+                    |> Dialog.map FactoryMsg
+                    |> Just
+
+            else
+                Nothing
+
         MenuClosed ->
             Nothing
 
@@ -7936,7 +8614,7 @@ turnAnnouncement model =
     in
     case model.currentTurn.outcome of
         Just (GameOutcome.Victory winner) ->
-            victory "the opposing army has no surviving combat units" winner
+            victory "the opposing army can no longer field combat units" winner
 
         Just (GameOutcome.Resignation winner) ->
             victory "the game ended by surrender" winner
@@ -7964,7 +8642,7 @@ turnAnnouncement model =
         Just GameOutcome.Draw ->
             TurnIntroduction.conclusion
                 { headline = "draw"
-                , caption = "neither army has surviving combat units"
+                , caption = "neither army can field combat units"
                 , previousTurn = model.currentTurn.resolution
                 , showMatchMaking = showMatchMaking
                 }
@@ -7997,27 +8675,80 @@ lossDialog model _ =
 
 planningDialog : Model -> () -> Maybe (Dialog Msg)
 planningDialog model _ =
-    case model.currentTurn.phase of
-        TurnLifecycle.Planning (OrderPlanning.ConfirmingSubmission _) ->
+    case TurnLifecycle.planning model.currentTurn.phase of
+        Just (OrderPlanning.ConfirmingSubmission _) ->
             Just (submissionWarning model)
 
-        TurnLifecycle.Planning (OrderPlanning.ChoosingPassengers choice) ->
+        Just (OrderPlanning.ChoosingPassengers choice) ->
             Just (unloadChecklist model choice)
 
-        TurnLifecycle.Planning ((OrderPlanning.ChoosingDismountedInfantry _ _) as planning) ->
+        Just ((OrderPlanning.ChoosingDismountedInfantry _ _) as planning) ->
             Just
                 (OrderPlanning.dismountedInfantryChoices model.units planning
                     |> dismountedInfantryDialog
                 )
 
-        TurnLifecycle.Planning (OrderPlanning.ChoosingCrates id source _) ->
+        Just (OrderPlanning.ChoosingCrates id source _) ->
             Just (depotLoadingDialog model id source)
 
-        TurnLifecycle.Planning (OrderPlanning.ChoosingGroundFreight _ freight _) ->
+        Just (OrderPlanning.ChoosingGroundFreight _ freight _) ->
             Just (groundPickupDialog freight)
 
         _ ->
             Nothing
+
+
+factoryDetails : Coordinate -> Model -> FactoryDialog.Details
+factoryDetails position model =
+    let
+        plan : Plan
+        plan =
+            shownFactoryPlan model
+
+        units : List QueuedUnit
+        units =
+            List.filter (QueuedUnit.atFactory position) model.factory.units
+
+        purchases : List ( Int, Plan.Purchase )
+        purchases =
+            Plan.purchases plan
+                |> List.indexedMap Tuple.pair
+                |> List.filter (\( _, purchase ) -> purchase.factory == position)
+
+        deploymentRow : QueuedUnit -> FactoryDialog.DeploymentRow
+        deploymentRow unit =
+            let
+                square : Maybe String
+                square =
+                    Plan.deploymentFor unit.id plan
+                        |> Maybe.map describeSquare
+
+                describeSquare : Plan.Deployment -> String
+                describeSquare deployment =
+                    case Direction.between position deployment.destination of
+                        Just direction ->
+                            Direction.label direction ++ " square"
+
+                        Nothing ->
+                            "factory square"
+            in
+            { unit = unit
+            , square = square
+            , canDeploy = not (List.isEmpty (Factory.deploymentSquares (factoryExitContext model) unit))
+            }
+
+        ( ready, building ) =
+            List.partition QueuedUnit.isReady units
+    in
+    { player = ownPlayerNumber model
+    , cash = factoryAvailableCash model
+    , buildTurns = model.factory.buildTurns
+    , catalog = model.factory.catalog
+    , building = building
+    , purchases = purchases
+    , ready = List.map deploymentRow ready
+    , editable = not (planningLocked model)
+    }
 
 
 submissionWarning : Model -> Dialog Msg
@@ -8188,6 +8919,33 @@ turnSubmit activity submitLabel =
         |> H.map TurnControlsMsg
 
 
+battlefieldNotification : Model -> Maybe (Html Msg)
+battlefieldNotification model =
+    case factoryDeploymentSquares model of
+        Just _ ->
+            Just (factoryDeploymentPrompt (requestErrorCard model))
+
+        Nothing ->
+            requestErrorCard model
+
+
+factoryDeploymentPrompt : Maybe (Html Msg) -> Html Msg
+factoryDeploymentPrompt requestError =
+    H.div
+        [ A.css [ S.col, S.g2 ] ]
+        [ Maybe.withDefault (H.text "") requestError
+        , H.div
+            [ A.css [ S.row, S.itemsCenter, S.g2, S.p2, S.bgGray1, S.outdent ]
+            ]
+            [ H.span
+                [ Aria.role Aria.Status ]
+                [ H.text "choose a deployment square" ]
+            , Button.secondary "cancel" CancelOrderClicked
+                |> Button.toHtml
+            ]
+        ]
+
+
 requestErrorCard : Model -> Maybe (Html Msg)
 requestErrorCard model =
     let
@@ -8237,11 +8995,8 @@ requestErrorCard model =
             Just notification
 
         Nothing ->
-            if Chat.isOpen model.chat then
-                Nothing
-
-            else
-                ChatView.notification model.chat |> Maybe.map (H.map ChatMsg)
+            GameChat.notification model.chat
+                |> Maybe.map (H.map ChatMsg)
 
 
 
@@ -8257,7 +9012,7 @@ keyCommands model =
         orderShortcuts =
             case orderMenuUnit model of
                 Just unit ->
-                    OrderMenu.keyCommands model.map model.buildings unit
+                    OrderMenu.keyCommands model.map model.buildings (orderMenuChoices model unit)
                         |> KeyCmd.map OrderMenuMsg
 
                 Nothing ->
@@ -8318,11 +9073,21 @@ keyCommands model =
 
         unitSelection : KeyCmd Msg
         unitSelection =
-            if hasDialog model || planningLocked model then
+            if hasDialog model || planningLocked model || orderingFactoryDeployment model then
                 KeyCmd.none
 
             else
                 KeyCmd.period NextUnorderedUnitKeyPressed
+
+        chatShortcut : KeyCmd Msg
+        chatShortcut =
+            if canOpenDialog model then
+                KeyCmd.c (ChatMsg GameChat.OpenShortcutPressed)
+                    |> KeyCmd.firstPress
+                    |> KeyCmd.outsideTextEntry
+
+            else
+                KeyCmd.none
     in
     if hasDialog model || combatEncounter model /= Nothing then
         KeyCmd.none
@@ -8334,6 +9099,7 @@ keyCommands model =
             , camera
             , unitSelection
             , submission
+            , chatShortcut
             , KeyCmd.batch navigation
             ]
 
@@ -8345,15 +9111,6 @@ panNavigation _ =
     , KeyCmd.upGamerKeys PanUpKeyPressed
     , KeyCmd.downGamerKeys PanDownKeyPressed
     ]
-
-
-chatShortcut : Model -> Sub Msg
-chatShortcut model =
-    if canOpenDialog model && not model.shared.devPanelOpen then
-        Browser.Events.onKeyDown (Decode.map ChatMsg ChatView.openKeyDecoder)
-
-    else
-        Sub.none
 
 
 {-| Only a press begun outside a dialog may advance combat on release.
@@ -8410,10 +9167,9 @@ subscriptions model =
     in
     Sub.batch
         [ ScreenSize.subscription WindowResized
-        , chatShortcut model
+        , Sub.map ChatMsg GameChat.subscriptions
         , combatEnterShortcut model
         , reportTicks
-        , Time.every 1000 ChatPollElapsed
         , Time.every AnimationFrame.intervalMs AnimationTimerElapsed
         , CurrentTurn.subscriptions
             (model.battlefieldViewport /= Nothing)

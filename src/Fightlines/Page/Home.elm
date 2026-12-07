@@ -311,7 +311,7 @@ update msg model =
 
                 Err error ->
                     model
-                        |> setShared (Shared.addError (Just (Error.ElementFocusFailed error)) model.shared)
+                        |> setShared (Shared.addError (Error.ElementFocusFailed error) model.shared)
                         |> E.withOut
 
         SceneCycleCompleted scene ->

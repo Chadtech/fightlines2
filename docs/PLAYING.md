@@ -313,10 +313,11 @@ starting square. Your unit can enter if the enemy vacates the square in time.
 If the enemy is still there when your unit tries to enter, both units stop.
 Allied squares can be destinations when the occupant has a saved move away
 or when loading a compatible truck. Plan the allied departure first. Revoking
-that departure also revokes routes depending on its freed square. A saved move
-reserves its destination. Eligible passengers may share a truck’s planned
-destination while it has cargo room. Changing or clearing the move frees the
-square. Routes can pass through reserved destinations. Depots are passable.
+that departure also revokes moves and factory deployments that depend on its
+freed square. A saved move reserves its destination. Eligible passengers may
+share a truck’s planned destination while it has cargo room. Changing or
+clearing the move frees the square. Routes can pass through reserved
+destinations. Depots are passable.
 The selection panel shows the selected unit's illustration, name, and player,
 with expandable unit and gauge explanations. Every unit starts with 16/16 hit points, supplied by the server. Combat damage uses weapon matchup, health, readiness, facing, cover, and ambush advantage; see [combat_factors.md](../combat_factors.md). Healing is not implemented yet.
 
@@ -369,8 +370,10 @@ passengers, carried supply crates or fuel drums, and **proceed without unloading
 Canceling the checklist or leaving unload-square selection cancels the whole truck
 move and any chosen exits. Proceeding without unloading keeps the move. Select cargo
 that can all be placed, then choose adjacent squares around the truck's planned
-destination. Passengers require free squares; crates may share with allied units. The truck moves first; unloading uses
-the passenger's normal terrain and supply costs. Both passengers may unload
+destination. Passengers require free squares. Passenger unloads and factory
+deployments reserve their squares for whichever order is saved first. Crates
+may share with allied units. The truck moves first. Unloading uses the
+passenger's normal terrain and supply costs. Both passengers may unload
 onto different squares in the same turn. Blocked truck moves or occupied exits
 leave the affected passengers aboard. An exit occupied by a concealed enemy can
 be submitted; if the enemy remains there at resolution, the passenger stays aboard
@@ -568,9 +571,9 @@ hold position. Choose **keep planning**
 or **submit anyway**. Check **skip this dialog** to remember the preference in this
 browser; future submissions let unassigned units hold without showing the warning.
 Checking the box still leaves the current turn waiting for **submit anyway**.
-Submission locks your orders, and that
-waiting state survives refresh. Once both players submit, the server moves the
-units and advances the turn. Units advance by whole squares on a shared timeline:
+Submission locks your orders. The waiting screen shows the accepted plan even
+after refresh. Once both players submit, factory reinforcements deploy and the
+server moves the units. Units advance by whole squares on a shared timeline:
 arrival time is accumulated terrain movement cost divided by the unit's full
 movement allowance. Tanks can catch infantry; choosing a shorter route or having
 less fuel does not slow a unit down. Routes crossing at different times can miss.
@@ -596,8 +599,8 @@ when the server restarts.
 ## Ambush combat
 
 Infantry, tanks, and field guns can choose **ambush**, then point around the
-unit and click a direction, or press an arrow key / WASD. This saves a stationary,
-revocable order with its chosen facing; no separate rotation order is needed.
+unit and click a direction, or press an arrow key / WASD. This saves a
+stationary, revocable order with its chosen facing.
 Red dotted squares preview the firing area and remain visible for saved orders.
 Infantry cover the adjacent square directly ahead. Tanks cover the two squares
 straight ahead, requiring their own or allied sight of the target. Field guns cover
@@ -675,12 +678,14 @@ Hidden participants' actual formations never appear in the panels.
 Destroyed units are removed before the next planning turn;
 destroyed trucks also lose their passengers. Hidden shooters and targets are
 withheld from combat effects, and enemy resource gauges outside the combat card remain concealed.
-Victory is checked after each resolved turn, including combat, replenishment, and
-supply upkeep. A player loses when no living infantry, tanks, or field guns remain;
-embarked passengers count, but trucks alone do not. If both armies lose their last
-combat units in the same turn, the game is a draw. A large result card appears after
-playback, even when turn introductions are skipped. The finished battlefield stays
-available to inspect, and no further turns can be submitted.
+Victory is checked after each resolved turn. A side stays in the game while it
+has a living infantry unit, tank, or field gun, including embarked passengers.
+It can also stay in the game with a surviving factory that can deploy a combat
+unit. The unit can be in production, ready to deploy, or a future infantry
+purchase funded by cash or city income. If both sides lose the ability to field
+combat units in the same turn, the game is a draw. A large result card appears
+after playback, even when turn introductions are skipped. The finished
+battlefield stays available to inspect, and no further turns can be submitted.
 
 ## Attack move
 
@@ -807,20 +812,46 @@ the map editor's **buildings** group; depots use that group too.
 Each player starts with $0 cash. At the end of each resolved turn, every
 surviving city pays $1,000 to its owner. A city destroyed that turn pays no
 income. On maps with cities, the game header shows your cash and estimated
-income per turn. The new-turn report shows the amount you earned on the turn
-that just ended. A city's red or blue paint shows its starting owner, which
-stays the same throughout the game. Cities provide no supplies, fuel, or
-fortress protection.
+income per turn. During playback, the estimate updates when a city is destroyed
+on the battlefield, and the cash balance appears after playback ends. The
+new-turn report shows the amount you earned on the turn that just ended. A city's
+red or blue paint shows its starting owner, which stays the same throughout the
+game. Cities provide no automatic resupply, fuel, or fortress protection.
 
 Factories also keep their starting owner, shown by their red or blue walls.
-Place them with the **factory** brush in the map editor's **buildings** group.
+Click a surviving friendly factory to open its purchase, production, and deploy
+lists. Cash is shared across your factories. Each factory keeps its own units.
+Infantry cost $1,000, trucks $1,500, field guns $2,500, and tanks $4,000. A new
+purchase reserves cash immediately. Revoke it in the production list to free
+that cash before submitting the turn. All units take two turns to build.
+
+When a unit is ready, choose **deploy**, then select a highlighted square on
+the map. The factory square and its four orthogonal neighbors are eligible
+when free and passable. The unit appears on the chosen square with its order
+menu open. Choose **hold position** to deploy there, **move** to travel from
+there, or **attack move** for infantry and tanks. Saving the order reopens the
+factory dialog. Before submitting, you can revoke the deployment there or
+select the unit on the map and choose **revoke order**. The unit returns to its
+factory's deploy list, ready to deploy again.
+
+Reinforcements deploy with full resources before any units move. They start on
+the chosen square and move alongside the rest of the army. Their routes can end
+on an enemy's starting square, which they can enter if the enemy vacates it in
+time. They can be intercepted by enemy attack moves, spend movement resources
+along their route, and pay normal upkeep. If the deployment square is occupied
+at the start or both sides choose it, the unit stays ready at its factory. A
+destroyed factory loses its queued units and purchases.
+
+Place factories with the **factory** brush in the map editor's **buildings** group.
 
 Infantry already standing on a surviving building can choose **sabotage**, spending
 the whole turn and normal supply upkeep without moving or firing. If they survive
 combat, they destroy the building and any stock before loading or replenishment.
+Sabotaging a city of either side also refills that infantry unit's supplies to
+capacity before normal upkeep.
 Infantry cannot sabotage during a dismount. Destruction has no blast damage;
 tanks cannot sabotage. Destroyed buildings remain passable and inspectable.
-You can see the current condition of your cities even after destruction.
+You can see the current condition of your cities and factories even after destruction.
 Other buildings in fog show their last observed condition.
 
 Only on-board field guns can choose **indirect fire**. Select any tile within a

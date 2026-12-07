@@ -12,7 +12,6 @@ import Json.Decode as Decode exposing (Decoder)
 type UnitOrderKind
     = Hold
     | Move
-    | Rotate
     | AttackMove
     | Ambush
     | StandGround
@@ -23,7 +22,7 @@ type UnitOrderKind
 
 list : List UnitOrderKind
 list =
-    [ Hold, Move, Rotate, AttackMove, Ambush, StandGround, DigIn, Sabotage, IndirectFire ]
+    [ Hold, Move, AttackMove, Ambush, StandGround, DigIn, Sabotage, IndirectFire ]
 
 
 decoder : Decoder UnitOrderKind
@@ -37,9 +36,6 @@ decoder =
 
                     "MOVE" ->
                         Decode.succeed Move
-
-                    "ROTATE" ->
-                        Decode.succeed Rotate
 
                     "ATTACK_MOVE" ->
                         Decode.succeed AttackMove
@@ -74,9 +70,6 @@ toString enum____ =
 
         Move ->
             "MOVE"
-
-        Rotate ->
-            "ROTATE"
 
         AttackMove ->
             "ATTACK_MOVE"
@@ -116,9 +109,6 @@ fromString enumString____ =
 
         "MOVE" ->
             Just Move
-
-        "ROTATE" ->
-            Just Rotate
 
         "ATTACK_MOVE" ->
             Just AttackMove

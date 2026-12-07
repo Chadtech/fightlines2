@@ -1215,7 +1215,7 @@ update msg model =
 
                 Err error ->
                     ( model
-                        |> setShared (Shared.addError (Just (Error.ElementFocusFailed error)) model.shared)
+                        |> setShared (Shared.addError (Error.ElementFocusFailed error) model.shared)
                     , E.none
                     )
 
@@ -1266,7 +1266,7 @@ update msg model =
 
                 Err error ->
                     ( model
-                        |> setShared (Shared.addError (Just (Error.ElementFocusFailed error)) model.shared)
+                        |> setShared (Shared.addError (Error.ElementFocusFailed error) model.shared)
                     , E.none
                     )
 
@@ -1447,7 +1447,7 @@ update msg model =
 
                 Err error ->
                     (model
-                        |> setShared (Shared.addError (Just (Error.ElementFocusFailed error)) model.shared)
+                        |> setShared (Shared.addError (Error.ElementFocusFailed error) model.shared)
                     )
                         |> E.withOut
 
@@ -1586,7 +1586,7 @@ update msg model =
                     model
                         |> setShared
                             (Shared.addError
-                                (Just (Error.BattlefieldMeasurementFailed error))
+                                (Error.BattlefieldMeasurementFailed error)
                                 model.shared
                             )
                         |> E.withOut
@@ -2158,7 +2158,7 @@ idleStatus : Model -> String
 idleStatus model =
     case model.current.saved of
         Nothing ->
-            "new map draft · add starting units for both players, then save map"
+            "new map draft · give each player a combat unit or both a factory and a city"
 
         Just saved ->
             if model.current.draft /= saved then

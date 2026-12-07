@@ -1,5 +1,6 @@
 module Fightlines.View.OrderMenu exposing
-    ( Msg(..)
+    ( Choices
+    , Msg(..)
     , embedded
     , keyCommands
     , optionHtmlId
@@ -32,6 +33,12 @@ import View.InfoMarker as InfoMarker
 import View.Layout as Layout exposing (Layout)
 
 
+type alias Choices =
+    { unit : Unit
+    , orders : List Order
+    }
+
+
 type Msg
     = InfoClicked
     | CancelClicked
@@ -41,15 +48,15 @@ type Msg
     | ArrowedDownOrderMenu MenuOption
 
 
-keyCommands : Map -> List Building -> Unit -> KeyCmd Msg
-keyCommands map depots unit =
+keyCommands : Map -> List Building -> Choices -> KeyCmd Msg
+keyCommands map depots choices =
     let
         orderKey : Order -> KeyCmd Msg
         orderKey order =
-            KeyCmd.fromKeys [ Order.shortcut order ] (OrderPicked unit.id order)
+            KeyCmd.fromKeys [ Order.shortcut order ] (OrderPicked choices.unit.id order)
     in
-    Order.available depots unit
-        |> List.filter (Order.canUse map depots unit)
+    choices.orders
+        |> List.filter (Order.canUse map depots choices.unit)
         |> List.map orderKey
         |> KeyCmd.batch
 
@@ -60,9 +67,9 @@ toHtml :
     -> Map
     -> Camera
     -> Coordinate
-    -> Unit
+    -> Choices
     -> Html Msg
-toHtml projection depots map camera position unit =
+toHtml projection depots map camera position choices =
     Lazy.lazy7 ordersView
         projection
         depots
@@ -70,13 +77,13 @@ toHtml projection depots map camera position unit =
         camera.offset
         camera.zoom
         position
-        unit
+        choices
 
 
 {-| Order choices inside the mobile task rail, without a map anchor.
 -}
-embedded : List Building -> Map -> Unit -> Html Msg
-embedded depots map unit =
+embedded : List Building -> Map -> Choices -> Html Msg
+embedded depots map choices =
     H.section
         [ Aria.label "unit orders"
         , A.css
@@ -85,8 +92,8 @@ embedded depots map unit =
             ]
         ]
         (List.map
-            (orderButton Layout.Mobile map depots unit)
-            (Order.available depots unit)
+            (orderButton Layout.Mobile map depots choices.unit)
+            choices.orders
         )
 
 
@@ -97,9 +104,9 @@ ordersView :
     -> Point
     -> Float
     -> Coordinate
-    -> Unit
+    -> Choices
     -> Html Msg
-ordersView projection depots map offset zoom position unit =
+ordersView projection depots map offset zoom position choices =
     let
         camera : Camera
         camera =
@@ -154,10 +161,6 @@ ordersView projection depots map offset zoom position unit =
                 ++ " - "
                 ++ origin
                 ++ " - 100% - 0.5rem))"
-
-        orders : List Order
-        orders =
-            Order.available depots unit
     in
     H.section
         [ Aria.label "unit orders"
@@ -209,7 +212,7 @@ ordersView projection depots map offset zoom position unit =
                     ]
                 ]
             ]
-            (List.map (orderButton Layout.Desktop map depots unit) orders)
+            (List.map (orderButton Layout.Desktop map depots choices.unit) choices.orders)
         , cancelRow
         ]
 

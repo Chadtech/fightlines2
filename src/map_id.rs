@@ -66,7 +66,7 @@ impl MapId {
     }
 
     pub fn scenario(&self) -> Result<Scenario, MapError> {
-        self.definition()?.scenario()
+        self.definition()?.playable_scenario()
     }
 }
 
@@ -140,7 +140,7 @@ pub fn catalog_in(directory: &Path) -> Result<Vec<NamedMap>, MapError> {
     ids.into_iter()
         .map(|map_type| {
             let definition = map_type.definition_in(directory)?;
-            definition.scenario()?;
+            definition.playable_scenario()?;
             Ok(NamedMap {
                 map_type,
                 definition,

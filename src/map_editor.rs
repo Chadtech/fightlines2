@@ -260,7 +260,7 @@ fn write_map(
     let name = map_type.as_str();
     let definition = definition.definition()?;
     definition
-        .scenario()
+        .playable_scenario()
         .map_err(|error| format!("invalid map: {error}"))?;
     let json = serde_json::to_string_pretty(&definition).map_err(|error| {
         tracing::error!(event = "map_serialization_failed", map_id = map_type.as_str(), error = %error, "could not serialize map");
@@ -645,24 +645,36 @@ mod tests {
         .await;
         let valid = json!({
             "description": "creation fixture", "releaseStatus": "DRAFT", "width": 2, "height": 2,
-            "theme": "GREEN_FOREST", "features": [], "buildings": [],
-            "units": [
-                {"id": 1, "position": {"x": 0, "y": 0}, "playerNumber": "PLAYER1", "kind": "INFANTRY", "direction": "EAST"},
-                {"id": 2, "position": {"x": 1, "y": 1}, "playerNumber": "PLAYER2", "kind": "INFANTRY", "direction": "WEST"}
-            ]
+            "theme": "GREEN_FOREST", "features": [],
+            "buildings": [
+                {"position": {"x": 0, "y": 0}, "kind": "FACTORY", "owner": "PLAYER1"},
+                {"position": {"x": 0, "y": 1}, "kind": "CITY", "owner": "PLAYER1"},
+                {"position": {"x": 1, "y": 0}, "kind": "FACTORY", "owner": "PLAYER2"},
+                {"position": {"x": 1, "y": 1}, "kind": "CITY", "owner": "PLAYER2"}
+            ],
+            "units": []
         });
         let mut original = None;
         for attempt in [
             "remote",
             "origin",
-            "empty-forces",
+            "empty-start",
+            "missing-income",
             "invalid-name",
             "create",
             "duplicate",
         ] {
             let mut definition = valid.clone();
-            if attempt == "empty-forces" {
-                definition["units"] = json!([]);
+            if attempt == "empty-start" {
+                definition["buildings"] = json!([]);
+            }
+            if attempt == "missing-income" {
+                definition["buildings"]
+                    .as_array_mut()
+                    .ok_or("missing test map buildings")?
+                    .retain(|building| {
+                        !(building["kind"] == "CITY" && building["owner"] == "PLAYER2")
+                    });
             }
             if attempt == "duplicate" {
                 definition["description"] = json!("must not replace the original");
@@ -698,7 +710,7 @@ mod tests {
                 let saved = fs::read_to_string(&destination)?;
                 MapDefinition::parse(&saved)
                     .map_err(|error| error.to_string())?
-                    .scenario()
+                    .playable_scenario()
                     .map_err(|error| error.to_string())?;
                 let catalog = map_id::catalog_in(&directory).map_err(|error| error.to_string())?;
                 assert_eq!(catalog.len(), 1);

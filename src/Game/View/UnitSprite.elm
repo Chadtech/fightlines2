@@ -133,7 +133,7 @@ fieldGunPortrait team facingLeft =
         []
 
 
-toSvg : Int -> Unit -> Svg msg
+toSvg : Int -> Appearance -> Svg msg
 toSvg column unit =
     if unit.entrenchment == Entrenchment.Entrenched then
         Lazy.lazy2 entrenchedView unit.playerNumber (unit.spriteFacing == SpriteFacingEnum.Left)
@@ -158,7 +158,7 @@ battlefieldToSvg style column unit =
             draw path column unit.playerNumber unit.spriteFacing
 
         Nothing ->
-            toSvg column unit
+            toSvg column (appearance unit)
 
 
 truckPortraitToSvg : ArmyStyle -> Int -> Appearance -> Svg msg

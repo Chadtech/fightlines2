@@ -10,6 +10,7 @@ module Shared exposing
     , isMobileView
     , keyCommands
     , listeners
+    , maybeAddError
     , planningErrorDetails
     , setAudioMute
     , setAudioVolumes
@@ -30,13 +31,16 @@ import Effect as E exposing (Eff)
 import Error exposing (Error)
 import ErrorHistory
 import Features
+import Game.Coordinate exposing (Coordinate)
 import Game.DirectionPlanning as DirectionPlanning
+import Game.Factory as Factory
 import Game.IndirectFirePlanning as IndirectFirePlanning
 import Game.Movement as Movement
 import Game.OrderDependencies as OrderDependencies
 import Game.OrderPlanning as OrderPlanning
 import Game.PlannedTransport as PlannedTransport
 import Game.PlayerNumber as PlayerNumber
+import Game.Terrain as Terrain
 import Game.TurnPlayback as TurnPlayback
 import Game.UnitId as UnitId
 import Game.UnitKind as UnitKind
@@ -149,9 +153,9 @@ init now timeZone seed sessionId operatingSystem screenSize localStorage url key
                 , fragment = Nothing
             }
     }
-        |> addError muteError
-        |> addError volumesError
-        |> addError featuresError
+        |> maybeAddError muteError
+        |> maybeAddError volumesError
+        |> maybeAddError featuresError
 
 
 
@@ -207,8 +211,13 @@ setSeed seed model =
     { model | seed = seed }
 
 
-addError : Maybe Error -> Model -> Model
-addError maybeError model =
+addError : Error -> Model -> Model
+addError error =
+    maybeAddError (Just error)
+
+
+maybeAddError : Maybe Error -> Model -> Model
+maybeAddError maybeError model =
     { model | errors = ErrorHistory.add maybeError model.errors }
 
 
@@ -331,6 +340,24 @@ planningErrorDetails violation =
         OrderPlanning.PlanningUnitNotFound unitId ->
             "planning unit not found: " ++ UnitId.toString unitId
 
+        OrderPlanning.FactoryDeploymentUnitNotFound missing ->
+            "queued unit "
+                ++ UnitId.toString missing.unitId
+                ++ " not found for deployment at exit "
+                ++ coordinateLabel missing.exit
+                ++ " with destination "
+                ++ coordinateLabel missing.destination
+
+        OrderPlanning.FactoryDeploymentBlocked unit square ->
+            "factory deployment of "
+                ++ UnitKind.label unit.kind
+                ++ " "
+                ++ UnitId.toString unit.id
+                ++ " from "
+                ++ coordinateLabel unit.factory
+                ++ " blocked at "
+                ++ blockedDeploymentDetails square
+
         OrderPlanning.OrderPickedWithoutActiveMenu order ->
             "order picked without an active order menu: " ++ UnitOrder.label order
 
@@ -391,6 +418,66 @@ planningErrorDetails violation =
                     "indirect fire order unit not on map: " ++ UnitId.toString unitId
 
 
+blockedDeploymentDetails : OrderPlanning.BlockedDeploymentSquare -> String
+blockedDeploymentDetails square =
+    case square of
+        OrderPlanning.DeploymentExit position blocker ->
+            "exit " ++ coordinateLabel position ++ " because " ++ exitBlockerDetails blocker
+
+        OrderPlanning.DeploymentDestination position reservation ->
+            "destination " ++ coordinateLabel position ++ " because " ++ reservationDetails reservation
+
+
+exitBlockerDetails : Factory.ExitBlocker -> String
+exitBlockerDetails blocker =
+    case blocker of
+        Factory.ExitOutsideMap ->
+            "the square is outside the map"
+
+        Factory.ExitNotBesideFactory ->
+            "the square is neither on nor adjacent to the factory"
+
+        Factory.ExitOccupied unitId ->
+            "unit " ++ UnitId.toString unitId ++ " starts there"
+
+        Factory.ExitReserved reservation ->
+            reservationDetails reservation
+
+        Factory.ExitImpassable terrain ->
+            "the unit cannot deploy on " ++ Terrain.label terrain
+
+        Factory.ExitMovementRuleMissing ->
+            "the unit kind has no movement rule"
+
+
+reservationDetails : Factory.ReservationSource -> String
+reservationDetails reservation =
+    case reservation of
+        Factory.StationaryUnit unitId ->
+            "unit " ++ UnitId.toString unitId ++ " plans to stay there"
+
+        Factory.UnitArrival unitId ->
+            "unit " ++ UnitId.toString unitId ++ " plans to move there"
+
+        Factory.PassengerUnload unload ->
+            "truck "
+                ++ UnitId.toString unload.truckId
+                ++ " plans to unload passenger "
+                ++ UnitId.toString unload.passengerId
+                ++ " there"
+
+        Factory.FactoryExit unitId ->
+            "queued unit " ++ UnitId.toString unitId ++ " plans to deploy there"
+
+        Factory.FactoryDestination unitId ->
+            "queued unit " ++ UnitId.toString unitId ++ " plans to end its move there"
+
+
+coordinateLabel : Coordinate -> String
+coordinateLabel position =
+    "(" ++ String.fromInt position.x ++ ", " ++ String.fromInt position.y ++ ")"
+
+
 
 ----------------------------------------------------------------
 -- UPDATE --
@@ -435,7 +522,7 @@ update msg model =
                     )
 
                 Err error ->
-                    ( addError (Just (Error.ElementFocusFailed error)) model
+                    ( addError (Error.ElementFocusFailed error) model
                     , E.none
                     )
 
@@ -472,17 +559,17 @@ update msg model =
                 , audioMute = audioMute
                 , audioVolumes = audioVolumes
               }
-                |> addError muteError
-                |> addError volumesError
-                |> addError featuresError
+                |> maybeAddError muteError
+                |> maybeAddError volumesError
+                |> maybeAddError featuresError
             , E.batch [ muteEffect, volumesEffect ]
             )
 
         GotFromJsError error ->
-            ( addError (Just (Error.FromJsFailed error)) model, E.none )
+            ( addError (Error.FromJsFailed error) model, E.none )
 
         AudioErrorReceived error ->
-            ( addError (Just error) model, E.none )
+            ( addError error model, E.none )
 
 
 handleDevPanelMsg : DevPanel.Msg -> Model -> ( Model, Eff Msg )
@@ -533,7 +620,7 @@ handleDevPanelMsg msg model =
             )
 
         DevPanel.TestErrorButtonClicked ->
-            ( addError (Just Error.TestError) model, E.none )
+            ( addError Error.TestError model, E.none )
 
 
 

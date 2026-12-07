@@ -11,7 +11,6 @@ relevant cross-module constraints.
 - For server configuration or hosting changes, read the [deployment runbook](DEPLOYMENT.md).
 
 - Keep changes focused and preserve unrelated work.
-- Treat `old/` as reference material. Do not change it unless explicitly asked.
 - Do not edit `src/Api/` or `schema.json` manually. After changing the Rust
   GraphQL contract, regenerate them with `make generate-api`.
 - Run `make check` for code changes. Run `make check-all` before the check-in

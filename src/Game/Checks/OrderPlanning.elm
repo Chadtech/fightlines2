@@ -19,6 +19,9 @@ import Game.CurrentTurn as CurrentTurn
 import Game.DestinationFeedback exposing (DestinationFeedback(..))
 import Game.Direction as Direction
 import Game.DirectionPlanning as DirectionPlanning exposing (DirectionPlanning)
+import Game.Factory as Factory
+import Game.Factory.Plan as Plan
+import Game.Factory.QueuedUnit exposing (QueuedUnit)
 import Game.IndirectFirePlanning as IndirectFirePlanning exposing (IndirectFirePlanning)
 import Game.Inspection as Inspection exposing (Inspection(..))
 import Game.Map as Map exposing (Map)
@@ -96,6 +99,10 @@ checks =
     case ( UnitId.parse "1", UnitId.parse "2", UnitId.parse "3" ) of
         ( Ok infantryId, Ok truckId, Ok passengerId ) ->
             planningChecks infantryId truckId passengerId
+                ++ factoryPlacementChecks infantryId truckId passengerId
+                ++ factorySubmissionChecks infantryId truckId passengerId
+                ++ factoryUnloadReservationChecks infantryId truckId passengerId
+                ++ reservedFactoryDestinationChecks infantryId passengerId
                 ++ cargoLoadingChecks infantryId truckId passengerId
                 ++ groundPickupChecks infantryId truckId
                 ++ mutualPickupChecks infantryId truckId passengerId
@@ -110,6 +117,612 @@ checks =
 
         _ ->
             [ "could not construct planning fixture IDs" ]
+
+
+factoryPlacementChecks : UnitId -> UnitId -> UnitId -> List String
+factoryPlacementChecks factoryUnitId truckId enemyId =
+    let
+        factory : Coordinate
+        factory =
+            { x = 2, y = 1 }
+
+        readyUnit : Unit
+        readyUnit =
+            unit factoryUnitId Kind.Infantry (Location.OnMap factory)
+
+        queued : QueuedUnit
+        queued =
+            { id = factoryUnitId, kind = Kind.Infantry, factory = factory, turnsLeft = 0 }
+
+        truckPosition : Coordinate
+        truckPosition =
+            { x = 1, y = 1 }
+
+        orders : List PlannedOrder.PlannedOrder
+        orders =
+            [ { unitId = truckId, action = PlannedOrder.Hold truckPosition } ]
+
+        planning : OrderPlanning.Model
+        planning =
+            OrderPlanning.OrdinaryPlanning { orders = orders, selection = Nothing }
+
+        unloading : OrderPlanning.Model
+        unloading =
+            OrderPlanning.startStationaryUnload truckId truckPosition planning
+
+        exit : Coordinate
+        exit =
+            { x = 2, y = 2 }
+
+        destination : Coordinate
+        destination =
+            { x = 3, y = 2 }
+
+        context : BoardFixture
+        context =
+            let
+                enemy : Unit
+                enemy =
+                    unit enemyId Kind.Tank (Location.OnMap destination)
+            in
+            board
+                [ unit truckId Kind.Truck (Location.OnMap truckPosition)
+                , { enemy | playerNumber = PlayerNumber.Player2 }
+                ]
+
+        begin : OrderPlanning.Model -> Maybe OrderPlanning.Model
+        begin =
+            OrderPlanning.startFactoryDeployment
+                { map = context.map
+                , rules = context.movementRules
+                , ownPlayer = context.ownPlayer
+                , units = context.units
+                , orders = orders
+                , deployments = []
+                }
+                queued
+                readyUnit
+
+        pick : Coordinate -> OrderPlanning.Model -> OrderPlanning.Model
+        pick position model =
+            OrderPlanning.selectTile context.map context.units context.ownPlayer context.movementRules [] [] position model
+                |> fixtureValue
+
+        order : UnitOrder.Order -> OrderPlanning.Model -> OrderPlanning.Model
+        order option model =
+            OrderPlanning.applyOrder context.map context.units context.ownPlayer context.movementRules [] [] option model
+                |> fixtureValue
+    in
+    case begin planning of
+        Just pickingSquare ->
+            let
+                phase : TurnLifecycle.Phase
+                phase =
+                    TurnLifecycle.beginPlanning pickingSquare
+
+                picked : OrderPlanning.Model
+                picked =
+                    pick exit pickingSquare
+
+                pickMove : OrderPlanning.Model
+                pickMove =
+                    order UnitOrder.Move picked
+                        |> OrderPlanning.reservePlanDestinations Plan.empty
+
+                ordered : OrderPlanning.Model
+                ordered =
+                    pick destination pickMove
+
+                committed : { phase : TurnLifecycle.Phase, savedDeployment : Maybe TurnLifecycle.SavedDeployment }
+                committed =
+                    TurnLifecycle.applyPlanningEdit
+                        context.units
+                        { unitPlanning = pickMove, factoryPlan = Plan.empty }
+                        ordered
+
+                holding : OrderPlanning.Model
+                holding =
+                    pickingSquare
+                        |> pick factory
+                        |> order UnitOrder.HoldPosition
+            in
+            expect "factory deployment requires a valid square before opening the order menu"
+                (OrderPlanning.orderMenuUnit context.map context.units pickingSquare
+                    == Nothing
+                    && (pick truckPosition pickingSquare == pickingSquare)
+                    && ((OrderPlanning.orderMenuUnit context.map context.units picked
+                            |> Maybe.andThen Unit.mapPosition
+                        )
+                            == Just exit
+                       )
+                )
+                ++ expect "deployment routes start at the selected square and keep other orders separate"
+                    (OrderPlanning.orders ordered
+                        == orders
+                        && (OrderPlanning.completedFactoryDeployment ordered
+                                |> Maybe.map .deployment
+                           )
+                        == Just
+                            { unitId = factoryUnitId
+                            , destination = exit
+                            , path = [ exit, destination ]
+                            , attackDirection = Nothing
+                            }
+                    )
+                ++ expect "a reinforcement can aim for a visible enemy's starting square"
+                    (List.any (\option -> option.destination == destination) (OrderPlanning.moveOptions pickMove))
+                ++ expect "the turn plan commits the deployment and reports the completed choice for focus"
+                    (committed.savedDeployment
+                        == Just { factory = factory, unitId = factoryUnitId }
+                        && TurnLifecycle.orders committed.phase
+                        == orders
+                        && (TurnLifecycle.draftFactoryPlan committed.phase |> Plan.deploymentFor factoryUnitId)
+                        == Maybe.map .deployment (OrderPlanning.completedFactoryDeployment ordered)
+                    )
+                ++ expect "a deployment ending on an enemy start survives submission preparation"
+                    (let
+                        initial : OrderPlanning.SubmissionContext
+                        initial =
+                            submissionContext context
+                     in
+                     OrderPlanning.submissionOrders
+                        { initial | queuedUnits = [ queued ] }
+                        orders
+                        (TurnLifecycle.draftFactoryPlan committed.phase)
+                        == Ok orders
+                    )
+                ++ expect "holding saves a deployment on the factory without movement"
+                    ((OrderPlanning.completedFactoryDeployment holding
+                        |> Maybe.map .deployment
+                     )
+                        == Just
+                            { unitId = factoryUnitId
+                            , destination = factory
+                            , path = []
+                            , attackDirection = Nothing
+                            }
+                    )
+                ++ expect "canceling factory deployment preserves battlefield orders"
+                    (OrderPlanning.setSelection Nothing pickingSquare
+                        == planning
+                        && (OrderPlanning.setSelection Nothing picked == planning)
+                    )
+                ++ expect "a pending factory exit blocks local submission"
+                    (TurnLifecycle.startSubmission 1 phase == phase)
+                ++ expect "a confirmed submission leaves factory exit selection"
+                    (TurnLifecycle.observeSubmission (Just { orders = orders, factoryPlan = Plan.empty }) phase
+                        == TurnLifecycle.WaitingForOpponent
+                            { acceptedPlan = { orders = orders, factoryPlan = Plan.empty }
+                            , inspection = Nothing
+                            }
+                    )
+                ++ expect "a truck unload blocks entry into factory exit selection"
+                    (begin unloading == Nothing)
+
+        Nothing ->
+            [ "ordinary planning could not enter factory exit selection" ]
+
+
+reservedFactoryDestinationChecks : UnitId -> UnitId -> List String
+reservedFactoryDestinationChecks tankId deploymentId =
+    let
+        tank : Unit
+        tank =
+            unit tankId Kind.Tank (Location.OnMap { x = 1, y = 1 })
+
+        fixture : BoardFixture
+        fixture =
+            board [ tank ]
+
+        rules : List Movement.Rule
+        rules =
+            [ movementRule Kind.Tank ]
+
+        exit : Coordinate
+        exit =
+            { x = 2, y = 1 }
+
+        beyond : Coordinate
+        beyond =
+            { x = 3, y = 1 }
+
+        selected : OrderPlanning.Model
+        selected =
+            OrderPlanning.selectUnit fixture.map fixture.units fixture.ownPlayer rules [] [] tankId OrderPlanning.init
+                |> fixtureValue
+
+        picking : UnitOrder.Order -> OrderPlanning.Model
+        picking order =
+            OrderPlanning.applyOrder fixture.map fixture.units fixture.ownPlayer rules [] [] order selected
+                |> fixtureValue
+
+        reserve : OrderPlanning.Model -> OrderPlanning.Model
+        reserve =
+            Plan.empty
+                |> Plan.addDeployment
+                    { unitId = deploymentId
+                    , destination = exit
+                    , path = []
+                    , attackDirection = Nothing
+                    }
+                |> OrderPlanning.reservePlanDestinations
+
+        pick : Coordinate -> OrderPlanning.Model -> OrderPlanning.Model
+        pick destination planning =
+            OrderPlanning.selectTile fixture.map fixture.units fixture.ownPlayer rules [] [] destination planning
+                |> fixtureValue
+
+        previewAtExit : OrderPlanning.Model
+        previewAtExit =
+            picking UnitOrder.Move
+                |> reserve
+                |> OrderPlanning.extendPath fixture.map fixture.units fixture.ownPlayer rules DirectionEnum.East
+
+        confirmedAtExit : OrderPlanning.Model
+        confirmedAtExit =
+            OrderPlanning.confirmPath fixture.map fixture.units fixture.ownPlayer rules [] [] previewAtExit
+                |> fixtureValue
+
+        unavailable : OrderPlanning.Model -> Bool
+        unavailable planning =
+            List.isEmpty (OrderPlanning.orders planning)
+                && (OrderPlanning.destinationFeedback planning == DestinationUnavailable)
+    in
+    expect "factory exits are reserved for both move and attack move"
+        (List.all
+            (\order ->
+                let
+                    planning : OrderPlanning.Model
+                    planning =
+                        reserve (picking order)
+                in
+                not (List.member exit (List.map .destination (OrderPlanning.moveOptions planning)))
+                    && unavailable (pick exit planning)
+            )
+            [ UnitOrder.Move, UnitOrder.AttackMove ]
+        )
+        ++ expect "the keyboard can trace through a factory exit but cannot save it as a destination"
+            (Maybe.map .destination (OrderPlanning.pathPreview previewAtExit)
+                == Just exit
+                && unavailable confirmedAtExit
+                && (List.map PlannedOrder.destination (OrderPlanning.orders (pick beyond previewAtExit)) == [ beyond ])
+            )
+        ++ expect "a move can end on a square without a saved factory exit"
+            (List.map PlannedOrder.destination (OrderPlanning.orders (pick exit (picking UnitOrder.Move))) == [ exit ])
+
+
+factorySubmissionChecks : UnitId -> UnitId -> UnitId -> List String
+factorySubmissionChecks queuedId truckId passengerId =
+    let
+        factory : Coordinate
+        factory =
+            { x = 2, y = 1 }
+
+        exit : Coordinate
+        exit =
+            { x = 2, y = 2 }
+
+        destination : Coordinate
+        destination =
+            { x = 2, y = 3 }
+
+        freeSquare : Coordinate
+        freeSquare =
+            { x = 3, y = 2 }
+
+        queued : QueuedUnit
+        queued =
+            { id = queuedId, kind = Kind.Infantry, factory = factory, turnsLeft = 0 }
+
+        plan : Plan.Plan
+        plan =
+            Plan.addDeployment
+                { unitId = queuedId
+                , destination = exit
+                , path = [ exit, destination ]
+                , attackDirection = Nothing
+                }
+                Plan.empty
+
+        prepare :
+            List Unit
+            -> List PlannedOrder.PlannedOrder
+            -> Result OrderPlanning.InvariantViolation (List PlannedOrder.PlannedOrder)
+        prepare units drafts =
+            let
+                context : OrderPlanning.SubmissionContext
+                context =
+                    submissionContext (board units)
+            in
+            OrderPlanning.submissionOrders
+                { context | queuedUnits = [ queued ] }
+                drafts
+                plan
+
+        truckAt : Coordinate -> Unit
+        truckAt position =
+            unit truckId Kind.Truck (Location.OnMap position)
+
+        truckMove : Coordinate -> Coordinate -> PlannedOrder.PlannedOrder
+        truckMove origin destinationSquare =
+            { unitId = truckId
+            , action =
+                PlannedOrder.Move
+                    { move = { destination = destinationSquare, cost = 2, path = [ origin, destinationSquare ] }
+                    , unloads = []
+                    }
+            }
+
+        departure : PlannedOrder.PlannedOrder
+        departure =
+            truckMove destination { x = 3, y = 3 }
+
+        unrelatedPlan : Plan.Plan
+        unrelatedPlan =
+            Plan.empty
+                |> Plan.addPurchase { factory = factory, kind = Kind.Infantry }
+                |> Plan.addDeployment
+                    { unitId = passengerId
+                    , destination = freeSquare
+                    , path = []
+                    , attackDirection = Nothing
+                    }
+
+        combinedPlan : Plan.Plan
+        combinedPlan =
+            List.foldl Plan.addDeployment unrelatedPlan (Plan.deployments plan)
+
+        followingOrder : PlannedOrder.PlannedOrder
+        followingOrder =
+            { unitId = passengerId
+            , action =
+                PlannedOrder.Move
+                    { move =
+                        { destination = destination
+                        , cost = 4
+                        , path = [ freeSquare, { x = 3, y = 3 }, destination ]
+                        }
+                    , unloads = []
+                    }
+            }
+
+        chainOrders : List PlannedOrder.PlannedOrder
+        chainOrders =
+            [ departure, followingOrder ]
+
+        chainUnits : List Unit
+        chainUnits =
+            [ truckAt destination
+            , unit passengerId Kind.Infantry (Location.OnMap freeSquare)
+            ]
+
+        chainPlan : Plan.Plan
+        chainPlan =
+            Plan.addDeployment
+                { unitId = queuedId
+                , destination = exit
+                , path = [ exit, freeSquare ]
+                , attackDirection = Nothing
+                }
+                Plan.empty
+
+        revokeChainDeployments : List PlannedOrder.PlannedOrder -> Plan.Plan
+        revokeChainDeployments retained =
+            OrderDependencies.revokeDependentDeployments
+                chainUnits
+                { before = chainOrders, after = retained }
+                chainPlan
+
+        unloadAtExit : PlannedOrder.PlannedOrder
+        unloadAtExit =
+            { unitId = truckId
+            , action =
+                PlannedOrder.Unload
+                    { position = freeSquare
+                    , unloads = [ { unitId = passengerId, destination = exit } ]
+                    }
+            }
+
+        blockedExit : Factory.ExitBlocker -> OrderPlanning.InvariantViolation
+        blockedExit reason =
+            OrderPlanning.FactoryDeploymentBlocked
+                queued
+                (OrderPlanning.DeploymentExit exit reason)
+
+        beforeRevoking : OrderPlanning.Model
+        beforeRevoking =
+            OrderPlanning.setOrders [ departure ] OrderPlanning.init
+
+        afterRevoking : TurnLifecycle.Phase
+        afterRevoking =
+            TurnLifecycle.applyPlanningEdit
+                [ truckAt destination ]
+                { unitPlanning = beforeRevoking, factoryPlan = combinedPlan }
+                (OrderPlanning.setOrders [] beforeRevoking)
+                |> .phase
+    in
+    expect "a factory exit is blocked by a truck moving away from it"
+        (prepare [ truckAt exit ] [ truckMove exit freeSquare ]
+            == Err (blockedExit (Factory.ExitOccupied truckId))
+        )
+        ++ expect "a default hold can block a factory exit"
+            (prepare [ truckAt exit ] [] == Err (blockedExit (Factory.ExitOccupied truckId)))
+        ++ expect "a unit move can block a factory route's final destination"
+            (prepare [ truckAt { x = 3, y = 3 } ] [ truckMove { x = 3, y = 3 } destination ]
+                == Err
+                    (OrderPlanning.FactoryDeploymentBlocked
+                        queued
+                        (OrderPlanning.DeploymentDestination destination (Factory.UnitArrival truckId))
+                    )
+            )
+        ++ expect "a factory route can end where a truck plans to move away"
+            (prepare [ truckAt destination ] [ departure ] == Ok [ departure ])
+        ++ expect "revoking a departure clears the dependent factory deployment and preserves other factory orders"
+            (TurnLifecycle.orders afterRevoking
+                == []
+                && TurnLifecycle.draftFactoryPlan afterRevoking
+                == unrelatedPlan
+            )
+        ++ expect "a factory deployment stays saved while its departure dependency remains"
+            (revokeChainDeployments chainOrders == chainPlan)
+        ++ expect "revoking a departure also clears factory deployments depending on a revoked follower"
+            ((OrderDependencies.revoke chainUnits [ truckId ] chainOrders
+                |> IC.map revokeChainDeployments
+             )
+                == IC.happy Plan.empty
+            )
+        ++ expect "a passenger unload can block a factory exit"
+            (prepare [ truckAt freeSquare ] [ unloadAtExit ]
+                == Err
+                    (blockedExit
+                        (Factory.ExitReserved
+                            (Factory.PassengerUnload { truckId = truckId, passengerId = passengerId })
+                        )
+                    )
+            )
+        ++ expect "a deployment referencing a missing queued unit reports a planning invariant violation"
+            (OrderPlanning.submissionOrders (submissionContext (board [])) [] plan
+                == Err
+                    (OrderPlanning.FactoryDeploymentUnitNotFound
+                        { unitId = queuedId, exit = exit, destination = destination }
+                    )
+            )
+
+
+factoryUnloadReservationChecks : UnitId -> UnitId -> UnitId -> List String
+factoryUnloadReservationChecks queuedId truckId passengerId =
+    let
+        factory : Coordinate
+        factory =
+            { x = 2, y = 1 }
+
+        exit : Coordinate
+        exit =
+            { x = 2, y = 2 }
+
+        destination : Coordinate
+        destination =
+            { x = 3, y = 1 }
+
+        truckPosition : Coordinate
+        truckPosition =
+            { x = 3, y = 2 }
+
+        queued : QueuedUnit
+        queued =
+            { id = queuedId, kind = Kind.Infantry, factory = factory, turnsLeft = 0 }
+
+        fixture : BoardFixture
+        fixture =
+            board
+                [ unit truckId Kind.Truck (Location.OnMap truckPosition)
+                , unit passengerId Kind.Infantry (Location.Aboard truckId)
+                ]
+
+        deployment : Plan.Plan
+        deployment =
+            Plan.addDeployment
+                { unitId = queuedId
+                , destination = exit
+                , path = [ exit, factory, destination ]
+                , attackDirection = Nothing
+                }
+                Plan.empty
+
+        initialTurn : CurrentTurn.Model
+        initialTurn =
+            CurrentTurn.init
+                { turn = { number = 1, submitted = False, opponentSubmitted = False, outcome = Nothing, resolution = Nothing }
+                , playbackFrames = []
+                , acceptedPlan = Nothing
+                }
+
+        picker : Plan.Plan -> CurrentTurn.Model
+        picker factoryPlan =
+            initialTurn
+                |> CurrentTurn.mapPhase (TurnLifecycle.setFactoryPlan factoryPlan)
+                |> mapTurnPlanning fixture.units
+                    (OrderPlanning.startStationaryUnload truckId truckPosition >> IC.happy)
+                |> fixtureValue
+                |> mapTurnPlanning fixture.units
+                    (OrderPlanning.toggleUnloadPassenger passengerId True
+                        >> OrderPlanning.confirmPassengers
+                            fixture.map
+                            fixture.units
+                            fixture.ownPlayer
+                            fixture.movementRules
+                            []
+                            []
+                    )
+                |> fixtureValue
+
+        selectExit : Coordinate -> CurrentTurn.Model -> CurrentTurn.Model
+        selectExit square turn =
+            mapTurnPlanning fixture.units
+                (OrderPlanning.chooseUnloadSquare
+                    fixture.map
+                    fixture.units
+                    fixture.ownPlayer
+                    fixture.movementRules
+                    []
+                    []
+                    square
+                )
+                turn
+                |> fixtureValue
+
+        deploymentFirst : CurrentTurn.Model
+        deploymentFirst =
+            picker deployment
+
+        unreserved : CurrentTurn.Model
+        unreserved =
+            picker Plan.empty
+
+        destinations : CurrentTurn.Model -> List Coordinate
+        destinations turn =
+            TurnLifecycle.planning turn.phase
+                |> Maybe.map OrderPlanning.moveOptions
+                |> Maybe.withDefault []
+                |> List.map .destination
+
+        unloadFirst : List PlannedOrder.PlannedOrder
+        unloadFirst =
+            selectExit exit unreserved |> .phase |> TurnLifecycle.orders
+
+        factoryOptions : List Coordinate
+        factoryOptions =
+            Factory.deploymentSquares
+                { map = fixture.map
+                , rules = fixture.movementRules
+                , ownPlayer = fixture.ownPlayer
+                , units = fixture.units
+                , orders = unloadFirst
+                , deployments = []
+                }
+                queued
+    in
+    expect "a saved deployment excludes its exit and destination from the passenger picker"
+        (List.member exit (destinations unreserved)
+            && List.member destination (destinations unreserved)
+            && not (List.member exit (destinations deploymentFirst))
+            && not (List.member destination (destinations deploymentFirst))
+            && List.member { x = 4, y = 2 } (destinations deploymentFirst)
+        )
+        ++ expect "a passenger cannot save an unload on the deployment square"
+            (selectExit exit deploymentFirst
+                |> .phase
+                |> TurnLifecycle.orders
+                |> List.concatMap PlannedOrder.unloads
+                |> List.isEmpty
+            )
+        ++ expect "an unload saved first excludes that square from factory deployment"
+            ((List.concatMap PlannedOrder.unloads unloadFirst
+                == [ { unitId = passengerId, destination = exit } ]
+             )
+                && not (List.member exit factoryOptions)
+                && List.member factory factoryOptions
+            )
 
 
 missingPlanningDataChecks : UnitId -> UnitId -> UnitId -> List String
@@ -209,12 +822,12 @@ missingPlanningDataChecks infantryId truckId otherTruckId =
 
         prepareSubmission :
             List Unit
-            -> InvariantCheck OrderPlanning.InvariantViolation (List PlannedOrder.PlannedOrder)
+            -> Result OrderPlanning.InvariantViolation (List PlannedOrder.PlannedOrder)
         prepareSubmission units =
-            OrderPlanning.submissionOrders context.map
-                units
-                context.ownPlayer
+            OrderPlanning.submissionOrders
+                (submissionContext { context | units = units })
                 [ otherTruckHold ]
+                Plan.empty
     in
     List.concat
         [ expect "a passenger aboard the selected truck can be unloaded"
@@ -257,15 +870,15 @@ missingPlanningDataChecks infantryId truckId otherTruckId =
             )
         , expect "submission fills in a normal hold for an unassigned passenger"
             (prepareSubmission context.units
-                == IC.happy
+                == Ok
                     [ otherTruckHold
                     , { unitId = truckId, action = PlannedOrder.Hold origin }
                     , { unitId = infantryId, action = PlannedOrder.Hold origin }
                     ]
             )
-        , expect "submission reports a missing default hold while retaining other orders"
+        , expect "submission reports a missing default hold as a unit order preparation failure"
             (prepareSubmission [ otherTruck, passenger ]
-                == IC.violated (OrderPlanning.OrderUnitHasNoPosition infantryId) [ otherTruckHold ]
+                == Err (OrderPlanning.OrderUnitHasNoPosition infantryId)
             )
         ]
 
@@ -1117,12 +1730,11 @@ cargoLoadingChecks infantryId truckId passengerId =
                 |> Maybe.andThen
                     (\drafts ->
                         OrderPlanning.submissionOrders
-                            supplyFixture.map
-                            supplyFixture.units
-                            supplyFixture.ownPlayer
+                            (submissionContext supplyFixture)
                             drafts.orders
-                            |> fixtureValue
-                            |> List.head
+                            Plan.empty
+                            |> Result.toMaybe
+                            |> Maybe.andThen List.head
                     )
                 |> Maybe.map PlannedOrder.toInput
 
@@ -4018,16 +4630,14 @@ planningChecks infantryId truckId passengerId =
 
         submitted : TurnLifecycle.Phase
         submitted =
-            TurnLifecycle.startSubmission 1 (TurnLifecycle.Planning saved)
+            TurnLifecycle.startSubmission 1 (TurnLifecycle.beginPlanning saved)
 
-        ordersForSubmission : List PlannedOrder.PlannedOrder
+        ordersForSubmission : Result OrderPlanning.InvariantViolation (List PlannedOrder.PlannedOrder)
         ordersForSubmission =
             OrderPlanning.submissionOrders
-                cargoContext.map
-                cargoContext.units
-                cargoContext.ownPlayer
+                (submissionContext cargoContext)
                 (OrderPlanning.orders completed)
-                |> fixtureValue
+                Plan.empty
 
         firstUnordered : OrderPlanning.Model
         firstUnordered =
@@ -4060,7 +4670,7 @@ planningChecks infantryId truckId passengerId =
 
         guideLocked : TurnLifecycle.Phase
         guideLocked =
-            TurnLifecycle.observeSubmission True (TurnLifecycle.Planning readingGuide)
+            TurnLifecycle.observeSubmission (Just { orders = [], factoryPlan = Plan.empty }) (TurnLifecycle.beginPlanning readingGuide)
 
         missingContext : BoardFixture
         missingContext =
@@ -4114,16 +4724,16 @@ planningChecks infantryId truckId passengerId =
 
         initialTurn : CurrentTurn.Model
         initialTurn =
-            CurrentTurn.init { turn = { number = 1, submitted = False, opponentSubmitted = False, outcome = Nothing, resolution = Nothing }, playbackFrames = [] }
+            CurrentTurn.init { turn = { number = 1, submitted = False, opponentSubmitted = False, outcome = Nothing, resolution = Nothing }, playbackFrames = [], acceptedPlan = Nothing }
 
         brokenTurn : CurrentTurn.Model
         brokenTurn =
             initialTurn
-                |> CurrentTurn.setPhase (TurnLifecycle.Planning missingOrder)
+                |> CurrentTurn.setPhase (TurnLifecycle.beginPlanning missingOrder)
 
         checkedTurn : InvariantCheck Error.Error CurrentTurn.Model
         checkedTurn =
-            CurrentTurn.mapPlanning
+            mapTurnPlanning missingContext.units
                 (OrderPlanning.applyOrder
                     missingContext.map
                     missingContext.units
@@ -4180,7 +4790,7 @@ planningChecks infantryId truckId passengerId =
                 == IC.violated (OrderPlanning.PlanningUnitNotFound infantryId) missingOrder
             )
         , expect "a checked transition does not inspect unrelated broken state"
-            (CurrentTurn.mapPlanning (OrderPlanning.previewDirection DirectionEnum.North >> IC.happy) brokenTurn
+            (mapTurnPlanning missingContext.units (OrderPlanning.previewDirection DirectionEnum.North >> IC.happy) brokenTurn
                 == IC.happy brokenTurn
             )
         , expect "planning diagnostics propagate through the turn to the shared error type"
@@ -4266,9 +4876,10 @@ planningChecks infantryId truckId passengerId =
                 == IC.happy checklist
             )
         , expect "cargo toggle diagnostics propagate through the current turn"
-            (CurrentTurn.mapPlanning (toggleMissingPassenger True)
+            (mapTurnPlanning missingContext.units
+                (toggleMissingPassenger True)
                 (initialTurn
-                    |> CurrentTurn.setPhase (TurnLifecycle.Planning checklist)
+                    |> CurrentTurn.setPhase (TurnLifecycle.beginPlanning checklist)
                 )
                 |> IC.error
                 |> (==) (Just (OrderPlanning.PlanningUnitNotFound infantryId))
@@ -4458,8 +5069,8 @@ planningChecks infantryId truckId passengerId =
                 == Nothing
                 && OrderPlanning.showSubmissionWarning readingGuide
                 == readingGuide
-                && TurnLifecycle.startSubmission 1 (TurnLifecycle.Planning readingGuide)
-                == TurnLifecycle.Planning readingGuide
+                && TurnLifecycle.startSubmission 1 (TurnLifecycle.beginPlanning readingGuide)
+                == TurnLifecycle.beginPlanning readingGuide
             )
         , expect "locking planning discards the guide interaction and keeps only inspection"
             (TurnLifecycle.planning guideLocked
@@ -5415,8 +6026,8 @@ planningChecks infantryId truckId passengerId =
                     (OrderPlanning.orders completed)
                 )
                 == [ infantryId ]
-                && List.length ordersForSubmission
-                == 3
+                && Result.map List.length ordersForSubmission
+                == Ok 3
             )
         , expect "saving the first infantry order opens orders for the second dismount"
             (OrderPlanning.orderMenuUnit
@@ -5599,6 +6210,16 @@ board units =
     }
 
 
+submissionContext : BoardFixture -> OrderPlanning.SubmissionContext
+submissionContext fixture =
+    { map = fixture.map
+    , units = fixture.units
+    , ownPlayer = fixture.ownPlayer
+    , movementRules = fixture.movementRules
+    , queuedUnits = []
+    }
+
+
 movementRule : UnitKind -> Movement.Rule
 movementRule kind =
     { kind = kind, budget = 12, terrainCosts = [ { terrain = Terrain.Plain, cost = 2 } ], roadFuelPerTile = 5, roadFuelPerCargoSlot = 0 }
@@ -5687,6 +6308,16 @@ expect label condition =
 {-| Retain fixture continuation values. Tests that exercise broken assumptions
 assert the diagnostic separately; application code must resolve both together.
 -}
+mapTurnPlanning :
+    List Unit
+    -> (OrderPlanning.Model -> InvariantCheck error OrderPlanning.Model)
+    -> CurrentTurn.Model
+    -> InvariantCheck error CurrentTurn.Model
+mapTurnPlanning units transition turn =
+    CurrentTurn.mapPlanning units transition turn
+        |> IC.map .currentTurn
+
+
 fixtureValue : InvariantCheck error value -> value
 fixtureValue checked =
     let

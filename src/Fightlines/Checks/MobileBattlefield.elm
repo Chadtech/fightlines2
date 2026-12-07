@@ -1,6 +1,7 @@
 port module Fightlines.Checks.MobileBattlefield exposing (main)
 
 import Api.Enum.AmbushShape as AmbushShape
+import Api.Enum.BuildingKind as BuildingKind
 import Api.Enum.Direction as Direction
 import Api.Enum.Entrenchment as Entrenchment
 import Api.Enum.InactivityRenewalReason as RenewalReason
@@ -12,6 +13,7 @@ import Api.Scalar exposing (MapId(..))
 import Browser
 import Browser.Dom
 import Error
+import Fightlines.GameChat as GameChat
 import Fightlines.GameOrigin as GameOrigin
 import Fightlines.Page.GamePage as GamePage
 import Fightlines.Route as Route
@@ -22,9 +24,15 @@ import Game.BattlefieldSnapshot
     exposing
         ( Player
         )
+import Game.Building exposing (Building)
 import Game.Camera as Camera
 import Game.Coordinate exposing (Coordinate)
 import Game.CurrentTurn as CurrentTurn
+import Game.Dollars as Dollars
+import Game.Factory as Factory
+import Game.Factory.Plan as Plan
+import Game.Factory.QueuedUnit exposing (QueuedUnit)
+import Game.Finances as Finances
 import Game.Inactivity as Inactivity
 import Game.Map as Map
 import Game.Matchup as Matchup
@@ -32,6 +40,7 @@ import Game.Movement as Movement
 import Game.OrderPlanning as OrderPlanning
 import Game.Outcome as GameOutcome
 import Game.PlannedOrder as PlannedOrder exposing (PlannedOrder)
+import Game.Purse as Purse
 import Game.Selection exposing (Selection(..), UnitInteraction(..))
 import Game.Terrain as Terrain
 import Game.Turn as Turn
@@ -137,7 +146,14 @@ checks lobbyId friendlyId enemyId shared =
             , matchup = { you = you, opponent = opponent }
             , snapshot =
                 { inactivity = Inactivity.Disabled
-                , cash = Nothing
+                , finances =
+                    { balance = Purse.fromDollars (Dollars.fromInt 0)
+                    , incomePerCity = Dollars.fromInt 250
+                    }
+                , factory =
+                    { stock = { buildTurns = 2, catalog = [], units = [] }
+                    , submitted = Plan.empty
+                    }
                 , battlefield =
                     { name = "mobile fixture"
                     , mapType = MapId "fixture"
@@ -165,18 +181,6 @@ checks lobbyId friendlyId enemyId shared =
                     , fuelDepotCapacity = 100
                     , fuelDrumCapacity = 10
                     }
-                , movementRules =
-                    [ { kind = Kind.Infantry
-                      , budget = 8
-                      , terrainCosts =
-                            [ { terrain = Terrain.Plain
-                              , cost = 2
-                              }
-                            ]
-                      , roadFuelPerTile = 0
-                      , roadFuelPerCargoSlot = 0
-                      }
-                    ]
                 , turn =
                     { number = 1
                     , outcome = Nothing
@@ -185,6 +189,7 @@ checks lobbyId friendlyId enemyId shared =
                     , resolution = Nothing
                     }
                 , playbackFrames = []
+                , acceptedUnitOrders = Nothing
                 }
             }
 
@@ -192,6 +197,18 @@ checks lobbyId friendlyId enemyId shared =
         initial =
             GamePage.init shared GameOrigin.DirectEntry flags
                 |> Tuple.first
+                |> (\model ->
+                        { model
+                            | movementRules =
+                                [ { kind = Kind.Infantry
+                                  , budget = 8
+                                  , terrainCosts = [ { terrain = Terrain.Plain, cost = 2 } ]
+                                  , roadFuelPerTile = 0
+                                  , roadFuelPerCargoSlot = 0
+                                  }
+                                ]
+                        }
+                   )
                 |> step GamePage.WelcomeBriefingDismissed
 
         step : GamePage.Msg -> GamePage.Model -> GamePage.Model
@@ -378,7 +395,7 @@ checks lobbyId friendlyId enemyId shared =
 
         playbackResized : Bool
         playbackResized =
-            case TurnLifecycle.startTurn False [ playbackFrame, playbackFrame ] of
+            case TurnLifecycle.startTurn Nothing [ playbackFrame, playbackFrame ] of
                 TurnLifecycle.Playing playing ->
                     let
                         currentTurn : CurrentTurn.Model
@@ -451,8 +468,8 @@ checks lobbyId friendlyId enemyId shared =
 
         warnedBeforeSubmission : Bool
         warnedBeforeSubmission =
-            case submissionRequested.currentTurn.phase of
-                TurnLifecycle.Planning (OrderPlanning.ConfirmingSubmission _) ->
+            case TurnLifecycle.planning submissionRequested.currentTurn.phase of
+                Just (OrderPlanning.ConfirmingSubmission _) ->
                     True
 
                 _ ->
@@ -496,7 +513,7 @@ checks lobbyId friendlyId enemyId shared =
                 currentTurn : CurrentTurn.Model
                 currentTurn =
                     CurrentTurn.setPhase
-                        (TurnLifecycle.Planning
+                        (TurnLifecycle.beginPlanning
                             (OrderPlanning.setOrders
                                 [ truckOrder ]
                                 OrderPlanning.init
@@ -730,7 +747,11 @@ checks lobbyId friendlyId enemyId shared =
                     False
     in
     List.concat
-        [ expect "an order pick from the previous menu cannot order the newly selected unit"
+        [ cityIncomeChecks initial.finances
+        , factoryRevocationChecks step savedThenClosed
+        , factoryRouteRetractionChecks step ready
+        , factorySubmissionResponseChecks step savedThenClosed resolvedFlags
+        , expect "an order pick from the previous menu cannot order the newly selected unit"
             ((TurnLifecycle.planning differentUnitSelected.currentTurn.phase
                 |> Maybe.andThen OrderPlanning.orderMenuUnitId
              )
@@ -802,7 +823,7 @@ checks lobbyId friendlyId enemyId shared =
             (List.all leavesInactivityAlone
                 [ GamePage.BattlefieldMsg (Battlefield.MouseOverUnit friendlyId)
                 , GamePage.FocusCompleted (Ok ())
-                , GamePage.ChatMsg ChatView.DialogOpened
+                , GamePage.ChatMsg (GameChat.ViewEvent ChatView.DialogOpened)
                 , GamePage.WindowResized desktopShared.screenSize
                 , GamePage.CurrentTurnMsg CurrentTurn.PollTimerElapsed
                 ]
@@ -811,7 +832,10 @@ checks lobbyId friendlyId enemyId shared =
             (acceptsActivityReport (select friendlyId awaitingActivity))
         , expect "typing in chat renews activity during a warning"
             (acceptsActivityReport
-                (step (GamePage.ChatMsg (ChatView.TextChanged "hi")) awaitingActivity)
+                (step
+                    (GamePage.ChatMsg (GameChat.ViewEvent (ChatView.TextChanged "hi")))
+                    awaitingActivity
+                )
             )
         , expect "acknowledging the warning renews activity"
             (acceptsActivityReport afterWarningAcknowledgment)
@@ -873,6 +897,372 @@ checks lobbyId friendlyId enemyId shared =
         , expect "close deselects the unit" (TurnLifecycle.selection closed.currentTurn.phase == Nothing)
         , expect "enemy selection opens details" (enemy.mobileTab == MobileBattlefield.Details)
         , expect "selecting a friendly unit again resets to orders" (nextFriendly.mobileTab == MobileBattlefield.Orders)
+        ]
+
+
+factorySubmissionResponseChecks :
+    (GamePage.Msg -> GamePage.Model -> GamePage.Model)
+    -> GamePage.Model
+    -> GamePage.Flags
+    -> List String
+factorySubmissionResponseChecks step planningFirst ({ snapshot } as flags) =
+    let
+        submit : GamePage.Model -> GamePage.Model
+        submit model =
+            step
+                (GamePage.TurnControlsMsg TurnControls.SubmitClicked)
+                { model | skipUnplannedUnitsWarning = True }
+
+        submittingFirst : GamePage.Model
+        submittingFirst =
+            submit planningFirst
+
+        firstResponse : GamePage.Msg
+        firstResponse =
+            GamePage.SubmitResponseReceived 1 (Ok snapshot)
+
+        advancedBySubmit : GamePage.Model
+        advancedBySubmit =
+            step firstResponse submittingFirst
+
+        advancedByPoll : GamePage.Model
+        advancedByPoll =
+            step
+                (GamePage.PollResponseReceived (Ok snapshot))
+                submittingFirst
+
+        plan : Plan.Plan
+        plan =
+            Plan.addPurchase
+                { factory = { x = 2, y = 2 }
+                , kind = Kind.Truck
+                }
+                Plan.empty
+
+        submittingSecond : GamePage.Model
+        submittingSecond =
+            { advancedByPoll
+                | currentTurn =
+                    advancedByPoll.currentTurn
+                        |> CurrentTurn.acknowledgeIntroduction
+                        |> CurrentTurn.mapPhase (TurnLifecycle.setFactoryPlan plan)
+            }
+                |> submit
+
+        acceptedOrders : List PlannedOrder
+        acceptedOrders =
+            List.map acceptedMove (TurnLifecycle.orders planningFirst.currentTurn.phase)
+
+        acceptedMove : PlannedOrder -> PlannedOrder
+        acceptedMove order =
+            { order
+                | action =
+                    PlannedOrder.Move
+                        { move =
+                            { destination = { x = 1, y = 0 }
+                            , cost = 2
+                            , path = [ { x = 0, y = 0 }, { x = 1, y = 0 } ]
+                            }
+                        , unloads = []
+                        }
+            }
+
+        acceptedFlags : Int -> GamePage.Flags
+        acceptedFlags number =
+            let
+                { factory, turn } =
+                    snapshot
+            in
+            { flags
+                | snapshot =
+                    { snapshot
+                        | factory = { factory | submitted = plan }
+                        , turn = { turn | submitted = True, number = number }
+                        , acceptedUnitOrders = Just acceptedOrders
+                    }
+            }
+
+        accepted : GamePage.Model
+        accepted =
+            step
+                (GamePage.SubmitResponseReceived 2 (Ok (.snapshot (acceptedFlags 2))))
+                submittingSecond
+
+        acceptedInOtherTab : GamePage.Model
+        acceptedInOtherTab =
+            step
+                (GamePage.PollResponseReceived
+                    (Ok (.snapshot (acceptedFlags planningFirst.currentTurn.number)))
+                )
+                planningFirst
+
+        afterLateResponse : GamePage.Model
+        afterLateResponse =
+            step firstResponse accepted
+
+        expectedPlan : Maybe TurnLifecycle.AcceptedPlan
+        expectedPlan =
+            Just { orders = acceptedOrders, factoryPlan = plan }
+    in
+    List.concat
+        [ expect "a response to the current submission can advance the turn"
+            (advancedBySubmit.currentTurn.number == 2)
+        , expect "an older submission response keeps the current turn locked and preserves its accepted factory plan"
+            ((afterLateResponse.currentTurn.number == 2)
+                && (waitingPlan accepted == expectedPlan)
+                && (waitingPlan afterLateResponse == expectedPlan)
+            )
+        , expect "a same-turn snapshot from another tab replaces both sides of the draft"
+            ((TurnLifecycle.orders planningFirst.currentTurn.phase /= acceptedOrders)
+                && (waitingPlan acceptedInOtherTab == expectedPlan)
+            )
+        ]
+
+
+waitingPlan : GamePage.Model -> Maybe TurnLifecycle.AcceptedPlan
+waitingPlan model =
+    case model.currentTurn.phase of
+        TurnLifecycle.WaitingForOpponent waiting ->
+            Just waiting.acceptedPlan
+
+        _ ->
+            Nothing
+
+
+factoryRevocationChecks :
+    (GamePage.Msg -> GamePage.Model -> GamePage.Model)
+    -> GamePage.Model
+    -> List String
+factoryRevocationChecks step model =
+    case UnitId.parse "factory-unit" of
+        Ok factoryUnitId ->
+            let
+                factory : Building
+                factory =
+                    { kind = BuildingKind.Factory
+                    , owner = Just PlayerNumber.Player1
+                    , position = { x = 2, y = 2 }
+                    , stock = Nothing
+                    , hp = { current = 3, maximum = 3 }
+                    }
+
+                plan : Plan.Plan
+                plan =
+                    Plan.addDeployment
+                        { unitId = factoryUnitId
+                        , destination = { x = 2, y = 1 }
+                        , path = [ { x = 2, y = 1 }, { x = 2, y = 0 } ]
+                        , attackDirection = Nothing
+                        }
+                        Plan.empty
+
+                queue : Factory.Snapshot
+                queue =
+                    { buildTurns = 2
+                    , catalog = []
+                    , units =
+                        [ { id = factoryUnitId
+                          , factory = factory.position
+                          , kind = Kind.Infantry
+                          , turnsLeft = 0
+                          }
+                        ]
+                    }
+
+                prepared : GamePage.Model
+                prepared =
+                    { model
+                        | buildings = [ factory ]
+                        , factory = queue
+                        , currentTurn =
+                            CurrentTurn.mapPhase
+                                (TurnLifecycle.setFactoryPlan plan)
+                                model.currentTurn
+                    }
+
+                selectDeployment : GamePage.Model -> GamePage.Model
+                selectDeployment =
+                    step
+                        (GamePage.BattlefieldMsg
+                            (Battlefield.PressedEnterOnUnit factoryUnitId)
+                        )
+
+                revoked : GamePage.Model
+                revoked =
+                    prepared
+                        |> selectDeployment
+                        |> step GamePage.ClearMoveClicked
+
+                submitted : GamePage.Model
+                submitted =
+                    { prepared
+                        | currentTurn =
+                            CurrentTurn.mapPhase
+                                (TurnLifecycle.observeSubmission (Just { orders = [], factoryPlan = plan }))
+                                prepared.currentTurn
+                    }
+                        |> selectDeployment
+
+                afterSubmittedRevoke : GamePage.Model
+                afterSubmittedRevoke =
+                    step GamePage.ClearMoveClicked submitted
+            in
+            List.concat
+                [ expect "revoking a deployment clears its route and reopens the factory with the unit ready"
+                    ((TurnLifecycle.draftFactoryPlan revoked.currentTurn.phase == Plan.empty)
+                        && (TurnLifecycle.selection revoked.currentTurn.phase == Nothing)
+                        && (Maybe.map Dialog.htmlId (GamePage.dialog revoked) == Just "factory-dialog")
+                        && (revoked.factory.units == queue.units)
+                        && (TurnLifecycle.orders revoked.currentTurn.phase == TurnLifecycle.orders model.currentTurn.phase)
+                    )
+                , expect "a submitted factory deployment cannot be revoked"
+                    ((afterSubmittedRevoke.currentTurn.phase == submitted.currentTurn.phase)
+                        && (Maybe.map .factoryPlan (waitingPlan afterSubmittedRevoke) == Just plan)
+                        && (GamePage.dialog afterSubmittedRevoke == Nothing)
+                    )
+                ]
+
+        Err _ ->
+            [ "invalid factory unit fixture identifier" ]
+
+
+factoryRouteRetractionChecks :
+    (GamePage.Msg -> GamePage.Model -> GamePage.Model)
+    -> GamePage.Model
+    -> List String
+factoryRouteRetractionChecks step model =
+    case UnitId.parse "factory-route-unit" of
+        Ok id ->
+            let
+                factory : Coordinate
+                factory =
+                    { x = 2, y = 2 }
+
+                exit : Coordinate
+                exit =
+                    { x = 2, y = 1 }
+
+                destination : Coordinate
+                destination =
+                    { x = 2, y = 0 }
+
+                building : Building
+                building =
+                    { kind = BuildingKind.Factory
+                    , owner = Just PlayerNumber.Player1
+                    , position = factory
+                    , stock = Nothing
+                    , hp = { current = 3, maximum = 3 }
+                    }
+
+                queued : QueuedUnit
+                queued =
+                    { id = id, kind = Kind.Infantry, factory = factory, turnsLeft = 0 }
+
+                stock : Factory.Snapshot
+                stock =
+                    model.factory
+
+                placement : Maybe OrderPlanning.Model
+                placement =
+                    OrderPlanning.startFactoryDeployment
+                        { map = model.map
+                        , rules = model.movementRules
+                        , ownPlayer = PlayerNumber.Player1
+                        , units = model.units
+                        , orders = []
+                        , deployments = []
+                        }
+                        queued
+                        (unit id PlayerNumber.Player1 factory.x |> Unit.setOnMap factory)
+                        OrderPlanning.init
+
+                path : GamePage.Model -> Maybe (List Coordinate)
+                path state =
+                    TurnLifecycle.planning state.currentTurn.phase
+                        |> Maybe.andThen OrderPlanning.pathPreview
+                        |> Maybe.map .path
+            in
+            case placement of
+                Just placing ->
+                    let
+                        traced : GamePage.Model
+                        traced =
+                            { model
+                                | buildings = building :: model.buildings
+                                , factory = { stock | units = [ queued ] }
+                                , currentTurn =
+                                    CurrentTurn.mapPhase
+                                        (always (TurnLifecycle.beginPlanning placing))
+                                        model.currentTurn
+                            }
+                                |> step (GamePage.BattlefieldMsg (Battlefield.PressedEnterOnTile exit))
+                                |> step (GamePage.OrderMenuMsg (OrderMenu.OrderPicked id UnitOrder.Move))
+                                |> step (GamePage.BattlefieldMsg (Battlefield.MouseOverTile destination))
+
+                        retracted : GamePage.Model
+                        retracted =
+                            step (GamePage.BattlefieldMsg (Battlefield.MouseOverUnit id)) traced
+
+                        canceled : GamePage.Model
+                        canceled =
+                            step
+                                (GamePage.BattlefieldMsg
+                                    (Battlefield.ClickedUnit id { detail = 1 })
+                                )
+                                retracted
+                    in
+                    List.concat
+                        [ expect "hovering over the factory unit retracts its path to the chosen deployment square"
+                            ((path traced == Just [ exit, destination ])
+                                && (path retracted == Just [ exit ])
+                            )
+                        , expect "clicking the factory unit cancels its route and returns to the factory"
+                            ((path canceled == Nothing)
+                                && (TurnLifecycle.draftFactoryPlan canceled.currentTurn.phase == Plan.empty)
+                                && (Maybe.map Dialog.htmlId (GamePage.dialog canceled) == Just "factory-dialog")
+                            )
+                        ]
+
+                Nothing ->
+                    [ "could not start factory placement for route retraction" ]
+
+        Err _ ->
+            [ "invalid factory route fixture identifier" ]
+
+
+cityIncomeChecks : Finances.Finances -> List String
+cityIncomeChecks finances =
+    let
+        city : Building
+        city =
+            { kind = BuildingKind.City
+            , owner = Just PlayerNumber.Player1
+            , position = { x = 0, y = 0 }
+            , stock = Nothing
+            , hp = { current = 3, maximum = 3 }
+            }
+
+        enemyCity : Building
+        enemyCity =
+            { city | owner = Just PlayerNumber.Player2, position = { x = 1, y = 0 } }
+
+        ruins : Building
+        ruins =
+            { city | hp = { current = 0, maximum = 3 } }
+
+        estimate : List Building -> Maybe Int
+        estimate buildings =
+            Finances.estimatedCityIncome PlayerNumber.Player1 buildings finances
+                |> Maybe.map Dollars.toInt
+    in
+    List.concat
+        [ expect "the income estimate uses the server rate and counts only friendly cities"
+            (estimate [ city, enemyCity ] == Just 250)
+        , expect "the income estimate drops to zero when the last friendly city becomes ruins"
+            (estimate [ ruins, enemyCity ] == Just 0)
+        , expect "boards without cities have no income estimate"
+            (estimate [ { city | kind = BuildingKind.Factory } ] == Nothing)
         ]
 
 

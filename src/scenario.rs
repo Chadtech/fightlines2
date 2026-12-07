@@ -1,5 +1,6 @@
 use crate::{
     combat,
+    factory::{self, FactoryUnit},
     map::{Coordinate, Map, MapError, Terrain},
     map_definition::MapDefinition,
     money::{Income, Purse},
@@ -10,10 +11,12 @@ use crate::{
 };
 use juniper::{GraphQLEnum, GraphQLObject, GraphQLUnion, graphql_object};
 use serde::{Deserialize, Serialize};
-use std::fmt;
+use std::{collections::BTreeSet, fmt};
 
 #[cfg(test)]
 use crate::test_support::COMBINED_ARMS_MAP;
+
+const CITY_INCOME_DOLLARS: i32 = 1_000;
 
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, GraphQLEnum, Serialize, Deserialize,
@@ -26,6 +29,13 @@ pub enum UnitKind {
 }
 
 impl UnitKind {
+    pub(crate) fn is_combat(self) -> bool {
+        match self {
+            Self::Infantry | Self::Tank | Self::FieldGun => true,
+            Self::Truck => false,
+        }
+    }
+
     fn cargo_capacity(self) -> i32 {
         match self {
             Self::Truck => 2,
@@ -108,6 +118,12 @@ impl Direction {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct UnitId(u16);
+
+#[derive(Clone, Copy)]
+pub(crate) struct FactoryIdSeat {
+    pub(crate) index: usize,
+    pub(crate) count: usize,
+}
 
 impl UnitId {
     pub fn parse(value: &str) -> Option<Self> {
@@ -568,9 +584,53 @@ pub struct Scenario {
     /// Indexed by map side. Older archives start with empty purses.
     #[serde(default)]
     purses: [Purse; 2],
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) factory_units: Vec<FactoryUnit>,
+    /// Authored IDs stay reserved even after their units are lost.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    starting_unit_ids: BTreeSet<UnitId>,
+    /// One cursor per seat. The vector length fixes the stride for the game.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    last_factory_unit_ids: Vec<Option<UnitId>>,
+    /// Boards saved with a shared cursor reserve all IDs at or above it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "last_factory_unit_id")]
+    last_shared_factory_unit_id: Option<UnitId>,
 }
 
 impl Unit {
+    pub(crate) fn starting(
+        id: UnitId,
+        player_number: PlayerNumber,
+        kind: UnitKind,
+        position: Coordinate,
+        direction: Option<Direction>,
+    ) -> Self {
+        let facing = SpriteFacing::starting(player_number);
+        Self {
+            combat_state: None,
+            combat_facing: None,
+            entrenchment: Entrenchment::Exposed,
+            id,
+            player_number,
+            sprite_facing: direction.map_or(facing, |direction| facing.turned(direction)),
+            kind,
+            resources_visible: true,
+            position_revealed: false,
+            supply_cargo: Vec::new(),
+            hit_points: HitPoints::full(),
+            fuel: Fuel::for_kind(kind),
+            supplies: Supplies::for_kind(kind),
+            exhaustion: Exhaustion::Supplied,
+            location: Location::OnMap(position),
+            direction: if kind == UnitKind::Truck {
+                None
+            } else {
+                direction
+            },
+        }
+    }
+
     pub(crate) fn position_revealed(&self) -> bool {
         self.position_revealed
     }
@@ -792,6 +852,14 @@ impl Unit {
 }
 
 impl Scenario {
+    pub(crate) fn can_field_combat_units(&self, player: PlayerNumber) -> bool {
+        // Embarked troops still count toward victory.
+        let has_combat_units = self.units.iter().any(|unit| {
+            unit.player_number() == player && unit.is_alive() && unit.kind().is_combat()
+        });
+        has_combat_units || factory::can_supply_combat_units(self, player)
+    }
+
     pub fn passenger_count(&self, carrier: UnitId) -> usize {
         self.units
             .iter()
@@ -804,29 +872,14 @@ impl Scenario {
         let units = definition
             .units
             .iter()
-            .map(|starting| Unit {
-                combat_state: None,
-                combat_facing: None,
-                entrenchment: Entrenchment::Exposed,
-                id: UnitId(starting.id),
-                player_number: starting.player_number,
-                sprite_facing: starting.direction.map_or(
-                    SpriteFacing::starting(starting.player_number),
-                    |direction| SpriteFacing::starting(starting.player_number).turned(direction),
-                ),
-                kind: starting.kind,
-                resources_visible: true,
-                position_revealed: false,
-                supply_cargo: Vec::new(),
-                hit_points: HitPoints::full(),
-                fuel: Fuel::for_kind(starting.kind),
-                supplies: Supplies::for_kind(starting.kind),
-                exhaustion: Exhaustion::Supplied,
-                location: Location::OnMap(starting.position),
-                direction: match starting.kind {
-                    UnitKind::Truck => None,
-                    _ => starting.direction,
-                },
+            .map(|starting| {
+                Unit::starting(
+                    UnitId(starting.id),
+                    starting.player_number,
+                    starting.kind,
+                    starting.position,
+                    starting.direction,
+                )
             })
             .collect();
         let buildings = definition
@@ -840,6 +893,14 @@ impl Scenario {
             buildings,
             supply_crates: Vec::new(),
             purses: [Purse::default(); 2],
+            factory_units: Vec::new(),
+            starting_unit_ids: definition
+                .units
+                .iter()
+                .map(|unit| UnitId(unit.id))
+                .collect(),
+            last_factory_unit_ids: Vec::new(),
+            last_shared_factory_unit_id: None,
         })
     }
 
@@ -847,13 +908,83 @@ impl Scenario {
         self.purses[player.index()]
     }
 
+    pub(crate) fn debit_purse(
+        &mut self,
+        player: PlayerNumber,
+        dollars: i32,
+    ) -> Result<(), &'static str> {
+        self.purses[player.index()].debit(dollars)
+    }
+
+    pub(crate) fn allocate_factory_unit_id(
+        &mut self,
+        seat: FactoryIdSeat,
+    ) -> Result<UnitId, &'static str> {
+        let id = self
+            .available_factory_unit_ids(seat)?
+            .next()
+            .ok_or("no more unit ids are available.")?;
+        self.last_factory_unit_ids.resize(seat.count, None);
+        let cursor = self
+            .last_factory_unit_ids
+            .get_mut(seat.index)
+            .ok_or("invalid factory id seat.")?;
+        *cursor = Some(id);
+        Ok(id)
+    }
+
+    pub(crate) fn available_factory_unit_ids(
+        &self,
+        seat: FactoryIdSeat,
+    ) -> Result<impl Iterator<Item = UnitId>, &'static str> {
+        let stride = u16::try_from(seat.count).map_err(|_| "too many seats for factory ids.")?;
+        let offset = u16::try_from(seat.index).map_err(|_| "invalid factory id seat.")?;
+        if offset >= stride {
+            return Err("invalid factory id seat.");
+        }
+        if !self.last_factory_unit_ids.is_empty() && self.last_factory_unit_ids.len() != seat.count
+        {
+            return Err("the number of factory id seats has changed.");
+        }
+
+        // Each seat descends through a disjoint sequence of IDs.
+        let first = match self
+            .last_factory_unit_ids
+            .get(seat.index)
+            .copied()
+            .flatten()
+        {
+            Some(last) => last.0.checked_sub(stride),
+            None => Some(u16::MAX - offset),
+        };
+        Ok(
+            std::iter::successors(first, move |candidate| candidate.checked_sub(stride))
+                .take_while(|candidate| *candidate > 0)
+                .map(UnitId)
+                .filter(|id| {
+                    self.last_shared_factory_unit_id
+                        .is_none_or(|last| *id < last)
+                        && !self.starting_unit_ids.contains(id)
+                        && !self.units.iter().any(|unit| unit.unit_id() == *id)
+                }),
+        )
+    }
+
     pub(crate) fn conceal_opponent_purse(&mut self, player: PlayerNumber) {
         self.purses[player.opponent().index()] = Purse::default();
     }
 
+    pub(crate) fn conceal_opponent_factory_units(&mut self, player: PlayerNumber) {
+        self.factory_units
+            .retain(|unit| unit.belongs_to(&self.buildings, player));
+        // Keep ID issuance history on the authoritative board.
+        self.starting_unit_ids.clear();
+        self.last_factory_unit_ids.clear();
+        self.last_shared_factory_unit_id = None;
+    }
+
     /// Cash settlement is available on boards with cities, even if this side has no survivors.
     pub(crate) fn city_income(&self, player: PlayerNumber) -> Option<Income> {
-        const CITY_INCOME_DOLLARS: i32 = 1_000;
         let mut cities = self
             .buildings
             .iter()
@@ -985,6 +1116,89 @@ mod tests {
         test_support::{FixtureValue, TestResult},
         unit_order::UnitOrderKind,
     };
+
+    #[test]
+    fn factory_ids_descend_past_lost_starting_units_and_survive_serialization() -> TestResult<()> {
+        let seat = FactoryIdSeat { index: 0, count: 1 };
+        let mut definition = MapDefinition::parse(COMBINED_ARMS_MAP).fixture()?;
+        definition.units.first_mut().fixture()?.id = u16::MAX;
+        definition.units.get_mut(1).fixture()?.id = u16::MAX - 2;
+        let mut scenario = definition.scenario().fixture()?;
+        scenario
+            .units
+            .retain(|unit| unit.unit_id() != UnitId(u16::MAX));
+
+        assert_eq!(
+            scenario.allocate_factory_unit_id(seat),
+            Ok(UnitId(u16::MAX - 1))
+        );
+        let saved = serde_json::to_vec(&scenario)?;
+        let mut restored: Scenario = serde_json::from_slice(&saved)?;
+        restored
+            .units
+            .retain(|unit| unit.unit_id() != UnitId(u16::MAX - 2));
+        assert_eq!(
+            restored.allocate_factory_unit_id(seat),
+            Ok(UnitId(u16::MAX - 3))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn factory_ids_follow_independent_sequences_for_three_seats() -> TestResult<()> {
+        let mut definition = MapDefinition::parse(COMBINED_ARMS_MAP).fixture()?;
+        definition.units.first_mut().fixture()?.id = u16::MAX - 3;
+        let mut scenario = definition.scenario().fixture()?;
+        let allocate = |scenario: &mut Scenario, index| {
+            scenario.allocate_factory_unit_id(FactoryIdSeat { index, count: 3 })
+        };
+
+        assert_eq!(allocate(&mut scenario, 0), Ok(UnitId(u16::MAX)));
+        assert_eq!(allocate(&mut scenario, 2), Ok(UnitId(u16::MAX - 2)));
+        assert_eq!(allocate(&mut scenario, 2), Ok(UnitId(u16::MAX - 5)));
+        assert_eq!(allocate(&mut scenario, 1), Ok(UnitId(u16::MAX - 1)));
+        assert_eq!(allocate(&mut scenario, 0), Ok(UnitId(u16::MAX - 6)));
+        assert_eq!(allocate(&mut scenario, 1), Ok(UnitId(u16::MAX - 4)));
+        assert_eq!(
+            scenario.allocate_factory_unit_id(FactoryIdSeat { index: 0, count: 4 }),
+            Err("the number of factory id seats has changed.")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn factory_ids_skip_the_range_issued_by_an_older_shared_cursor() -> TestResult<()> {
+        let scenario = Scenario::combined_arms_fixture().fixture()?;
+        let mut saved = serde_json::to_value(&scenario)?;
+        saved
+            .as_object_mut()
+            .fixture()?
+            .insert("last_factory_unit_id".into(), (u16::MAX - 3).into());
+        let mut restored: Scenario = serde_json::from_value(saved)?;
+        assert_eq!(
+            restored.allocate_factory_unit_id(FactoryIdSeat { index: 0, count: 3 }),
+            Ok(UnitId(u16::MAX - 6))
+        );
+        assert_eq!(
+            restored.allocate_factory_unit_id(FactoryIdSeat { index: 2, count: 3 }),
+            Ok(UnitId(u16::MAX - 5))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn factory_id_exhaustion_never_issues_zero_or_wraps() -> TestResult<()> {
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
+        scenario.last_factory_unit_ids = vec![Some(UnitId(2))];
+        assert!(scenario.starting_unit_ids.contains(&UnitId(1)));
+        assert_eq!(
+            scenario.allocate_factory_unit_id(FactoryIdSeat { index: 0, count: 1 }),
+            Err("no more unit ids are available.")
+        );
+        assert_eq!(scenario.last_factory_unit_ids, [Some(UnitId(2))]);
+        assert_eq!(UnitId::parse("65536"), None);
+        Ok(())
+    }
 
     #[test]
     fn road_fuel_counts_cargo_and_refunds_only_discarded_terrain() -> TestResult<()> {
@@ -1623,6 +1837,11 @@ impl Scenario {
     }
     fn supply_rules(&self) -> SupplyRules {
         supplies::rules()
+    }
+
+    /// Dollars paid each turn for a surviving city.
+    fn income_per_city(&self) -> i32 {
+        CITY_INCOME_DOLLARS
     }
 
     fn unit_stats(&self) -> Vec<UnitStats> {

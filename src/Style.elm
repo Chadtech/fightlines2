@@ -222,7 +222,9 @@ module Style exposing
     , maxH35Viewport
     , maxH40Viewport
     , maxH64
+    , maxH68
     , maxHContainerInset4
+    , maxHFull
     , maxHViewportInset24
     , maxHViewportInset40
     , maxHViewportInset6
@@ -1517,6 +1519,16 @@ maxHViewportInset40 =
 maxH64 : Css.Style
 maxH64 =
     Css.maxHeight s64
+
+
+maxH68 : Css.Style
+maxH68 =
+    Css.maxHeight (Css.rem 17)
+
+
+maxHFull : Css.Style
+maxHFull =
+    Css.maxHeight (Css.pct 100)
 
 
 maxH16 : Css.Style

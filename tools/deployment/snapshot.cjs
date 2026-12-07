@@ -5,7 +5,7 @@ const path = require('node:path');
 
 const inputs = [
   'Cargo.toml', 'Cargo.lock', 'VERSION', 'VERSION_RELEASED_AT', 'Makefile', 'elm.json',
-  'package.json', 'package-lock.json', 'src', 'tests', 'tools',
+  '.nvmrc', 'package.json', 'package-lock.json', 'src', 'tests', 'tools',
   'public', 'maps', 'dev-tools', 'deploy',
 ];
 const truckPreview = 'public/audio/movement/truck-volvo-6s.ogg';

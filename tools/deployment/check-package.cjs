@@ -8,6 +8,7 @@ const { test } = require('node:test');
 const { snapshot } = require('./snapshot.cjs');
 
 const deployDirectory = __dirname;
+const projectDirectory = path.resolve(deployDirectory, '../..');
 const supervisorBinary = path.join(
   path.resolve(process.env.CARGO_TARGET_DIR || path.join(deployDirectory, '../../target')),
   'debug', 'fightlines-supervisor');
@@ -99,6 +100,7 @@ test('snapshot includes saved changes and excludes private, ignored, and obsolet
   const git = args => execFileSync('git', args, { cwd: repository, stdio: 'pipe' });
   git(['init', '-q']);
   write(repository, '.gitignore', 'public/ignored.txt\n/deploy/\n');
+  write(repository, '.nvmrc', '24\n');
   write(repository, 'VERSION', '4\n');
   write(repository, 'VERSION_RELEASED_AT', '2026-11-04T02:45:46Z\n');
   write(repository, 'src/changed.rs', 'original');
@@ -122,6 +124,7 @@ test('snapshot includes saved changes and excludes private, ignored, and obsolet
   assert.equal(fs.readFileSync(path.join(destination, 'src/changed.rs'), 'utf8'), 'saved edit');
   assert.equal(fs.readFileSync(path.join(destination, 'public/new-asset.txt'), 'utf8'), 'new asset');
   assert.equal(fs.existsSync(path.join(destination, 'deploy/deploy-remote.sh')), false);
+  assert.equal(fs.readFileSync(path.join(destination, '.nvmrc'), 'utf8'), '24\n');
   assert.equal(fs.readFileSync(path.join(destination, 'VERSION_RELEASED_AT'), 'utf8'), '2026-11-04T02:45:46Z\n');
   for (const file of ['.env', 'public/.env', 'private-notes.txt', 'old/reference.txt',
     'public/ignored.txt', 'deploy/private.env', 'src/deleted.rs', 'public/audio/movement/truck-volvo-6s.ogg']) {
@@ -136,6 +139,9 @@ test('preparation packages frontend output while excluding private files and mac
   const directory = temporary(t);
   const repository = path.join(directory, 'repository');
   const bin = path.join(directory, 'bin');
+  write(repository, '.nvmrc', fs.readFileSync(path.join(projectDirectory, '.nvmrc')));
+  write(repository, 'tools/find-node-bin.sh',
+    fs.readFileSync(path.join(projectDirectory, 'tools/find-node-bin.sh')));
   write(repository, 'VERSION', '4\n');
   write(repository, 'public/audio/movement/keep.txt', 'fixture');
   for (const file of ['deploy.sh', 'snapshot.cjs']) {
@@ -148,6 +154,7 @@ test('preparation packages frontend output while excluding private files and mac
   for (const command of ['npm', 'cargo', 'elm', 'elm-format']) {
     write(bin, command, '#!/bin/bash\nexit 0\n', 0o755);
   }
+  fs.symlinkSync(process.execPath, path.join(bin, 'node'));
   for (const command of ['ssh', 'scp']) write(bin, command, '#!/bin/bash\nexit 99\n', 0o755);
   write(bin, 'ffmpeg', '#!/bin/bash\nprintf OggS > "${@: -1}"\n', 0o755);
   write(bin, 'make', `#!/bin/bash

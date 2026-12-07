@@ -1,0 +1,83 @@
+{
+  "description": "a compact factory playtest. red starts with four cities and a factory. blue starts with infantry, a tank, and a field gun.",
+  "releaseStatus": "Draft",
+  "matchMaking": false,
+  "width": 8,
+  "height": 8,
+  "theme": "GreenForest",
+  "features": [],
+  "depots": [
+    {
+      "position": {
+        "x": 1,
+        "y": 7
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 0,
+        "y": 7
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 0
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 4
+      },
+      "kind": "Factory",
+      "owner": "Player1"
+    }
+  ],
+  "units": [
+    {
+      "id": 3,
+      "position": {
+        "x": 3,
+        "y": 6
+      },
+      "playerNumber": "Player2",
+      "kind": "Infantry",
+      "direction": "West"
+    },
+    {
+      "id": 2,
+      "position": {
+        "x": 5,
+        "y": 4
+      },
+      "playerNumber": "Player2",
+      "kind": "Tank",
+      "direction": "West"
+    },
+    {
+      "id": 1,
+      "position": {
+        "x": 4,
+        "y": 2
+      },
+      "playerNumber": "Player2",
+      "kind": "FieldGun",
+      "direction": "West"
+    }
+  ]
+}

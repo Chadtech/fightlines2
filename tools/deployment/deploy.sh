@@ -56,10 +56,13 @@ Activation drains existing games and lobbies. Feedback, archives, HTTPS, and con
 PLAN
 if [[ $mode == preview ]]; then exit 0; fi
 
+node_bin_dir=$(sh "$repository/tools/find-node-bin.sh")
+if [[ $(command -v node) != "$node_bin_dir/node" ]]; then
+    export PATH="$node_bin_dir:$PATH"
+fi
 for command in node npm cargo elm elm-format make git tar ffmpeg shasum; do
     command -v "$command" >/dev/null || { printf 'Required command missing: %s\n' "$command" >&2; exit 1; }
 done
-node -e 'if (Number(process.versions.node.split(".")[0]) < 22) { console.error("Node.js 22+ is required."); process.exit(1); }'
 if [[ $mode == deploy ]]; then
     for command in ssh scp; do command -v "$command" >/dev/null; done
     test -f "$known_hosts" || { printf 'SSH known-hosts file missing: %s\n' "$known_hosts" >&2; exit 1; }

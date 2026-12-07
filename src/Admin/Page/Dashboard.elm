@@ -817,7 +817,7 @@ update msg model =
                     model
                         |> setShared
                             (Shared.addError
-                                (Just (Error.ElementFocusFailed error))
+                                (Error.ElementFocusFailed error)
                                 model.shared
                             )
                         |> E.withOut

@@ -225,7 +225,7 @@ description building =
             "a neutral defensive position for either player. units occupying its square take 75% less damage from direct and indirect fire."
 
         BuildingKind.City ->
-            "the owner earns $1,000 at the end of each turn the city survives. indirect fire and infantry sabotage can destroy it."
+            "the owner earns $1,000 at the end of each turn the city survives. indirect fire and infantry sabotage can destroy it. infantry who sabotage the city refill their supplies before upkeep."
 
         BuildingKind.Factory ->
             "a factory keeps its starting owner. indirect fire and infantry sabotage can destroy it."

@@ -219,20 +219,24 @@ impl MapDefinition {
                 (_, None) => return Err(invalid("combat units require a facing")),
             }
         }
-        for player_number in PlayerNumber::ALL {
-            if !self
-                .units
-                .iter()
-                .any(|unit| unit.player_number == player_number)
-            {
-                return Err(invalid("each player needs at least one starting unit"));
-            }
-        }
         Ok(map)
     }
 
     pub fn scenario(&self) -> Result<Scenario, MapError> {
         Scenario::from_definition(self)
+    }
+
+    pub fn playable_scenario(&self) -> Result<Scenario, MapError> {
+        let scenario = self.scenario()?;
+        let both_sides_can_fight = PlayerNumber::ALL
+            .into_iter()
+            .all(|player| scenario.can_field_combat_units(player));
+        if !both_sides_can_fight {
+            return Err(MapError::InvalidDefinition(
+                "each player needs a starting combat unit or both a factory and a city".into(),
+            ));
+        }
+        Ok(scenario)
     }
 }
 
@@ -429,10 +433,12 @@ mod tests {
         draft.units.first_mut().fixture()?.direction = None;
         assert!(draft.scenario().is_err());
         let mut draft = original.clone();
-        draft
-            .units
-            .retain(|unit| unit.player_number == PlayerNumber::Player1);
-        assert!(draft.scenario().is_err());
+        for unit in &mut draft.units {
+            if unit.player_number == PlayerNumber::Player2 {
+                unit.kind = UnitKind::Truck;
+            }
+        }
+        assert!(draft.playable_scenario().is_err());
         let mut draft = original.clone();
         draft.buildings.first_mut().fixture()?.position = Coordinate::new(64, 64);
         assert!(draft.scenario().is_err());
