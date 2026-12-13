@@ -1,15 +1,48 @@
 use crate::environment::Environment;
 use actix_web::{
-    HttpRequest,
+    HttpRequest, HttpResponseBuilder,
     cookie::{Cookie, SameSite},
 };
 use blake2::{Blake2s256, Digest};
 use serde::{Deserialize, Serialize};
 
+const SESSION_COOKIE: &str = "fightlines_session";
+const VISITOR_COOKIE: &str = "fightlines_visitor";
+
 /// A browser identity credential. Possession authorizes that player's actions.
 /// It is shared by tabs, is not an account, and is never included in JSON.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SessionToken(String);
+
+/// An anonymous response can arrive after another tab has claimed a seat.
+/// Only a successful create or join may write the player cookie.
+pub(crate) enum CookieChange {
+    Visitor(SessionToken),
+    Player(SessionToken),
+}
+
+impl CookieChange {
+    pub(crate) fn apply(
+        self,
+        request: &HttpRequest,
+        response: &mut HttpResponseBuilder,
+        environment: Environment,
+    ) {
+        match self {
+            Self::Visitor(token) => {
+                response.cookie(token.named_cookie(VISITOR_COOKIE, environment));
+            }
+            Self::Player(token) => {
+                response.cookie(token.cookie(environment));
+                if request.cookie(VISITOR_COOKIE).is_some() {
+                    let mut visitor = token.named_cookie(VISITOR_COOKIE, environment);
+                    visitor.make_removal();
+                    response.cookie(visitor);
+                }
+            }
+        }
+    }
+}
 
 /// A one-way browser identifier for persisted matchmaking records.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
@@ -44,13 +77,23 @@ impl SessionToken {
     }
 
     pub fn from_request(request: &HttpRequest) -> Option<Self> {
-        request
-            .cookie("fightlines_session")
-            .map(|cookie| Self(cookie.value().to_owned()))
+        // A late visitor cookie must never take precedence, in either header order.
+        [SESSION_COOKIE, VISITOR_COOKIE]
+            .into_iter()
+            .find_map(|name| {
+                request
+                    .cookie(name)
+                    .filter(|cookie| !cookie.value().is_empty())
+                    .map(|cookie| Self(cookie.value().to_owned()))
+            })
     }
 
     pub fn cookie(&self, environment: Environment) -> Cookie<'static> {
-        Cookie::build("fightlines_session", self.0.clone())
+        self.named_cookie(SESSION_COOKIE, environment)
+    }
+
+    fn named_cookie(&self, name: &'static str, environment: Environment) -> Cookie<'static> {
+        Cookie::build(name, self.0.clone())
             .path("/")
             .http_only(true)
             .secure(environment == Environment::Production)

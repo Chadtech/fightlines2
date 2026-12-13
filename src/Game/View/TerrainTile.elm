@@ -323,7 +323,7 @@ portrait map position =
         [ Svg.svg
             [ SA.viewBox "0 0 16 16"
             , Aria.role Aria.Image
-            , Aria.label (Terrain.label terrain)
+            , Aria.label (Terrain.label { includeRoadShape = False } terrain)
             , A.css
                 [ S.block
                 , S.w128px

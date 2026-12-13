@@ -1,4 +1,5 @@
 use crate::{
+    factory::FactoryCargo,
     map::Coordinate,
     movement::MovementRule,
     scenario::{Direction, ResourceKind, Scenario},
@@ -73,19 +74,18 @@ impl AcceptedUnitOrder {
     fn crate_unloads(&self) -> &[CrateUnload] {
         match self.order.supply() {
             Some(SupplyOrder::UnloadCrates(unloads))
+            | Some(SupplyOrder::UnloadAndLoadFactory { unloads, .. })
             | Some(SupplyOrder::UnloadFuelAndLoadSupplies { unloads, .. }) => unloads,
             _ => &[],
         }
     }
 
     fn load_crates(&self) -> i32 {
-        match self.order.supply() {
-            Some(SupplyOrder::LoadCrates(count))
-            | Some(SupplyOrder::UnloadFuelAndLoadSupplies {
-                load_crates: count, ..
-            }) => *count as i32,
-            _ => 0,
-        }
+        self.order.supply().map_or(0, SupplyOrder::load_count) as i32
+    }
+
+    fn refinery_fuel(&self) -> Option<i32> {
+        self.order.supply().and_then(SupplyOrder::refinery_fuel)
     }
 
     fn pickup_ground_freight(&self) -> Option<ResourceKind> {
@@ -93,6 +93,21 @@ impl AcceptedUnitOrder {
             Some(SupplyOrder::PickUpGroundFreight { kind, .. }) => Some(*kind),
             _ => None,
         }
+    }
+
+    fn factory_cargo(&self) -> Option<&FactoryCargo> {
+        self.order.supply().and_then(SupplyOrder::factory_cargo)
+    }
+}
+
+#[graphql_object]
+impl FactoryCargo {
+    fn crates(&self) -> i32 {
+        self.crates as i32
+    }
+
+    fn passengers(&self) -> Vec<String> {
+        self.passengers.iter().map(ToString::to_string).collect()
     }
 }
 
@@ -115,5 +130,69 @@ impl CrateUnload {
 
     fn destination(&self) -> Coordinate {
         self.destination
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        scenario::UnitId,
+        supplies::BuildingLoad,
+        test_support::{FixtureValue, TestResult},
+        unit_order::{Journey, TransportPlan},
+    };
+
+    #[test]
+    fn mixed_pickup_preserves_both_sources_on_the_waiting_screen() -> TestResult {
+        let position = Coordinate::new(2, 1);
+        let unit_id = UnitId::parse("4").fixture()?;
+        let passenger = UnitId::parse("21").fixture()?;
+        for source in [
+            BuildingLoad::Depot(1),
+            BuildingLoad::Refinery { fuel: 512 },
+            BuildingLoad::Factory(FactoryCargo {
+                crates: 0,
+                passengers: vec![passenger],
+            }),
+        ] {
+            let supply = SupplyOrder::PickUpGroundFreight {
+                position,
+                kind: ResourceKind::Supply,
+                building: Some(source.clone()),
+            };
+            let accepted = AcceptedUnitOrder {
+                order: UnitOrder {
+                    unit_id,
+                    action: OrderAction::Transport(TransportPlan {
+                        journey: Journey::Stationary(position),
+                        unloads: vec![],
+                        supply,
+                    }),
+                },
+                movement_cost: 0,
+            };
+            assert_eq!(accepted.pickup_ground_freight(), Some(ResourceKind::Supply));
+            match source {
+                BuildingLoad::Depot(_) => {
+                    assert_eq!(accepted.load_crates(), 1);
+                    assert_eq!(accepted.refinery_fuel(), None);
+                    assert!(accepted.factory_cargo().is_none());
+                }
+                BuildingLoad::Refinery { fuel } => {
+                    assert_eq!(accepted.load_crates(), 1);
+                    assert_eq!(accepted.refinery_fuel(), Some(fuel));
+                    assert!(accepted.factory_cargo().is_none());
+                }
+                BuildingLoad::Factory(_) => {
+                    assert_eq!(accepted.load_crates(), 0);
+                    assert_eq!(
+                        accepted.factory_cargo().fixture()?.passengers,
+                        vec![passenger]
+                    );
+                }
+            }
+        }
+        Ok(())
     }
 }

@@ -178,9 +178,15 @@ impl MapDefinition {
         let mut building_positions = BTreeSet::new();
         for building in &self.buildings {
             match (building.kind.requires_owner(), building.owner) {
-                (true, None) => return Err(invalid("cities and factories require an owner")),
+                (true, None) => {
+                    return Err(invalid(
+                        "cities, factories, and refineries require an owner",
+                    ));
+                }
                 (false, Some(_)) => {
-                    return Err(invalid("only cities and factories can have an owner"));
+                    return Err(invalid(
+                        "only cities, factories, and refineries can have an owner",
+                    ));
                 }
                 _ => {}
             }
@@ -233,7 +239,7 @@ impl MapDefinition {
             .all(|player| scenario.can_field_combat_units(player));
         if !both_sides_can_fight {
             return Err(MapError::InvalidDefinition(
-                "each player needs a starting combat unit or both a factory and a city".into(),
+                "each player needs a combat unit or a factory that can deploy infantry".into(),
             ));
         }
         Ok(scenario)
@@ -251,7 +257,11 @@ mod tests {
 
     #[test]
     fn owned_building_placements_require_and_preserve_their_owner() -> TestResult<()> {
-        for kind in [BuildingKind::City, BuildingKind::Factory] {
+        for kind in [
+            BuildingKind::City,
+            BuildingKind::Factory,
+            BuildingKind::Refinery,
+        ] {
             let mut definition = definition()?;
             definition.buildings.first_mut().fixture()?.kind = kind;
             assert!(definition.scenario().is_err());

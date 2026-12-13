@@ -15,11 +15,12 @@ type BuildingKind
     | Fortress
     | City
     | Factory
+    | Refinery
 
 
 list : List BuildingKind
 list =
-    [ Supply, Fuel, Fortress, City, Factory ]
+    [ Supply, Fuel, Fortress, City, Factory, Refinery ]
 
 
 decoder : Decoder BuildingKind
@@ -42,6 +43,9 @@ decoder =
 
                     "FACTORY" ->
                         Decode.succeed Factory
+
+                    "REFINERY" ->
+                        Decode.succeed Refinery
 
                     _ ->
                         Decode.fail ("Invalid BuildingKind type, " ++ string ++ " try re-running the @dillonkearns/elm-graphql CLI ")
@@ -67,6 +71,9 @@ toString enum____ =
 
         Factory ->
             "FACTORY"
+
+        Refinery ->
+            "REFINERY"
 
 
 {-| Convert from a String representation to an elm representation enum.
@@ -97,6 +104,9 @@ fromString enumString____ =
 
         "FACTORY" ->
             Just Factory
+
+        "REFINERY" ->
+            Just Refinery
 
         _ ->
             Nothing

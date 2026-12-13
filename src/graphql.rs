@@ -26,7 +26,7 @@ use crate::{
     scenario::UnitKind,
     server_limits::{self, ClientAddress, Operation},
     server_log::{self, RequestId},
-    session_token::SessionToken,
+    session_token::{self, SessionToken},
     store::Store,
 };
 use actix_web::{HttpRequest, HttpResponse, error::BlockingError, web};
@@ -34,10 +34,7 @@ use juniper::{
     EmptySubscription, FieldResult, RootNode, graphql_object,
     http::{GraphQLRequest, GraphQLResponse},
 };
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::{Arc, OnceLock};
 use tracing::{Dispatch, Span};
 
 mod limits;
@@ -90,8 +87,9 @@ pub struct Context {
     pub matchmaking_sms: Option<Arc<matchmaking_sms::Alerts>>,
     pub editor: map_editor::Access,
     pub archives: game_archive::Access,
-    identity: Mutex<Option<SessionToken>>,
-    persist_identity: AtomicBool,
+    request_identity: Option<SessionToken>,
+    new_visitor: OnceLock<SessionToken>,
+    player_session: OnceLock<SessionToken>,
 }
 
 impl juniper::Context for Context {}
@@ -108,18 +106,43 @@ impl Context {
     }
 
     pub fn identity(&self) -> Option<SessionToken> {
-        self.identity
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
+        self.request_identity
+            .as_ref()
+            .or(self.player_session.get())
+            .or(self.new_visitor.get())
+            .cloned()
     }
 
-    pub fn set_identity(&self, identity: SessionToken) {
-        self.persist_identity.store(true, Ordering::Relaxed);
-        *self
-            .identity
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(identity);
+    /// A join must be recoverable even if the entire response is lost.
+    /// A cookie issued by an earlier field in this document is still in transit.
+    pub fn join_identity(&self) -> FieldResult<SessionToken> {
+        self.request_identity
+            .clone()
+            .ok_or_else(|| "please enable cookies and reload the page before joining.".into())
+    }
+
+    pub fn ensure_identity(&self) -> FieldResult<SessionToken> {
+        if let Some(identity) = self.identity() {
+            return Ok(identity);
+        }
+        let identity = SessionToken::from_token(self.store.next_token()?);
+        Ok(self.new_visitor.get_or_init(|| identity).clone())
+    }
+
+    pub fn confirm_player(&self, identity: SessionToken) {
+        self.player_session.get_or_init(|| identity);
+    }
+
+    fn cookie_change(self) -> Option<session_token::CookieChange> {
+        // A document may send visitor chat and then create a lobby with the same token.
+        self.player_session
+            .into_inner()
+            .map(session_token::CookieChange::Player)
+            .or_else(|| {
+                self.new_visitor
+                    .into_inner()
+                    .map(session_token::CookieChange::Visitor)
+            })
     }
 }
 
@@ -171,7 +194,9 @@ impl Query {
     }
 
     fn match_making(context: &Context) -> FieldResult<match_making::Snapshot> {
-        match_making::get(context)
+        let snapshot = match_making::get(context)?;
+        context.ensure_identity()?;
+        Ok(snapshot)
     }
 
     fn matchmaking_room(context: &Context, ticket: String) -> FieldResult<MatchmakingRoom> {
@@ -283,7 +308,9 @@ impl Query {
     }
 
     fn lobby(context: &Context, id: String) -> FieldResult<Snapshot> {
-        lobby::get(context, LobbyId::from_token(id))
+        let snapshot = lobby::get(context, LobbyId::from_token(id))?;
+        context.ensure_identity()?;
+        Ok(snapshot)
     }
 
     fn game(context: &Context, id: String) -> FieldResult<GameSnapshot> {
@@ -543,7 +570,7 @@ pub fn schema() -> Schema {
 enum ExecutedRequest {
     Completed {
         body: String,
-        identity: Option<SessionToken>,
+        player_cookie: Option<session_token::CookieChange>,
         admin_cookie: Option<admin::CookieChange>,
     },
     Rejected(limits::Rejection),
@@ -590,9 +617,7 @@ async fn execute_request(
                 Ok(ExecutedRequest::Completed {
                     body: serde_json::to_string(&GraphQLResponse::from_result(result))?,
                     admin_cookie: context.admin.take_cookie_change(),
-                    identity: context
-                        .identity()
-                        .filter(|_| context.persist_identity.load(Ordering::Relaxed)),
+                    player_cookie: context.cookie_change(),
                 })
             })
         })
@@ -622,8 +647,6 @@ pub async fn handle(
         Ok(permit) => permit,
         Err(rejection) => return span.in_scope(|| rejected_request(rejection, request_id)),
     };
-    // Mutations in one document share the newly created browser identity.
-    let original = SessionToken::from_request(&request);
     let context = Context {
         admin: admin::Access::from_request(endpoint.admin.clone(), &request, environment),
         store: store.into_inner(),
@@ -650,8 +673,9 @@ pub async fn handle(
                 None => game_archive::Access::Disabled,
             },
         },
-        identity: Mutex::new(original),
-        persist_identity: AtomicBool::new(false),
+        request_identity: SessionToken::from_request(&request),
+        new_visitor: OnceLock::new(),
+        player_session: OnceLock::new(),
     };
     let executed = execute_request(
         input.into_inner(),
@@ -672,12 +696,12 @@ pub async fn handle(
                 .finish();
         }
     };
-    let (body, identity, admin_cookie) = match executed {
+    let (body, player_cookie, admin_cookie) = match executed {
         ExecutedRequest::Completed {
             body,
-            identity,
+            player_cookie,
             admin_cookie,
-        } => (body, identity, admin_cookie),
+        } => (body, player_cookie, admin_cookie),
         ExecutedRequest::Rejected(rejection) => {
             return span.in_scope(|| rejected_request(rejection, request_id));
         }
@@ -685,8 +709,8 @@ pub async fn handle(
     let mut response = HttpResponse::Ok();
     response.insert_header(("Cache-Control", "no-store"));
     response.insert_header(("X-Request-Id", request_id.to_string()));
-    if let Some(identity) = identity {
-        response.cookie(identity.cookie(environment));
+    if let Some(change) = player_cookie {
+        change.apply(&request, &mut response, environment);
     }
     if let Some(change) = admin_cookie {
         response.cookie(change.cookie(environment));
@@ -731,8 +755,9 @@ pub fn export_schema() -> std::io::Result<()> {
         matchmaking_sms: None,
         editor: map_editor::Access::Disabled,
         archives: game_archive::Access::Disabled,
-        identity: Mutex::new(None),
-        persist_identity: AtomicBool::new(false),
+        request_identity: None,
+        new_visitor: OnceLock::new(),
+        player_session: OnceLock::new(),
     };
     let (data, errors) =
         juniper::introspect(&schema(), &context, juniper::IntrospectionFormat::All)
@@ -761,6 +786,7 @@ mod tests {
     };
     use actix_web::{App, http::StatusCode, test};
     use serde_json::{Value, json};
+    use std::sync::Mutex;
 
     const FIELDS: &str = "id name mapType players { name isHost } isHost isMember gameUrl";
 
@@ -1090,6 +1116,131 @@ mod tests {
     }
 
     #[actix_web::test]
+    async fn joins_require_a_cookie_from_a_previous_request() -> TestResult {
+        let app = test::init_service(
+            App::new()
+                .app_data(web::Data::new(Store::new(crate::seed::Seed::new([30; 32]))))
+                .app_data(web::Data::new(endpoint(Environment::Development)))
+                .route("/graphql", web::post().to(handle)),
+        )
+        .await;
+        let request = |query: &str| {
+            test::TestRequest::post()
+                .uri("/graphql")
+                .set_json(json!({ "query": query }))
+        };
+        let create = r#"createLobby(name: "Host", lobbyName: "Invite") { id }"#;
+        let host = request(&format!("mutation {{ {create} }}"));
+        let created: Value = test::call_and_read_body_json(&app, host.to_request()).await;
+        let id = created["data"]["createLobby"]["id"].as_str().fixture()?;
+
+        for join in [
+            format!(r#"joinLobby(id: {id:?}, name: "Guest") {{ id }}"#),
+            r#"joinMatchMaking(name: "Guest") { __typename }"#.to_owned(),
+        ] {
+            let mutation = format!("mutation {{ {join} }}");
+            for attempt in [
+                request(&mutation),
+                request(&mutation).insert_header(("Cookie", "fightlines_session=")),
+                request(&format!("mutation {{ {create} {join} }}")),
+            ] {
+                let response = test::call_service(&app, attempt.to_request()).await;
+                let body: Value = test::read_body_json(response).await;
+                assert_eq!(
+                    body["errors"][0]["message"],
+                    "please enable cookies and reload the page before joining.",
+                    "{body}"
+                );
+            }
+        }
+
+        // The lobby still has a free seat and a new arrival has nobody to pair with.
+        let load = request(&format!("{{ lobby(id: {id:?}) {{ players {{ name }} }} }}"));
+        let response = test::call_service(&app, load.to_request()).await;
+        let cookie = response.response().cookies().next().fixture()?.into_owned();
+        let lobby: Value = test::read_body_json(response).await;
+        assert_eq!(
+            lobby["data"]["lobby"]["players"],
+            json!([{ "name": "Host" }])
+        );
+        assert_eq!(cookie.name(), "fightlines_visitor");
+        let join = request(r#"mutation { joinMatchMaking(name: "New") { __typename } }"#)
+            .cookie(cookie.clone());
+        let response = test::call_service(&app, join.to_request()).await;
+        let player = response
+            .response()
+            .cookies()
+            .find(|issued| issued.name() == "fightlines_session")
+            .fixture()?
+            .into_owned();
+        assert_eq!(player.value(), cookie.value());
+        assert!(response.response().cookies().any(|issued| {
+            issued.name() == cookie.name() && issued.max_age().is_some_and(|age| age.is_zero())
+        }));
+        let queued: Value = test::read_body_json(response).await;
+        assert_eq!(
+            queued["data"]["joinMatchMaking"]["__typename"],
+            "MatchMakingWaiting"
+        );
+        Ok(())
+    }
+
+    #[actix_web::test]
+    async fn delayed_visitor_cookie_cannot_displace_a_joined_player() -> TestResult<()> {
+        let app = test::init_service(
+            App::new()
+                .app_data(web::Data::new(Store::new(crate::seed::Seed::new([31; 32]))))
+                .app_data(web::Data::new(endpoint(Environment::Development)))
+                .route("/graphql", web::post().to(handle)),
+        )
+        .await;
+        let request = |query: &str| {
+            test::TestRequest::post()
+                .uri("/graphql")
+                .set_json(json!({ "query": query }))
+        };
+        let create =
+            request(r#"mutation { createLobby(name: "Host", lobbyName: "Invite") { id } }"#);
+        let created: Value = test::call_and_read_body_json(&app, create.to_request()).await;
+        let id = created["data"]["createLobby"]["id"].as_str().fixture()?;
+        let lobby = format!("{{ lobby(id: {id:?}) {{ isMember isHost }} }}");
+        let load = test::call_service(&app, request(&lobby).to_request()).await;
+        let visitor = load.response().cookies().next().fixture()?.into_owned();
+        let other = request("{ matchMaking { __typename } }");
+        let late = test::call_service(&app, other.to_request()).await;
+        let stale = late.response().cookies().next().fixture()?.into_owned();
+        assert_eq!(stale.name(), "fightlines_visitor");
+        assert_ne!(visitor.value(), stale.value());
+
+        let join = request(&format!(
+            r#"mutation {{ joinLobby(id: {id:?}, name: "Guest") {{ isMember }} }}"#
+        ))
+        .cookie(visitor.clone());
+        let response = test::call_service(&app, join.to_request()).await;
+        let player = response
+            .response()
+            .cookies()
+            .find(|cookie| cookie.name() == "fightlines_session")
+            .fixture()?
+            .into_owned();
+        assert_eq!(player.value(), visitor.value());
+        for cookies in [
+            format!("{}; {}", stale.stripped(), player.stripped()),
+            format!("{}; {}", player.stripped(), stale.stripped()),
+        ] {
+            let read = request(&lobby).insert_header(("Cookie", cookies));
+            let response = test::call_service(&app, read.to_request()).await;
+            assert_eq!(response.response().cookies().count(), 0);
+            let body: Value = test::read_body_json(response).await;
+            assert_eq!(
+                body["data"]["lobby"],
+                json!({"isMember": true, "isHost": false})
+            );
+        }
+        Ok(())
+    }
+
+    #[actix_web::test]
     async fn hosting_environment_controls_host_and_guest_cookie_security() -> TestResult<()> {
         use actix_web::cookie::SameSite;
 
@@ -1116,7 +1267,7 @@ mod tests {
             let id = body["data"]["createLobby"]["id"].as_str().fixture()?;
             let request = test::TestRequest::post()
                 .uri("http://localhost/graphql")
-                .set_json(json!({"query": format!("mutation {{ joinLobby(id: \"{id}\", name: \"Guest\") {{ id }} }}")}))
+                .set_json(json!({"query": format!("{{ lobby(id: {id:?}) {{ id }} }}")}))
                 .to_request();
             let response = test::call_service(&app, request).await;
             assert_eq!(response.status(), StatusCode::OK);
@@ -1409,11 +1560,12 @@ mod tests {
                 assert!(selected.get("errors").is_none(), "{selected}");
                 None
             } else {
-                let (joined, guest) = execute!(
+                let (_, guest) = execute!(format!("{{ lobby(id: {id:?}) {{ id }} }}"), None);
+                let (joined, _) = execute!(
                     format!(
                         "mutation {{ joinLobby(id: \"{id}\", name: \"Archive guest\") {{ id }} }}"
                     ),
-                    None
+                    guest.clone()
                 );
                 assert!(joined.get("errors").is_none(), "{joined}");
                 guest
@@ -1573,9 +1725,10 @@ mod tests {
                         None
                     );
                     let id = created["data"]["createLobby"]["id"].as_str().fixture()?;
-                    let (joined, guest) = execute!(
+                    let (_, guest) = execute!(format!("{{ lobby(id: {id:?}) {{ id }} }}"), None);
+                    let (joined, _) = execute!(
                         format!("mutation {{ joinLobby(id: \"{id}\", name: \"Guest\") {{ id }} }}"),
-                        None
+                        guest.clone()
                     );
                     assert!(joined.get("errors").is_none(), "{joined}");
                     if swapped {
@@ -1745,6 +1898,10 @@ mod tests {
                     );
                     let host = host.fixture()?;
                     let id = created["data"]["createLobby"]["id"].as_str().fixture()?;
+                    let (_, issued) =
+                        execute!(format!("{{ lobby(id: {id:?}) {{ id }} }}"), guest.clone());
+                    assert_eq!(issued.is_some(), guest.is_none());
+                    let guest = issued.or(guest);
                     let (chosen, _) = execute!(
                         format!(
                             "mutation {{ setLobbySide(id: \"{id}\", playerNumber: {side}) {{ id }} }}"
@@ -1790,7 +1947,7 @@ mod tests {
                         assert_eq!(players[0]["controller"], "HUMAN");
                         assert_eq!(players[0]["playerNumber"], side);
                     }
-                    let (joined, new_guest) = execute!(&join, guest.clone());
+                    let (joined, _) = execute!(&join, guest.clone());
                     assert!(joined.get("errors").is_none(), "{joined}");
                     assert_eq!(joined["data"]["joinLobby"]["isMember"], true);
                     assert_eq!(joined["data"]["joinLobby"]["players"][1]["isYou"], true);
@@ -1798,7 +1955,7 @@ mod tests {
                         joined["data"]["joinLobby"]["players"][1]["controller"],
                         "HUMAN"
                     );
-                    let (rejoined, _) = execute!(&join, new_guest.or(guest));
+                    let (rejoined, _) = execute!(&join, guest);
                     assert!(rejoined.get("errors").is_none(), "{rejoined}");
                     assert_eq!(
                         rejoined["data"]["joinLobby"]["players"]
@@ -1894,13 +2051,13 @@ mod tests {
             updated["data"]["setLobbyController"]["players"][1]["controller"],
             controller
         );
-        let (public, _) = execute!(
+        let (public, guest) = execute!(
             format!("{{ lobby(id: \"{id}\") {{ isMember isHost }} }}"),
             None
         );
         assert_eq!(public["data"]["lobby"]["isMember"], false);
         let join = format!("mutation {{ joinLobby(id: \"{id}\", name: \"Guest\") {{ id }} }}");
-        let (full, _) = execute!(&join, None);
+        let (full, _) = execute!(&join, guest.clone());
         assert!(full["errors"].is_array());
         let human = format!(
             "mutation {{ setLobbyController(id: \"{id}\", controller: HUMAN) {{ players {{ isAi }} }} }}"
@@ -2006,9 +2163,9 @@ mod tests {
             host.clone()
         );
         let other_id = created["data"]["createLobby"]["id"].as_str().fixture()?;
-        let (joined, guest) = execute!(
+        let (joined, _) = execute!(
             format!("mutation {{ joinLobby(id: \"{other_id}\", name: \"Guest\") {{ id }} }}"),
-            None
+            guest.clone()
         );
         assert!(joined.get("errors").is_none());
         let change = format!(
@@ -2130,11 +2287,12 @@ mod tests {
                     assert!(selected.get("errors").is_none(), "{selected}");
                     None
                 } else {
-                    let (joined, guest) = execute!(
+                    let (_, guest) = execute!(format!("{{ lobby(id: {id:?}) {{ id }} }}"), None);
+                    let (joined, _) = execute!(
                         format!(
                             "mutation {{ joinLobby(id: \"{id}\", name: \"Guest\") {{ {roster} }} }}"
                         ),
-                        None
+                        guest.clone()
                     );
                     assert!(joined.get("errors").is_none(), "{joined}");
                     assert_eq!(
@@ -2460,10 +2618,11 @@ mod tests {
         assert_eq!(created["data"]["createLobby"]["name"], "Friday Night");
         assert!(created["data"]["createLobby"]["gameUrl"].is_null());
         let id = created["data"]["createLobby"]["id"].as_str().fixture()?;
-        let (visitor, _) = execute!(
+        let (visitor, guest) = execute!(
             format!("{{ lobby(id: \"{id}\") {{ {FIELDS} }} health }}"),
             None
         );
+        let guest = guest.fixture()?;
         assert_eq!(visitor["data"]["lobby"]["name"], "Friday Night");
         assert_eq!(visitor["data"]["lobby"]["isMember"], false);
         assert_eq!(visitor["data"]["health"], true);
@@ -2489,13 +2648,12 @@ mod tests {
         );
         let (duplicate, _) = execute!(
             format!("mutation {{ joinLobby(id: \"{id}\", name: \"chad\") {{ {FIELDS} }} }}"),
-            None
+            Some(guest.clone())
         );
         assert!(duplicate["errors"].is_array());
         let join =
             format!("mutation {{ joinLobby(id: \"{id}\", name: \"Walter\") {{ {FIELDS} }} }}");
-        let (joined, guest) = execute!(&join, None);
-        let guest = guest.fixture()?;
+        let (joined, _) = execute!(&join, Some(guest.clone()));
         assert_eq!(
             joined["data"]["joinLobby"]["players"]
                 .as_array()
@@ -2504,7 +2662,9 @@ mod tests {
             2
         );
         assert_eq!(joined["data"]["joinLobby"]["isHost"], false);
+        // Retry with only the cookie from the page load, as if the join response was lost.
         let (rejoined, _) = execute!(&join, Some(guest.clone()));
+        assert_eq!(rejoined["data"]["joinLobby"]["isMember"], true);
         assert_eq!(
             rejoined["data"]["joinLobby"]["players"]
                 .as_array()
@@ -2512,9 +2672,10 @@ mod tests {
                 .len(),
             2
         );
+        let (_, third) = execute!(format!("{{ lobby(id: {id:?}) {{ id }} }}"), None);
         let (full, cookie) = execute!(
             format!("mutation {{ joinLobby(id: \"{id}\", name: \"Third\") {{ id }} }}"),
-            None
+            third.clone()
         );
         assert!(
             full["errors"][0]["message"]
@@ -2587,7 +2748,7 @@ mod tests {
             Some(host.clone())
         );
         assert_eq!(polled["data"]["lobby"]["gameUrl"], format!("/game/{id}"));
-        let (late, _) = execute!(&join, None);
+        let (late, _) = execute!(&join, third);
         assert!(
             late["errors"][0]["message"]
                 .as_str()

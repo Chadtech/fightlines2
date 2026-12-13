@@ -46,7 +46,7 @@ security from client-supplied forwarding headers.
 ## Admin dashboard and password setup
 
 `/admin` runs the operator app in development and production. Its dashboard
-shows concurrent games, waiting lobbies, feedback, browser planning errors,
+shows concurrent games, waiting lobbies, feedback, planning and resolution errors,
 recorded games, and player analytics.
 Game status polls every five seconds without renewing player or lobby activity.
 Concurrent games means started, unfinished games; finished games retained in
@@ -97,7 +97,7 @@ runs at once. These limits also apply to aliases in a GraphQL document. Missing
 or forged admin cookies never grant access, including through the public
 `/graphql` endpoint. Keep the production development flags disabled.
 
-Feedback is read in pages of 50. Recordings and planning errors are read in
+Feedback is read in pages of 50. Recordings and turn error reports are read in
 pages of 20. Refresh updates these lists while ordinary polling reads live status.
 Corrupt entries are indicated alongside readable ones. Browser assets include
 `admin.html`, `admin.js`, and `elm-admin.js` in addition to the player files.
@@ -412,7 +412,7 @@ retirement disables them. A machine reboot still loses in-memory sessions, but
 restarts the current release and resumes retirement from persisted deadlines.
 These ports remain inaccessible publicly.
 Each release writes only to its own `game-logs`, `feedback`, and `server-logs`.
-Admin reads recordings, feedback, planning errors, and analytics from retained
+Admin reads recordings, feedback, turn error reports, and analytics from retained
 release directories and available legacy storage.
 Do not delete retired runtime directories if you want to retain their data.
 The shared `.session-owners` directory records session-to-release ownership before
@@ -558,18 +558,26 @@ The **load analytics** action fetches the first page. Each page reads a
 window of up to 192 KiB and checks at most 40 lines, newest first. Unreadable
 records are counted in the results.
 
-## Browser planning errors
+## Planning and resolution errors
 
 During gameplay each game page batches up to eight distinct order-planning
 invariant reports in one request per minute. Further violations while the queue
 is full are recorded in the browser's diagnostics. The browser attempts each
-queued report once.
-The Admin dashboard shows the game ID, turn, diagnostic, frontend and backend
-versions, and server receipt time. Reports are saved in
-`$FIGHTLINES_SERVER_LOG_DIR/planning-errors/` with a separate budget of 32 MiB
-and 4,096 entries per process directory. Remove old reports during maintenance
-and restart to recalculate available space. The resolver checks game access
-and applies the [mutation budgets](#http-requests-and-limits).
+queued report once. The resolver checks game access and applies the
+[mutation budgets](#http-requests-and-limits).
+
+When the server skips a deployment, passenger pickup, or fuel transfer because
+an accepted order's requirements unexpectedly fail, it logs an `ERROR` event
+named `turn_resolution_invariant` after committing the turn. The event includes
+the game ID, turn number, unit ID, and diagnostic. A failed Admin report write
+logs `turn_resolution_report_failed`. The turn remains committed.
+
+The Admin dashboard shows both sources with the game ID, turn, diagnostic,
+server version, and receipt time. Browser reports include the client version.
+Server reports include the affected unit ID. Both share the private directory
+`$FIGHTLINES_SERVER_LOG_DIR/planning-errors/` and its budget of 32 MiB and
+4,096 entries per process directory. Remove old reports during maintenance
+and restart to recalculate available space.
 
 ## Player feedback
 

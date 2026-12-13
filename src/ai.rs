@@ -162,7 +162,9 @@ fn hold(unit: &Unit, origin: Coordinate) -> UnitOrderInput {
         attack_move: None,
         unloads: None,
         load_crates: None,
+        refinery_fuel: None,
         pickup_ground_freight: None,
+        factory_cargo: None,
         crate_unloads: None,
     }
 }

@@ -1,6 +1,9 @@
 use super::*;
 use crate::{
     analytics, game_archive, game_log, graphql,
+    lobby_id::LobbyId,
+    planning_error,
+    scenario::UnitId,
     seed::Seed,
     store::Store,
     test_support::{FixtureValue, TestResult},
@@ -143,6 +146,10 @@ async fn endpoints_protect_private_data_and_keep_player_identity_separate() -> T
     let logs = root.join("logs");
     let server_logs = root.join("server-logs");
     fs::create_dir_all(&server_logs)?;
+    let planning_errors = web::Data::new(planning_error::Directory::open(
+        &server_logs,
+        &root.join("public"),
+    )?);
     let auth = Auth::from_hash(Some(hash_password(PASSWORD)?))?;
     let store = web::Data::new(
         Store::new(Seed::new([92; 32])).with_game_logs(game_log::Directory::open(logs.clone())?),
@@ -159,10 +166,7 @@ async fn endpoints_protect_private_data_and_keep_player_identity_separate() -> T
                 root.join("feedback"),
                 &root.join("public"),
             )?))
-            .app_data(web::Data::new(crate::planning_error::Directory::open(
-                &server_logs,
-                &root.join("public"),
-            )?))
+            .app_data(planning_errors.clone())
             .app_data(web::Data::new(analytics::Recorder::open(&server_logs)?))
             .route("/graphql", web::post().to(graphql::handle)),
     )
@@ -183,7 +187,7 @@ async fn endpoints_protect_private_data_and_keep_player_identity_separate() -> T
         "mutation { adminSendTestSms }",
         "{ adminFeedback(offset:0) { total } }",
         "{ adminRecordings(offset:0) { total } }",
-        "{ adminPlanningErrors(offset:0) { total } }",
+        "{ adminPlanningErrors(offset:0) { total reports { unitId } } }",
         "{ adminAnalytics { records { data } } }",
         "{ loggedGames { __typename } }",
         "{ loggedGamesPage { total } }",
@@ -322,36 +326,50 @@ async fn endpoints_protect_private_data_and_keep_player_identity_separate() -> T
     ))
     .await;
     assert_eq!(accepted["data"]["reportPlanningErrors"], true);
+    let game_id = LobbyId::from_token(id.into());
+    planning_errors.save_turn_invariant(
+        &game_id,
+        3,
+        UnitId::parse("42").fixture()?,
+        "reserved passenger unavailable",
+    )?;
     let reports: Value = web_test::read_body_json(send!(
-        "{ adminPlanningErrors(offset:0) { total unreadable nextOffset reports { gameId turnNumber clientVersion serverVersion details receivedAt } } }",
+        "{ adminPlanningErrors(offset:0) { total unreadable nextOffset reports { gameId turnNumber clientVersion unitId serverVersion details receivedAt } } }",
         Some(cookie.clone()),
         "https://fightlines.test"
     ))
     .await;
     let page = &reports["data"]["adminPlanningErrors"];
-    assert_eq!(page["total"], 2);
+    assert_eq!(page["total"], 3);
     assert_eq!(page["unreadable"], 0);
     assert!(page["nextOffset"].is_null());
-    let saved = page["reports"]
-        .as_array()
-        .fixture()?
+    let records = page["reports"].as_array().fixture()?;
+    let saved = records
         .iter()
         .find(|report| report["turnNumber"] == 1)
         .fixture()?;
     assert_eq!(saved["gameId"], id);
     assert_eq!(saved["turnNumber"], 1);
     assert_eq!(saved["clientVersion"], "12");
+    assert!(saved["unitId"].is_null());
     assert_eq!(saved["serverVersion"], crate::app_version::current());
     assert_eq!(saved["details"], "planning unit not found: 2");
-    assert!(page["reports"].as_array().fixture()?.iter().any(|report| {
+    assert!(records.iter().any(|report| {
         report["turnNumber"] == 2 && report["details"] == "order unit has no position: 3"
     }));
     assert!(saved["receivedAt"].as_str().fixture()?.parse::<u128>()? > 0);
-    assert!(!reports.to_string().contains(host.value()));
-    let entry = store
-        .entry(&crate::lobby_id::LobbyId::from_token(id.into()))
-        .fixture()?
+    let server = records
+        .iter()
+        .find(|report| report["turnNumber"] == 3)
         .fixture()?;
+    assert_eq!(server["gameId"], id);
+    assert!(server["clientVersion"].is_null());
+    assert_eq!(server["unitId"], "42");
+    assert_eq!(server["serverVersion"], crate::app_version::current());
+    assert_eq!(server["details"], "reserved passenger unavailable");
+    assert!(server["receivedAt"].as_str().fixture()?.parse::<u128>()? > 0);
+    assert!(!reports.to_string().contains(host.value()));
+    let entry = store.entry(&game_id).fixture()?.fixture()?;
     let held = entry.lock().fixture()?;
     let body: Value = web_test::read_body_json(send!(
         overview,

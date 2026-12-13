@@ -4,7 +4,7 @@
 
 module Api.Object.FactoryPurchase exposing (..)
 
-import Api.Enum.UnitKind
+import Api.Enum.FactoryProduct
 import Api.InputObject
 import Api.Interface
 import Api.Object
@@ -27,6 +27,6 @@ factory object____ =
     Object.selectionForCompositeField "factory" [] object____ Basics.identity
 
 
-kind : SelectionSet Api.Enum.UnitKind.UnitKind Api.Object.FactoryPurchase
-kind =
-    Object.selectionForField "Enum.UnitKind.UnitKind" "kind" [] Api.Enum.UnitKind.decoder
+product : SelectionSet Api.Enum.FactoryProduct.FactoryProduct Api.Object.FactoryPurchase
+product =
+    Object.selectionForField "Enum.FactoryProduct.FactoryProduct" "product" [] Api.Enum.FactoryProduct.decoder

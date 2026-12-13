@@ -74,8 +74,8 @@ type Msg
     | WindowVisibilityChanged Browser.Events.Visibility
 
 
-{-| Touch positions are client coordinates minus half the surface size.
-Subtract the surface origin as well when mapping a contact to a board tile.
+{-| Touch positions and wheel anchors are in pixels relative to the center
+of the full navigation surface, including areas under overlaid controls.
 -}
 type TouchInput
     = TouchStarted (List Point)

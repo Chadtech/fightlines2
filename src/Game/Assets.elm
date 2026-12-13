@@ -37,6 +37,8 @@ imagePaths theme =
            , Building.intactImage { kind = BuildingKind.City, owner = Just PlayerNumber.Player2 }
            , Building.intactImage { kind = BuildingKind.Factory, owner = Just PlayerNumber.Player1 }
            , Building.intactImage { kind = BuildingKind.Factory, owner = Just PlayerNumber.Player2 }
+           , Building.intactImage { kind = BuildingKind.Refinery, owner = Just PlayerNumber.Player1 }
+           , Building.intactImage { kind = BuildingKind.Refinery, owner = Just PlayerNumber.Player2 }
            , Building.destroyedImage
                 { kind = BuildingKind.Supply, owner = Nothing }
            , Building.destroyedImage

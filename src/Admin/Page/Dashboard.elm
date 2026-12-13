@@ -19,6 +19,7 @@ import Admin.Page.Dashboard.Analytics.QueryResults as QueryResults exposing (Que
 import Admin.Page.Dashboard.Analytics.RequestId exposing (RequestId)
 import Admin.Page.Dashboard.Analytics.View as AnalyticsView
 import Admin.Page.Dashboard.MatchmakingChat as MatchmakingChat
+import Admin.Page.Dashboard.TurnErrorSource as TurnErrorSource exposing (TurnErrorSource)
 import Admin.Route as Route
 import Api.Enum.EntryStatus as Status exposing (EntryStatus)
 import Api.Enum.PlayerNumber exposing (PlayerNumber)
@@ -154,18 +155,18 @@ type alias RecordingsPage =
     }
 
 
-type alias PlanningError =
+type alias TurnError =
     { receivedAt : String
     , gameId : LobbyId
     , turnNumber : Int
-    , clientVersion : String
+    , source : TurnErrorSource
     , serverVersion : String
     , details : String
     }
 
 
 type alias PlanningErrors =
-    { reports : List PlanningError
+    { reports : List TurnError
     , unreadable : Int
     , total : Int
     , nextOffset : Maybe Int
@@ -385,13 +386,13 @@ recordingsSelection =
 planningErrorsSelection : Int -> SelectionSet PlanningErrors RootQuery
 planningErrorsSelection offset =
     let
-        report : SelectionSet PlanningError Api.Object.PlanningErrorRecord
+        report : SelectionSet TurnError Api.Object.PlanningErrorRecord
         report =
-            SS.succeed PlanningError
+            SS.succeed TurnError
                 |> SS.with PlanningErrorApi.receivedAt
                 |> SS.with (PlanningErrorApi.gameId |> SS.mapOrFail LobbyId.fromString)
                 |> SS.with PlanningErrorApi.turnNumber
-                |> SS.with PlanningErrorApi.clientVersion
+                |> SS.with TurnErrorSource.selection
                 |> SS.with PlanningErrorApi.serverVersion
                 |> SS.with PlanningErrorApi.details
     in
@@ -1382,7 +1383,7 @@ planningErrorsView model =
         page =
             model.planningErrors
 
-        recordView : PlanningError -> Html Msg
+        recordView : TurnError -> Html Msg
         recordView report =
             H.article
                 [ A.css
@@ -1407,15 +1408,15 @@ planningErrorsView model =
                     []
                     [ H.text
                         (LocalTime.timestampLabel model.shared.timeZone report.receivedAt
-                            ++ " · client v"
-                            ++ report.clientVersion
+                            ++ " · "
+                            ++ TurnErrorSource.label report.source
                             ++ " · server v"
                             ++ report.serverVersion
                         )
                     ]
                 ]
 
-        visible : List PlanningError
+        visible : List TurnError
         visible =
             if model.planningErrorsExpanded then
                 page.reports
@@ -1430,7 +1431,10 @@ planningErrorsView model =
         notices : List (Html Msg)
         notices =
             if page.total == 0 then
-                [ H.p [] [ H.text "no planning errors reported." ] ]
+                [ H.p
+                    []
+                    [ H.text "no planning or resolution errors reported." ]
+                ]
 
             else if page.unreadable > 0 then
                 [ H.p
@@ -1456,7 +1460,7 @@ planningErrorsView model =
                 ]
 
             else if page.total > 3 then
-                [ Button.secondary "browse planning errors" PlanningErrorsToggled
+                [ Button.secondary "browse all errors" PlanningErrorsToggled
                     |> Button.toHtml
                 ]
 
@@ -1470,7 +1474,9 @@ planningErrorsView model =
     Card.toHtml
         (Card.simple
             |> Card.withHeader
-                (CardHeader.simple ("planning errors · " ++ String.fromInt page.total))
+                (CardHeader.simple
+                    ("planning and resolution errors · " ++ String.fromInt page.total)
+                )
         )
         content
 

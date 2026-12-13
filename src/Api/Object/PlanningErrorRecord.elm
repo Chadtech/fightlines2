@@ -29,9 +29,14 @@ turnNumber =
     Object.selectionForField "Int" "turnNumber" [] Decode.int
 
 
-clientVersion : SelectionSet String Api.Object.PlanningErrorRecord
+clientVersion : SelectionSet (Maybe String) Api.Object.PlanningErrorRecord
 clientVersion =
-    Object.selectionForField "String" "clientVersion" [] Decode.string
+    Object.selectionForField "(Maybe String)" "clientVersion" [] (Decode.string |> Decode.nullable)
+
+
+unitId : SelectionSet (Maybe String) Api.Object.PlanningErrorRecord
+unitId =
+    Object.selectionForField "(Maybe String)" "unitId" [] (Decode.string |> Decode.nullable)
 
 
 details : SelectionSet String Api.Object.PlanningErrorRecord

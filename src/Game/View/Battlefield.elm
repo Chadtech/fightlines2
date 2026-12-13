@@ -26,6 +26,7 @@ module Game.View.Battlefield exposing
     , toSvg
     , touchInputDecoder
     , viewportAttributes
+    , wheelScrolledDecoder
     )
 
 import Api.Enum.Direction exposing (Direction)
@@ -158,13 +159,6 @@ type Msg
     | TouchInputReceived TouchInput
     | WheelScrolled Point Float
     | HomePressed
-
-
-type alias WheelEvent =
-    { pointer : Point
-    , viewportSize : Point
-    , delta : Float
-    }
 
 
 
@@ -302,22 +296,59 @@ primaryPointerPressed button =
         Decode.fail "only the primary button pans"
 
 
-touchInputDecoder : Decode.Decoder TouchInput
-touchInputDecoder =
+{-| Compact panels can resize the battlefield between measurements. Use
+the navigation surface's current dimensions with its measured page origin.
+-}
+surfaceCenterDecoder : Point -> Decode.Decoder Point
+surfaceCenterDecoder origin =
     let
+        center : Float -> Float -> Point
+        center width height =
+            { x = origin.x + width / 2
+            , y = origin.y + height / 2
+            }
+    in
+    Decode.map2 center
+        (Decode.at [ "currentTarget", "clientWidth" ] Decode.float)
+        (Decode.at [ "currentTarget", "clientHeight" ] Decode.float)
+
+
+{-| Use page coordinates to match Browser.Dom even on a scrolled page.
+-}
+battlefieldPointDecoder : Point -> Decode.Decoder Point
+battlefieldPointDecoder center =
+    let
+        relative : Float -> Float -> Point
+        relative x y =
+            { x = x - center.x, y = y - center.y }
+    in
+    Decode.map2 relative
+        (Decode.field "pageX" Decode.float)
+        (Decode.field "pageY" Decode.float)
+
+
+touchInputDecoder : Point -> Decode.Decoder TouchInput
+touchInputDecoder origin =
+    let
+        contacts : String -> Decode.Decoder (List Point)
+        contacts field =
+            surfaceCenterDecoder origin
+                |> Decode.andThen
+                    (\center -> Decode.field field (touchListDecoder center))
+
         fromType : String -> Decode.Decoder TouchInput
         fromType eventType =
             case eventType of
                 "touchstart" ->
-                    Decode.map Navigation.TouchStarted (touchPointsDecoder "touches")
+                    Decode.map Navigation.TouchStarted (contacts "touches")
 
                 "touchmove" ->
-                    Decode.map Navigation.TouchMoved (touchPointsDecoder "touches")
+                    Decode.map Navigation.TouchMoved (contacts "touches")
 
                 "touchend" ->
                     Decode.map2 ended
-                        (touchPointsDecoder "touches")
-                        (touchPointsDecoder "changedTouches")
+                        (contacts "touches")
+                        (contacts "changedTouches")
 
                 "touchcancel" ->
                     Decode.succeed Navigation.TouchCancelled
@@ -332,26 +363,8 @@ touchInputDecoder =
     Decode.field "type" Decode.string |> Decode.andThen fromType
 
 
-touchPointsDecoder : String -> Decode.Decoder (List Point)
-touchPointsDecoder field =
-    let
-        centered : Point -> Point -> Point
-        centered size point =
-            { x = point.x - size.x / 2
-            , y = point.y - size.y / 2
-            }
-
-        points : Point -> List Point -> List Point
-        points size =
-            List.map (centered size)
-    in
-    Decode.map2 points
-        viewportSizeDecoder
-        (Decode.field field touchListDecoder)
-
-
-touchListDecoder : Decode.Decoder (List Point)
-touchListDecoder =
+touchListDecoder : Point -> Decode.Decoder (List Point)
+touchListDecoder center =
     let
         contacts : Int -> Decode.Decoder (List Point)
         contacts length =
@@ -365,7 +378,7 @@ touchListDecoder =
             Decode.field (String.fromInt index)
                 (Decode.map2 battlefieldContact
                     (Decode.field "target" battlefieldTargetDecoder)
-                    Point.decoder
+                    (battlefieldPointDecoder center)
                 )
 
         battlefieldContact : Bool -> Point -> Maybe Point
@@ -400,29 +413,15 @@ battlefieldTargetDecoder =
         |> Decode.andThen fromHtmlId
 
 
-wheelScrolledDecoder : Decode.Decoder Msg
-wheelScrolledDecoder =
+wheelScrolledDecoder : Point -> Decode.Decoder Msg
+wheelScrolledDecoder origin =
     let
-        wheelScrolled : WheelEvent -> Msg
-        wheelScrolled event =
-            WheelScrolled
-                { x = event.pointer.x - event.viewportSize.x / 2
-                , y = event.pointer.y - event.viewportSize.y / 2
-                }
-                event.delta
+        anchor : Decode.Decoder Point
+        anchor =
+            surfaceCenterDecoder origin
+                |> Decode.andThen battlefieldPointDecoder
     in
-    Decode.map3 WheelEvent
-        Point.decoder
-        viewportSizeDecoder
-        wheelDeltaDecoder
-        |> Decode.map wheelScrolled
-
-
-viewportSizeDecoder : Decode.Decoder Point
-viewportSizeDecoder =
-    Decode.map2 Point
-        (Decode.at [ "currentTarget", "clientWidth" ] Decode.float)
-        (Decode.at [ "currentTarget", "clientHeight" ] Decode.float)
+    Decode.map2 WheelScrolled anchor wheelDeltaDecoder
 
 
 wheelDeltaDecoder : Decode.Decoder Float
@@ -505,6 +504,7 @@ page messages where the viewport is assembled.
 viewportAttributes :
     { dragging : Bool
     , interaction : Interaction
+    , pageOrigin : Maybe Point
     }
     -> List (H.Attribute Msg)
 viewportAttributes view =
@@ -519,6 +519,31 @@ viewportAttributes view =
 
             else
                 S.grabCursor
+
+        touch : Decode.Decoder Msg
+        touch =
+            case view.pageOrigin of
+                Just origin ->
+                    Decode.map TouchInputReceived
+                        (touchInputDecoder origin)
+
+                Nothing ->
+                    -- End an active gesture, but leave fresh taps to the browser.
+                    if view.dragging then
+                        Decode.succeed (TouchInputReceived Navigation.TouchCancelled)
+
+                    else
+                        Decode.fail "waiting for battlefield measurement"
+
+        wheel : Decode.Decoder ( Msg, Bool )
+        wheel =
+            case view.pageOrigin of
+                Just origin ->
+                    Decode.map preventDefault
+                        (wheelScrolledDecoder origin)
+
+                Nothing ->
+                    Decode.fail "waiting for battlefield measurement"
     in
     [ A.id htmlId
     , A.attribute "tabindex" "0"
@@ -539,13 +564,12 @@ viewportAttributes view =
         , cursorStyle
         , crtScreen
         ]
-    , HtmlEvents.on "touchstart" (Decode.map TouchInputReceived touchInputDecoder)
-    , HtmlEvents.on "touchmove" (Decode.map TouchInputReceived touchInputDecoder)
-    , HtmlEvents.on "touchend" (Decode.map TouchInputReceived touchInputDecoder)
-    , HtmlEvents.on "touchcancel" (Decode.map TouchInputReceived touchInputDecoder)
+    , HtmlEvents.on "touchstart" touch
+    , HtmlEvents.on "touchmove" touch
+    , HtmlEvents.on "touchend" touch
+    , HtmlEvents.on "touchcancel" touch
     , HtmlEvents.on "pointerdown" pointerPressedDecoder
-    , HtmlEvents.preventDefaultOn "wheel"
-        (Decode.map preventDefault wheelScrolledDecoder)
+    , HtmlEvents.preventDefaultOn "wheel" wheel
     , HtmlEvents.preventDefaultOn "keydown"
         (Decode.map preventDefault navigationKeyDecoder)
     ]

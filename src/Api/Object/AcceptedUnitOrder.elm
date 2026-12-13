@@ -77,6 +77,18 @@ loadCrates =
     Object.selectionForField "Int" "loadCrates" [] Decode.int
 
 
+refineryFuel : SelectionSet (Maybe Int) Api.Object.AcceptedUnitOrder
+refineryFuel =
+    Object.selectionForField "(Maybe Int)" "refineryFuel" [] (Decode.int |> Decode.nullable)
+
+
 pickupGroundFreight : SelectionSet (Maybe Api.Enum.ResourceKind.ResourceKind) Api.Object.AcceptedUnitOrder
 pickupGroundFreight =
     Object.selectionForField "(Maybe Enum.ResourceKind.ResourceKind)" "pickupGroundFreight" [] (Api.Enum.ResourceKind.decoder |> Decode.nullable)
+
+
+factoryCargo :
+    SelectionSet decodesTo Api.Object.FactoryCargo
+    -> SelectionSet (Maybe decodesTo) Api.Object.AcceptedUnitOrder
+factoryCargo object____ =
+    Object.selectionForCompositeField "factoryCargo" [] object____ (Basics.identity >> Decode.nullable)

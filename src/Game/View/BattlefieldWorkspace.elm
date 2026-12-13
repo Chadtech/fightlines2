@@ -1,10 +1,13 @@
 module Game.View.BattlefieldWorkspace exposing
-    ( PlaybackFocus
+    ( BattlefieldViewport
+    , PlaybackFocus
     , controlsHtmlId
+    , desktopViewport
     , focusClass
     , inspectorHtmlId
+    , mobileViewport
     , toHtml
-    , viewport
+    , touchRoutePoint
     )
 
 import Browser.Dom
@@ -12,6 +15,7 @@ import Css
 import Game.Camera as Camera
 import Html.Styled as H exposing (Html)
 import Html.Styled.Attributes as A
+import Point exposing (Point)
 import Style as S
 import View.Aria as Aria
 import View.Button as Button
@@ -21,6 +25,23 @@ import View.Button as Button
 ----------------------------------------------------------------
 -- TYPES --
 ----------------------------------------------------------------
+
+
+{-| The mobile rail occludes touch destinations while the full surface
+still determines board scale and playback framing.
+-}
+type alias BattlefieldViewport =
+    { origin : Point
+    , camera : Camera.Viewport
+    , mobileRailInset : Float
+    }
+
+
+type alias DesktopMeasurement =
+    { battlefield : Browser.Dom.Element
+    , inspector : Browser.Dom.Element
+    , controls : Browser.Dom.Element
+    }
 
 
 type alias PlaybackFocus =
@@ -64,12 +85,7 @@ inspectorWidth =
 {-| Desktop panels overlay the navigation surface; narrow screens reserve rows
 for controls and inspection. Measure only overlap as camera insets.
 -}
-viewport :
-    { battlefield : Browser.Dom.Element
-    , inspector : Browser.Dom.Element
-    , controls : Browser.Dom.Element
-    }
-    -> Camera.Viewport
+viewport : DesktopMeasurement -> Camera.Viewport
 viewport measured =
     let
         battlefieldBottom : Float
@@ -97,6 +113,75 @@ viewport measured =
     , bottomInset = clamp 0 measured.battlefield.element.height (battlefieldBottom - measured.controls.element.y)
     , rightInset = rightInset
     }
+
+
+desktopViewport : DesktopMeasurement -> BattlefieldViewport
+desktopViewport measured =
+    measuredViewport measured.battlefield (viewport measured) 0
+
+
+mobileViewport :
+    Browser.Dom.Element
+    -> Maybe Browser.Dom.Element
+    -> BattlefieldViewport
+mobileViewport ({ element } as battlefield) inspector =
+    let
+        railInset : Float
+        railInset =
+            case inspector of
+                Just rail ->
+                    let
+                        coversMap : Bool
+                        coversMap =
+                            (rail.element.width > 0)
+                                && (rail.element.height > 0)
+                                && (rail.element.x + rail.element.width > element.x)
+                                && (rail.element.y < element.y + element.height)
+                                && (rail.element.y + rail.element.height > element.y)
+                    in
+                    if coversMap then
+                        clamp 0 element.width (element.x + element.width - rail.element.x)
+
+                    else
+                        0
+
+                Nothing ->
+                    0
+
+        camera : Camera.Viewport
+        camera =
+            { size = { x = element.width, y = element.height }
+            , bottomInset = 0
+            , rightInset = 0
+            }
+    in
+    measuredViewport battlefield camera railInset
+
+
+measuredViewport :
+    Browser.Dom.Element
+    -> Camera.Viewport
+    -> Float
+    -> BattlefieldViewport
+measuredViewport { element } camera railInset =
+    { origin = { x = element.x, y = element.y }
+    , camera = camera
+    , mobileRailInset = railInset
+    }
+
+
+touchRoutePoint : BattlefieldViewport -> Point -> Maybe Point
+touchRoutePoint measured point =
+    let
+        visibleRight : Float
+        visibleRight =
+            measured.camera.size.x / 2 - measured.mobileRailInset
+    in
+    if point.x < visibleRight then
+        Just point
+
+    else
+        Nothing
 
 
 {-| Shared playback styling pauses background animation and dims the workspace

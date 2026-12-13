@@ -1,13 +1,16 @@
 port module Admin.Checks exposing (main)
 
 import Admin exposing (Msg(..), Page(..))
+import Admin.Page.Dashboard.TurnErrorSource as TurnErrorSource
 import Admin.Page.Login as Login
 import Admin.Route as Route
 import Api.Enum.SessionStatus as Session
 import Browser
 import Browser.Navigation as Navigation
 import Game.LogId as GameLogId
+import Graphql.Document
 import Graphql.Http
+import Json.Decode as Decode
 import Json.Encode as Encode
 import Url exposing (Url)
 
@@ -29,7 +32,53 @@ main =
 
 initialize : () -> Url -> Navigation.Key -> ( (), Cmd () )
 initialize _ url key =
-    ( (), results (checks url key) )
+    ( ()
+    , results (checks url key ++ turnErrorChecks)
+    )
+
+
+turnErrorChecks : List String
+turnErrorChecks =
+    let
+        label :
+            Encode.Value
+            -> Encode.Value
+            -> Result Decode.Error String
+        label version unitId =
+            Encode.object
+                [ ( "data"
+                  , Encode.object
+                        [ ( "clientVersion", version )
+                        , ( "unitId", unitId )
+                        ]
+                  )
+                ]
+                |> Decode.decodeValue
+                    (Graphql.Document.decoder TurnErrorSource.selection)
+                |> Result.map TurnErrorSource.label
+
+        versionValue : Encode.Value
+        versionValue =
+            Encode.string "12"
+
+        unitValue : Encode.Value
+        unitValue =
+            Encode.string "23"
+    in
+    List.filterMap failedCheck
+        [ ( "browser planning errors must show the client version"
+          , label versionValue Encode.null == Ok "browser planning · client v12"
+          )
+        , ( "turn resolution errors must identify the affected unit"
+          , label Encode.null unitValue == Ok "turn resolution · unit 23"
+          )
+        , ( "ambiguous turn error sources must be rejected"
+          , Result.toMaybe (label versionValue unitValue) == Nothing
+          )
+        , ( "missing turn error sources must be rejected"
+          , Result.toMaybe (label Encode.null Encode.null) == Nothing
+          )
+        ]
 
 
 checks : Url -> Navigation.Key -> List String

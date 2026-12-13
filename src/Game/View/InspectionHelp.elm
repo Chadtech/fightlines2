@@ -156,7 +156,9 @@ dialog config help =
                     "depot " ++ Supply.resourceLabel kind
 
                 TerrainHelp location ->
-                    "about terrain: " ++ Terrain.label (Map.terrainAt location.map location.position)
+                    Map.terrainAt location.map location.position
+                        |> Terrain.label { includeRoadShape = False }
+                        |> (++) "about terrain: "
 
         content : Html msg
         content =
@@ -187,7 +189,7 @@ dialog config help =
                 BuildingHpHelp ->
                     H.p
                         []
-                        [ H.text "each shell removes one hp. occupying infantry can destroy this building in one turn with sabotage. the condition shown in fog was last observed." ]
+                        [ H.text "each indirect-fire shell removes one hp or destroys a refinery outright. occupying infantry can destroy this building in one turn with sabotage. the condition shown in fog was last observed." ]
 
                 DepotStockHelp kind ->
                     H.p
@@ -374,7 +376,7 @@ terrainReference location =
                     , S.textAlignCenter
                     ]
                 ]
-                [ H.text (Terrain.label terrain) ]
+                [ H.text (Terrain.label { includeRoadShape = False } terrain) ]
             ]
         , H.p
             [ A.css
@@ -415,7 +417,7 @@ supplyExplanation =
 
 fuelExplanation : String
 fuelExplanation =
-    "tanks and trucks consume fuel by moving. when these units run out of fuel, they cannot move. vehicles can replenish fuel on or beside a fuel depot or ground drums, or beside a friendly truck carrying drums."
+    "tanks and trucks consume fuel by moving. when these units run out of fuel, they cannot move. vehicles can replenish fuel on or beside a fuel depot, ground drums, or a friendly refinery. friendly trucks carrying drums also refuel themselves and nearby friendly vehicles."
 
 
 terrainDescription : Terrain -> String

@@ -1,5 +1,6 @@
 module Game.Unit exposing
     ( Unit
+    , canRide
     , carrierId
     , faceDirection
     , freightCount
@@ -249,6 +250,12 @@ isDying unit =
            )
 
 
+canRide : Unit -> Bool
+canRide unit =
+    (unit.kind == UnitKind.Infantry)
+        || (unit.kind == UnitKind.FieldGun)
+
+
 loadingTarget : List Unit -> Unit -> Coordinate -> Maybe Unit
 loadingTarget units mover destination =
     let
@@ -260,10 +267,6 @@ loadingTarget units mover destination =
                     (truck.kind == UnitKind.Truck)
                         && (occupiedCargoSlots units truck < truck.cargoCapacity)
 
-                portable : Unit -> Bool
-                portable unit =
-                    (unit.kind == UnitKind.Infantry) || (unit.kind == UnitKind.FieldGun)
-
                 alliedTarget : Bool
                 alliedTarget =
                     (mapPosition target == Just destination)
@@ -272,7 +275,8 @@ loadingTarget units mover destination =
 
                 loadingAllowed : Bool
                 loadingAllowed =
-                    (portable target && hasRoom mover) || (portable mover && hasRoom target)
+                    (canRide target && hasRoom mover)
+                        || (canRide mover && hasRoom target)
             in
             alliedTarget
                 && onMap mover

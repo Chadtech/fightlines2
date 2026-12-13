@@ -550,15 +550,18 @@ mod tests {
             Some(host.clone())
         );
 
-        let (_, first) = execute!(
+        let (_, first) = execute!(&app, "{ matchMaking { __typename } }", None);
+        let first = first.fixture()?;
+        execute!(
             &app,
             "mutation { joinMatchMaking(name: \"First\") { __typename } }",
-            None
+            Some(first.clone())
         );
+        let (_, second) = execute!(&app, "{ matchMaking { __typename } }", None);
         let (paired, _) = execute!(
             &app,
             "mutation { joinMatchMaking(name: \"Second\") { ... on MatchMakingMatched { gameId } } }",
-            None
+            second
         );
         let match_id = paired["data"]["joinMatchMaking"]["gameId"]
             .as_str()
@@ -567,7 +570,7 @@ mod tests {
         store
             .remove_expired_entries(Instant::now() + Duration::from_secs(600))
             .fixture()?;
-        for (id, player) in [(lobby_id, host), (match_id, first.fixture()?)] {
+        for (id, player) in [(lobby_id, host), (match_id, first)] {
             let (polled, _) = execute!(
                 &app,
                 format!(
@@ -895,10 +898,15 @@ mod tests {
         let id = created["data"]["createLobby"]["id"].as_str().fixture()?;
         let (_, guest) = execute!(
             app.as_ref(),
-            format!("mutation {{ joinLobby(id: \"{id}\", name: \"Concurrent guest\") {{ id }} }}"),
+            format!("{{ lobby(id: {id:?}) {{ id }} }}"),
             None
         );
         let guest = guest.fixture()?;
+        execute!(
+            app.as_ref(),
+            format!("mutation {{ joinLobby(id: \"{id}\", name: \"Concurrent guest\") {{ id }} }}"),
+            Some(guest.clone())
+        );
         let start = format!("mutation {{ startGame(id: \"{id}\") {{ gameUrl }} }}");
         let first_app = Rc::clone(&app);
         let first_host = host.clone();

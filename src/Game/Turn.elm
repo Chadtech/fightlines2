@@ -1,11 +1,12 @@
 module Game.Turn exposing
     ( Event
+    , OpeningResources
     , Playback
     , Report
     , Resolution
     , Snapshot
+    , archivedResolutionSelection
     , movingPosition
-    , resolutionSelection
     , rewind
     , selection
     , start
@@ -24,6 +25,8 @@ import Api.Object.TurnResolution as ResolutionApi
 import Game.Coordinate as Coordinate exposing (Coordinate)
 import Game.Direction as Direction
 import Game.Dollars as Dollars exposing (Dollars)
+import Game.Finances as Finances exposing (Finances)
+import Game.FuelReserve as FuelReserve exposing (FuelReserve)
 import Game.Outcome as GameOutcome exposing (GameOutcome)
 import Game.SpriteFacing as SpriteFacing
 import Game.Unit as Unit exposing (Unit)
@@ -56,6 +59,13 @@ type alias Report =
     , damageInflicted : Int
     , suppliesConsumed : Int
     , incomeEarned : Maybe Dollars
+    , openingResources : Maybe OpeningResources
+    }
+
+
+type alias OpeningResources =
+    { finances : Finances
+    , fuelReserve : FuelReserve
     }
 
 
@@ -79,16 +89,36 @@ type alias Playback =
 
 selection : SelectionSet Snapshot Api.Object.GameSnapshot
 selection =
+    let
+        report : SelectionSet (Maybe Report) Api.Object.TurnResolution
+        report =
+            ResolutionApi.reports reportSelection
+                |> SS.mapOrFail viewerReport
+    in
     SS.succeed Snapshot
         |> SS.with GameApi.turnNumber
         |> SS.with (GameApi.outcome GameOutcome.selection)
         |> SS.with GameApi.submitted
         |> SS.with GameApi.opponentSubmitted
-        |> SS.with (GameApi.lastResolution resolutionSelection)
+        |> SS.with (GameApi.lastResolution (selectResolution report))
+
+
+{-| Archive playback uses the recorded events without the live turn introduction.
+-}
+archivedResolutionSelection : SelectionSet (Maybe Resolution) Api.Object.GameSnapshot
+archivedResolutionSelection =
+    GameApi.lastResolution (selectResolution (SS.succeed Nothing))
 
 
 reportSelection : SelectionSet Report Api.Object.TurnReport
 reportSelection =
+    let
+        opening : SelectionSet OpeningResources Api.Object.OpeningResources
+        opening =
+            SS.succeed OpeningResources
+                |> SS.with Finances.openingSelection
+                |> SS.with FuelReserve.openingSelection
+    in
     SS.succeed Report
         |> SS.with ReportApi.unitsLost
         |> SS.with ReportApi.enemyUnitsDestroyed
@@ -99,6 +129,7 @@ reportSelection =
                 (Maybe.map Dollars.fromInt)
                 ReportApi.incomeEarned
             )
+        |> SS.with (ReportApi.openingResources opening)
 
 
 viewerReport : List Report -> Result String (Maybe Report)
@@ -332,8 +363,10 @@ parseOptionalId value =
             UnitId.parse id |> Result.map Just
 
 
-resolutionSelection : SelectionSet Resolution Api.Object.TurnResolution
-resolutionSelection =
+selectResolution :
+    SelectionSet (Maybe Report) Api.Object.TurnResolution
+    -> SelectionSet Resolution Api.Object.TurnResolution
+selectResolution report =
     let
         coordinate : SelectionSet Coordinate Api.Object.Coordinate
         coordinate =
@@ -354,4 +387,4 @@ resolutionSelection =
     SS.succeed Resolution
         |> SS.with ResolutionApi.turnNumber
         |> SS.with (ResolutionApi.events event)
-        |> SS.with (ResolutionApi.reports reportSelection |> SS.mapOrFail viewerReport)
+        |> SS.with report

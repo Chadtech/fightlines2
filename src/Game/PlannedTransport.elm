@@ -3,6 +3,7 @@ module Game.PlannedTransport exposing
     , InvariantViolation(..)
     , Occupancy
     , boardingPassengers
+    , canBePickedUp
     , cargoRoom
     , dismountedInfantry
     , hasCargo
@@ -140,14 +141,48 @@ isDismounting units unit =
     (unit.kind == Kind.Infantry) && Unit.onMap unit && wasAboard
 
 
-{-| Trucks and passengers meet at their planned destinations, whichever is saved first.
-Departing allies free their starting squares while their destinations remain reserved.
+canBePickedUp : List PlannedOrder -> Unit -> Bool
+canBePickedUp drafts unit =
+    Unit.onMap unit
+        && Unit.canRide unit
+        && canBoardWithOrder drafts unit
+
+
+{-| Several passengers can meet one truck at its planned destination.
+Another truck cannot claim any of those passengers at the same square.
 -}
-loadingTarget : List Unit -> Unit -> Coordinate -> List PlannedOrder -> Maybe Unit
+loadingTarget :
+    List Unit
+    -> Unit
+    -> Coordinate
+    -> List PlannedOrder
+    -> Maybe Unit
 loadingTarget units mover destination drafts =
-    destinationUnits units drafts
-        |> List.filter (canBoardWithOrder drafts)
-        |> (\targets -> Unit.loadingTarget targets mover destination)
+    let
+        projected : List Unit
+        projected =
+            destinationUnits units drafts
+
+        otherTruckAtDestination : Unit -> Bool
+        otherTruckAtDestination unit =
+            (unit.kind == Kind.Truck)
+                && (unit.id /= mover.id)
+                && (unit.playerNumber == mover.playerNumber)
+                && (Unit.mapPosition unit == Just destination)
+
+        competingPickup : Bool
+        competingPickup =
+            (mover.kind == Kind.Truck)
+                && List.any otherTruckAtDestination projected
+    in
+    if competingPickup then
+        Nothing
+
+    else
+        Unit.loadingTarget
+            (List.filter (canBoardWithOrder drafts) projected)
+            mover
+            destination
 
 
 {-| Include arriving passengers and waiting pickups at the truck's destination.
@@ -298,6 +333,9 @@ moveOrders units unit move drafts =
                         Just plan ->
                             case plan.action of
                                 PlannedOrder.SupplyTransfer _ ->
+                                    Just plan
+
+                                PlannedOrder.Unload _ ->
                                     Just plan
 
                                 _ ->

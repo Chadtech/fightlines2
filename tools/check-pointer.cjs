@@ -5,9 +5,9 @@ const { join } = require('node:path');
 const directory = mkdtempSync(join(tmpdir(), 'fightlines-pointer-'));
 try {
   const output = join(directory, 'checks.js');
-  execFileSync('elm', ['make', 'src/PointerGestureChecks.elm', `--output=${output}`], { stdio: 'inherit' });
+  execFileSync('elm', ['make', 'src/Checks/PointerGesture.elm', `--output=${output}`], { stdio: 'inherit' });
   const { Elm } = require(output);
-  const app = Elm.PointerGestureChecks.init({ flags: null });
+  const app = Elm.Checks.PointerGesture.init({ flags: null });
   app.ports.results.subscribe(failures => {
     if (failures.length) {
       console.error(failures.join('\n'));

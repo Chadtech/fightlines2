@@ -648,7 +648,6 @@ mod tests {
             "theme": "GREEN_FOREST", "features": [],
             "buildings": [
                 {"position": {"x": 0, "y": 0}, "kind": "FACTORY", "owner": "PLAYER1"},
-                {"position": {"x": 0, "y": 1}, "kind": "CITY", "owner": "PLAYER1"},
                 {"position": {"x": 1, "y": 0}, "kind": "FACTORY", "owner": "PLAYER2"},
                 {"position": {"x": 1, "y": 1}, "kind": "CITY", "owner": "PLAYER2"}
             ],
@@ -659,7 +658,7 @@ mod tests {
             "remote",
             "origin",
             "empty-start",
-            "missing-income",
+            "missing-factory",
             "invalid-name",
             "create",
             "duplicate",
@@ -668,12 +667,12 @@ mod tests {
             if attempt == "empty-start" {
                 definition["buildings"] = json!([]);
             }
-            if attempt == "missing-income" {
+            if attempt == "missing-factory" {
                 definition["buildings"]
                     .as_array_mut()
                     .ok_or("missing test map buildings")?
                     .retain(|building| {
-                        !(building["kind"] == "CITY" && building["owner"] == "PLAYER2")
+                        !(building["kind"] == "FACTORY" && building["owner"] == "PLAYER2")
                     });
             }
             if attempt == "duplicate" {

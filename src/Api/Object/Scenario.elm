@@ -54,7 +54,7 @@ supplyRules object____ =
     Object.selectionForCompositeField "supplyRules" [] object____ Basics.identity
 
 
-{-| Dollars paid each turn for a surviving city.
+{-| Dollars paid each turn for each surviving city, factory, or refinery.
 -}
 incomePerCity : SelectionSet Int Api.Object.Scenario
 incomePerCity =

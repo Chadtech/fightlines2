@@ -501,23 +501,22 @@ pub fn get(context: &Context) -> FieldResult<Snapshot> {
 }
 
 pub fn join(context: &Context, input: &str) -> FieldResult<Snapshot> {
+    let session = context.join_identity()?;
     let admission = match context.store.admit_session() {
         Ok(admission) => admission,
         Err(error) => {
             // A retry after a committed pairing must recover its original game,
             // even if cutover happened before the browser received the response.
             if context.store.is_draining()? {
-                return get(context);
+                let recovered = get(context)?;
+                context.confirm_player(session);
+                return Ok(recovered);
             }
             return Err(error);
         }
     };
     let name = PlayerName::parse(input).ok_or("enter a name between 1 and 40 characters.")?;
     let maps = maps()?;
-    let session = match context.identity() {
-        Some(session) => session,
-        None => SessionToken::from_token(context.store.next_token()?),
-    };
     let mut queue = queue(context)?;
     let Join { snapshot, outcome } =
         queue.join(&context.store, session.clone(), name, maps, Instant::now())?;
@@ -534,7 +533,7 @@ pub fn join(context: &Context, input: &str) -> FieldResult<Snapshot> {
         );
     }
     drop(queue);
-    context.set_identity(session);
+    context.confirm_player(session);
     drop(admission);
     if let JoinOutcome::StartedWaiting = outcome
         && let Some(sms) = &context.matchmaking_sms
@@ -1121,19 +1120,19 @@ mod tests {
                 ticket gameId lastGameStartedSecondsAgo opponentName
                 readyRemainingMilliseconds map { mapType thumbnailUrl }
             }";
-        let (idle, _) = execute!(&app, format!("{{ matchMaking {{ {fields} }} }}"), None);
+        let load = format!("{{ matchMaking {{ {fields} }} }}");
+        let join =
+            |name: &str| format!("mutation {{ joinMatchMaking(name: {name:?}) {{ {fields} }} }}");
+        let (idle, first) = execute!(&app, &load, None);
         assert_eq!(
             idle["data"]["matchMaking"],
             json!({"__typename": "MatchMakingIdle", "lastGameStartedSecondsAgo": null}),
             "{idle}"
         );
-        let (joined, first) = execute!(
-            &app,
-            format!("mutation {{ joinMatchMaking(name: \"First\") {{ {fields} }} }}"),
-            None
-        );
-        assert!(joined.get("errors").is_none(), "{joined}");
         let first = first.fixture()?;
+        // Both players retry with only the cookie from their initial page load.
+        let (joined, _) = execute!(&app, join("First"), Some(first.clone()));
+        assert!(joined.get("errors").is_none(), "{joined}");
         let ticket = joined["data"]["joinMatchMaking"]["ticket"]
             .as_str()
             .fixture()?;
@@ -1146,29 +1145,23 @@ mod tests {
             }),
             "{joined}"
         );
-        let (anonymous, _) = execute!(&app, format!("{{ matchMaking {{ {fields} }} }}"), None);
+        let (retried, _) = execute!(&app, join("First"), Some(first.clone()));
+        assert_eq!(retried["data"]["joinMatchMaking"]["ticket"], ticket);
+        let (anonymous, second) = execute!(&app, &load, None);
         assert_eq!(
             anonymous["data"]["matchMaking"],
             idle["data"]["matchMaking"]
         );
-        let (recovered, _) = execute!(
-            &app,
-            format!("{{ matchMaking {{ {fields} }} }}"),
-            Some(first.clone())
-        );
+        let (recovered, _) = execute!(&app, &load, Some(first.clone()));
         assert_eq!(recovered["data"]["matchMaking"]["ticket"], ticket);
         let room_query =
             format!("{{ matchmakingRoom(ticket: {ticket:?}) {{ messages {{ id }} }} }}");
         let (open_room, _) = execute!(&app, &room_query, Some(first.clone()));
         assert_eq!(open_room["data"]["matchmakingRoom"]["messages"], json!([]));
 
-        let (paired, second) = execute!(
-            &app,
-            format!("mutation {{ joinMatchMaking(name: \"Second\") {{ {fields} }} }}"),
-            None
-        );
-        assert!(paired.get("errors").is_none(), "{paired}");
         let second = second.fixture()?;
+        let (paired, _) = execute!(&app, join("Second"), Some(second.clone()));
+        assert!(paired.get("errors").is_none(), "{paired}");
         assert_eq!(
             paired["data"]["joinMatchMaking"]["__typename"],
             "MatchMakingMatched"
@@ -1183,6 +1176,12 @@ mod tests {
         let id = paired["data"]["joinMatchMaking"]["gameId"]
             .as_str()
             .fixture()?;
+        let (retried, _) = execute!(&app, join("Second"), Some(second.clone()));
+        assert_eq!(retried["data"]["joinMatchMaking"]["gameId"], id);
+        assert_eq!(
+            retried["data"]["joinMatchMaking"]["ticket"],
+            paired["data"]["joinMatchMaking"]["ticket"]
+        );
         // The room read can finish after pairing but before the first player's poll.
         let (closed_room, _) = execute!(&app, &room_query, Some(first.clone()));
         assert_eq!(
@@ -1231,7 +1230,7 @@ mod tests {
         );
         assert_eq!(poll["data"]["pollMatchMaking"]["gameId"], id);
         assert_eq!(poll["data"]["pollMatchMaking"]["opponentName"], "Second");
-        let (activity, _) = execute!(&app, format!("{{ matchMaking {{ {fields} }} }}"), None);
+        let (activity, _) = execute!(&app, &load, None);
         assert_eq!(
             activity["data"]["matchMaking"]["__typename"],
             "MatchMakingIdle"

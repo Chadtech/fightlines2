@@ -9,7 +9,7 @@ use crate::{
     scenario::Scenario,
     seed::Seed,
     storage_budget::{self, Budget, Capacity, Usage},
-    turns::{GameOutcome, TurnResolution, Turns, UnitOrderInput},
+    turns::{GameOutcome, TurnEventKind, TurnResolution, Turns, UnitOrderInput},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -22,7 +22,7 @@ use std::{
 
 mod legacy;
 
-const FORMAT_VERSION: u32 = 3;
+const FORMAT_VERSION: u32 = 4;
 const MAX_CHAT_STORAGE_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_CHAT_STORAGE_ENTRIES: u64 = 32768;
 
@@ -688,6 +688,15 @@ pub fn replay(directory: &Path) -> io::Result<String> {
                         report.income_earned = None;
                     }
                 }
+                // Earlier logs omitted attempts from the ordered events but
+                // still recorded successful sabotage in the playback frames.
+                if record.format_version < 4
+                    && let Some(resolution) = &mut actual.resolution
+                {
+                    resolution
+                        .events
+                        .retain(|event| event.kind != TurnEventKind::Sabotage);
+                }
                 // Version one never recorded loss payloads. Verify all its original
                 // authoritative fields without comparing compatibility-only portraits.
                 if record.format_version == 1 {
@@ -909,6 +918,91 @@ mod tests {
         Ok(())
     }
 
+    fn record_turn(
+        directory: &Directory,
+        scenario: &mut Scenario,
+        submissions: Vec<Submission>,
+    ) -> TestResult<GameLog> {
+        let collision_seed = 1;
+        let mut log = directory.start(GameStarted {
+            chat: Vec::new(),
+            game_id: LobbyId::from_token("01".repeat(16)),
+            name: "Replay fixture".into(),
+            map_type: MapId::default(),
+            players: Vec::new(),
+            scenario: scenario.clone(),
+            collision_seed: Some(collision_seed),
+            server_version: "test".into(),
+            build_revision: None,
+        })?;
+        let mut turns = Turns::new(1, collision_seed);
+        for submission in &submissions {
+            turns
+                .submit(
+                    scenario,
+                    submission.player_number,
+                    1,
+                    submission.orders.clone(),
+                )
+                .fixture()?;
+        }
+        log.submitted(SubmissionResult::new(1, submissions, scenario, &turns))?;
+        Ok(log)
+    }
+
+    #[test]
+    fn replay_requires_sabotage_events_only_in_new_recordings() -> TestResult<()> {
+        let root = std::env::temp_dir().join(format!(
+            "fightlines-sabotage-log-{}-{}",
+            std::process::id(),
+            now()?.as_nanos()
+        ));
+        let directory = Directory::open(root.clone())?;
+        let mut scenario = MapDefinition::parse(r#"{
+            "width": 7, "height": 2, "theme": "GreenForest", "features": [],
+            "depots": [{"position": {"x": 0, "y": 0}, "kind": "Supply"}],
+            "units": [
+                {"id": 1, "position": {"x": 0, "y": 0}, "playerNumber": "Player1", "kind": "Infantry", "direction": "East"},
+                {"id": 2, "position": {"x": 6, "y": 0}, "playerNumber": "Player2", "kind": "Infantry", "direction": "West"}
+            ]
+        }"#).fixture()?.scenario().fixture()?;
+        let submissions = vec![
+            Submission {
+                player_number: PlayerNumber::Player1,
+                orders: vec![serde_json::from_value(json!({
+                    "unit_id": "1", "path": [{"x": 0, "y": 0}], "sabotage": true
+                }))?],
+                factory_orders: Default::default(),
+            },
+            Submission {
+                player_number: PlayerNumber::Player2,
+                orders: vec![serde_json::from_value(json!({
+                    "unit_id": "2", "path": [{"x": 6, "y": 0}]
+                }))?],
+                factory_orders: Default::default(),
+            },
+        ];
+        let log = record_turn(&directory, &mut scenario, submissions)?;
+        replay(&log.directory)?;
+        let path = log.directory.join("00000001.json");
+        let mut record: serde_json::Value = serde_json::from_reader(File::open(&path)?)?;
+        let events = record["event"]["data"]["resolution"]["events"]
+            .as_array_mut()
+            .fixture()?;
+        assert_eq!(events.pop().fixture()?["kind"], "Sabotage");
+        fs::write(&path, serde_json::to_vec(&record)?)?;
+        assert!(replay(&log.directory).is_err());
+
+        record["format_version"] = json!(3);
+        fs::write(&path, serde_json::to_vec(&record)?)?;
+        replay(&log.directory)?;
+        record["event"]["data"]["resolution"]["events"] = json!([]);
+        fs::write(&path, serde_json::to_vec(&record)?)?;
+        assert!(replay(&log.directory).is_err());
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
     #[test]
     fn replay_verifies_seeded_v40_city_recordings_and_rejects_missing_seed() -> TestResult<()> {
         let root = std::env::temp_dir().join(format!(
@@ -943,29 +1037,7 @@ mod tests {
                 factory_orders: Default::default(),
             },
         ];
-        let collision_seed = 1;
-        let mut log = directory.start(GameStarted {
-            chat: Vec::new(),
-            game_id: LobbyId::from_token("01".repeat(16)),
-            name: "Collision fixture".into(),
-            map_type: MapId::default(),
-            players: Vec::new(),
-            scenario: scenario.clone(),
-            collision_seed: Some(collision_seed),
-            server_version: "test".into(),
-            build_revision: None,
-        })?;
-        let mut turns = Turns::new(1, collision_seed);
-        for submission in &submissions {
-            turns
-                .submit(
-                    &mut scenario,
-                    submission.player_number,
-                    1,
-                    submission.orders.clone(),
-                )
-                .fixture()?;
-        }
+        let log = record_turn(&directory, &mut scenario, submissions)?;
         assert_eq!(
             scenario
                 .units
@@ -975,7 +1047,6 @@ mod tests {
                 .player_number(),
             PlayerNumber::Player2,
         );
-        log.submitted(SubmissionResult::new(1, submissions, &scenario, &turns))?;
         replay(&log.directory)?;
 
         let start_path = log.directory.join("00000000.json");

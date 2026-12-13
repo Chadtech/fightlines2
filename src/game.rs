@@ -17,6 +17,7 @@ use crate::{
     map_id::MapId,
     money::Income,
     movement::{self, MovementRule},
+    planning_error,
     player::{AiOpponent, Controller, Player, PlayerController, RecordedController},
     player_number::PlayerNumber,
     scenario::Scenario,
@@ -24,7 +25,7 @@ use crate::{
     server_log,
     session_token::SessionToken,
     store::{self, GameRegistry},
-    turns::{GameOutcome, TurnFrame, TurnResolution, Turns, UnitOrderInput},
+    turns::{GameOutcome, ResolutionIssue, TurnFrame, TurnResolution, Turns, UnitOrderInput},
     visibility,
 };
 use juniper::{FieldError, FieldResult, GraphQLObject};
@@ -84,8 +85,12 @@ pub struct GameSnapshot {
     replay_orders: Vec<RecordedOrder>,
     turn_number: i32,
     purse: i32,
-    /// The viewer's aggregate payment if their surviving cities all last through this turn.
+    /// The viewer's estimated cash income from surviving cities, factories, and refineries.
     city_income_estimate: Option<i32>,
+    /// The viewer's shared fuel stock, when the map has refineries.
+    fuel_reserve: Option<i32>,
+    /// Fuel the viewer will produce if their refineries survive this turn.
+    refinery_income_estimate: Option<i32>,
     factory: FactorySnapshot,
     outcome: Option<GameOutcome>,
     submitted: bool,
@@ -382,8 +387,10 @@ impl Game {
             purse: self.scenario.purse(player_number).dollars(),
             city_income_estimate: self
                 .scenario
-                .city_income(player_number)
+                .cash_income(player_number)
                 .map(Income::dollars),
+            fuel_reserve: self.scenario.fuel_reserve(player_number),
+            refinery_income_estimate: self.scenario.refinery_income(player_number),
             factory: FactorySnapshot::new(
                 &self.scenario,
                 player_number,
@@ -527,14 +534,14 @@ impl Game {
         self.player_view(identity)
     }
 
-    pub fn submit_turn(
+    fn submit_turn(
         &mut self,
         session: Option<&SessionToken>,
         turn_number: i32,
         orders: Vec<UnitOrderInput>,
         factory_orders: FactoryOrdersInput,
         limits: &Limits,
-    ) -> FieldResult<GameSnapshot> {
+    ) -> FieldResult<Vec<ResolutionIssue>> {
         if let GameAccess::DevelopmentPreview = self.access {
             return error(
                 "the development preview is read-only. create a two-player game to submit turns.",
@@ -553,7 +560,7 @@ impl Game {
             .map(|player| player.player_number)
             .ok_or_else(|| FieldError::from("only joined players can submit turns."))?;
         if self.expire_inactive(Instant::now())? {
-            return self.player_view(identity);
+            return Ok(Vec::new());
         }
         // Lost-response retries keep the already accepted orders and create no new
         // archive entry. Stale turn numbers still follow normal validation below.
@@ -561,7 +568,7 @@ impl Game {
             && self.turns.outcome.is_none()
             && self.turns.accepted_plan(player_number).is_some()
         {
-            return self.player_view(identity);
+            return Ok(Vec::new());
         }
         let ai_player = self
             .players
@@ -574,7 +581,7 @@ impl Game {
         let mut next_scenario = self.scenario.clone();
         // Reject stale, terminal and invalid human submissions before AI planning.
         // Preparing on copies keeps both pending orders and the board intact on error.
-        next_turns
+        let mut issues = next_turns
             .submit_with_factories(
                 &mut next_scenario,
                 player_number,
@@ -627,7 +634,7 @@ impl Game {
                 );
                 server_log::internal_error(error)
             })?;
-            next_turns
+            let ai_issues = next_turns
                 .submit(
                     &mut next_scenario,
                     ai_player,
@@ -644,6 +651,7 @@ impl Game {
                     );
                     server_log::internal_error(error)
                 })?;
+            issues.extend(ai_issues);
             submissions.push(Submission {
                 player_number: ai_player,
                 orders: ai_orders,
@@ -684,7 +692,7 @@ impl Game {
                 }
             }
         }
-        self.player_view(identity)
+        Ok(issues)
     }
 }
 
@@ -825,7 +833,9 @@ impl GameSnapshot {
             replay_orders: Vec::new(),
             turn_number,
             purse: source.purse(player).dollars(),
-            city_income_estimate: source.city_income(player).map(Income::dollars),
+            city_income_estimate: source.cash_income(player).map(Income::dollars),
+            fuel_reserve: source.fuel_reserve(player),
+            refinery_income_estimate: source.refinery_income(player),
             factory: FactorySnapshot::new(source, player, Default::default()),
             outcome,
             submitted: true,
@@ -985,13 +995,67 @@ pub fn submit_turn(
         GameRegistry::Lobby(_) => return Err(game_not_found()),
         GameRegistry::Game(game) => game,
     };
-    game.submit_turn(
-        context.identity().as_ref(),
+    let session = context.identity();
+    let issues = game.submit_turn(
+        session.as_ref(),
         turn_number,
         orders,
         factory_orders,
         &context.mutation_limits,
-    )
+    )?;
+    let snapshot = game.view(session.as_ref());
+    // Only report committed live turns. Diagnostic I/O must not hold the game lock.
+    drop(entry);
+    for issue in issues {
+        report_resolution_issue(context.planning_errors.as_deref(), &id, turn_number, issue);
+    }
+    snapshot
+}
+
+fn report_resolution_issue(
+    directory: Option<&planning_error::Directory>,
+    game_id: &LobbyId,
+    turn_number: i32,
+    issue: ResolutionIssue,
+) {
+    let (unit_id, details) = match issue {
+        ResolutionIssue::DeploymentUnavailable(id) => (
+            id,
+            "deployment skipped because the reserved unit was missing or no longer ready."
+                .to_owned(),
+        ),
+        ResolutionIssue::DeploymentFuel { unit_id, reason } => {
+            (unit_id, format!("deployment skipped. {reason}"))
+        }
+        ResolutionIssue::PassengerUnavailable(id) => (
+            id,
+            "boarding skipped because the reserved passenger was missing or no longer ready."
+                .to_owned(),
+        ),
+        ResolutionIssue::RefineryLoadFuel { unit_id, reason } => {
+            (unit_id, format!("refinery loading stopped. {reason}"))
+        }
+    };
+    tracing::error!(
+        event = "turn_resolution_invariant",
+        %game_id,
+        turn_number,
+        %unit_id,
+        %details,
+        "recovered from a turn resolution invariant violation"
+    );
+    if let Some(directory) = directory
+        && let Err(error) = directory.save_turn_invariant(game_id, turn_number, unit_id, &details)
+    {
+        tracing::error!(
+            event = "turn_resolution_report_failed",
+            %game_id,
+            turn_number,
+            %unit_id,
+            %error,
+            "could not save turn resolution report for Admin"
+        );
+    }
 }
 
 fn game_not_found() -> FieldError {
@@ -1052,6 +1116,146 @@ mod tests {
         );
         game.activity = [Some(ActivityClock::new(now)); 2];
         Ok(game)
+    }
+
+    fn game_with_missing_deployment(archive: &Directory) -> TestResult<Game> {
+        use crate::scenario::{Building, BuildingKind};
+        use serde_json::json;
+
+        let mut game = inactivity_fixture(Instant::now())?;
+        game.scenario.buildings.push(Building::new(
+            BuildingKind::Factory,
+            Coordinate::new(1, 1),
+            Some(PlayerNumber::Player1),
+        ));
+        game.scenario.factory_units = serde_json::from_value(json!([
+            {"id":3, "factory":{"x":1,"y":1}, "kind":"Infantry", "turns_left":0}
+        ]))?;
+        game.record_start(archive).fixture()?;
+        let host = game.host.clone();
+        let issues = game
+            .submit_turn(
+                Some(&host),
+                1,
+                serde_json::from_value(json!([{"unit_id":"1", "path":[{"x":0,"y":1}]}]))?,
+                serde_json::from_value(json!({
+                    "purchases": [],
+                    "deployments": [{"unit_id":"3", "destination":{"x":1,"y":1}}]
+                }))?,
+                &Limits::default(),
+            )
+            .fixture()?;
+        assert!(issues.is_empty());
+        // Simulate a broken reservation after the first player's plan is locked.
+        game.scenario.factory_units.clear();
+        Ok(game)
+    }
+
+    #[actix_web::test]
+    async fn recovered_turn_reports_only_after_commit_and_survives_report_failure() -> TestResult {
+        use crate::{environment::Environment, graphql, seed::Seed, store::Store};
+        use actix_web::{App, test as web_test, web};
+        use serde_json::{Value, json};
+        use std::{
+            fs,
+            time::{SystemTime, UNIX_EPOCH},
+        };
+
+        let root = std::env::temp_dir().join(format!(
+            "fightlines-turn-recovery-{}-{}",
+            std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
+        ));
+        let frontend = root.join("public");
+        fs::create_dir_all(&frontend)?;
+        for writable in [true, false] {
+            let logs = root.join(if writable { "online" } else { "offline" });
+            fs::create_dir(&logs)?;
+            let diagnostics = logs.join("events.jsonl");
+            let _guard = tracing::subscriber::set_default(
+                tracing_subscriber::fmt()
+                    .json()
+                    .with_writer(fs::File::create(&diagnostics)?)
+                    .finish(),
+            );
+            let reports = planning_error::Directory::open(&logs, &frontend)?;
+            let report_path = logs.join("planning-errors");
+            let archive = logs.join("archive");
+            let game = game_with_missing_deployment(&Directory::open(archive.clone())?)?;
+            let id = game.source_lobby.clone();
+            let store = Store::new(Seed::new([51; 32]));
+            store.insert_match(id.clone(), game).fixture()?;
+            let environment = Environment::Development;
+            let app = web_test::init_service(
+                App::new()
+                    .app_data(web::Data::new(store))
+                    .app_data(web::Data::new(reports))
+                    .app_data(web::Data::new(graphql::endpoint(environment)))
+                    .route("/graphql", web::post().to(graphql::handle)),
+            )
+            .await;
+            let guest = SessionToken::from_token("Player2".into());
+            let submission = json!({
+                "query": r#"mutation($id: String!) {
+                    submitTurn(id: $id, turnNumber: 1, orders: [
+                        { unitId: "2", path: [{ x: 8, y: 1 }] }
+                    ]) { turnNumber }
+                }"#,
+                "variables": { "id": id.to_string() }
+            });
+            let request = || {
+                web_test::TestRequest::post()
+                    .uri("/graphql")
+                    .cookie(guest.cookie(environment))
+                    .set_json(&submission)
+                    .to_request()
+            };
+
+            // An archive failure must leave the retry free to publish the first report.
+            let paused = logs.join("paused");
+            fs::rename(&archive, &paused)?;
+            let rejected: Value = web_test::call_and_read_body_json(&app, request()).await;
+            assert!(rejected["errors"].is_array());
+            assert!(fs::read_dir(&report_path)?.next().is_none());
+            fs::rename(&paused, &archive)?;
+            if !writable {
+                fs::remove_dir(&report_path)?;
+            }
+            let accepted: Value = web_test::call_and_read_body_json(&app, request()).await;
+            assert_eq!(accepted, json!({"data":{"submitTurn":{"turnNumber":2}}}));
+            let stale: Value = web_test::call_and_read_body_json(&app, request()).await;
+            assert!(stale["errors"].is_array());
+            let events = fs::read_to_string(&diagnostics)?
+                .lines()
+                .map(serde_json::from_str::<Value>)
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut recovered = events
+                .iter()
+                .filter(|event| event["fields"]["event"] == "turn_resolution_invariant");
+            let event = recovered.next().fixture()?;
+            assert!(recovered.next().is_none());
+            assert_eq!(event["level"], "ERROR");
+            assert_eq!(event["fields"]["game_id"], id.to_string());
+            assert_eq!(event["fields"]["turn_number"], 1);
+            assert_eq!(event["fields"]["unit_id"], "3");
+            assert!(
+                event["fields"]["details"]
+                    .as_str()
+                    .fixture()?
+                    .contains("deployment skipped")
+            );
+            if writable {
+                assert_eq!(fs::read_dir(&report_path)?.count(), 1);
+            } else {
+                assert!(
+                    events
+                        .iter()
+                        .any(|event| event["fields"]["event"] == "turn_resolution_report_failed")
+                );
+            }
+        }
+        fs::remove_dir_all(root)?;
+        Ok(())
     }
 
     #[test]
@@ -1254,7 +1458,7 @@ mod tests {
         let mut late_submission = inactivity_fixture(now - Duration::from_secs(181))?;
         let host = SessionToken::from_token("Player1".to_owned());
         late_submission.activity[1] = Some(ActivityClock::new(now));
-        let snapshot = late_submission
+        late_submission
             .submit_turn(
                 Some(&host),
                 1,
@@ -1263,6 +1467,7 @@ mod tests {
                 &Limits::default(),
             )
             .fixture()?;
+        let snapshot = late_submission.view(Some(&host)).fixture()?;
         assert_eq!(
             snapshot.outcome,
             Some(GameOutcome::Inactivity(Some(PlayerNumber::Player2)))
@@ -1678,7 +1883,9 @@ mod tests {
                             attack_move: None,
                             unloads: None,
                             load_crates: None,
+                            refinery_fuel: None,
                             pickup_ground_freight: None,
+                            factory_cargo: None,
                             crate_unloads: None,
                         })
                     })

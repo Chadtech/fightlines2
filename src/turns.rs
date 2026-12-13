@@ -1,14 +1,20 @@
 use crate::{
     combat::{self, IndirectImpact, Shot},
-    factory::{self, DeploymentDraft, FactoryOrders, FactoryOrdersInput, FactoryPlanDraft},
+    factory::{
+        self, DeploymentDraft, FactoryCargoInput, FactoryOrders, FactoryOrdersInput,
+        FactoryPlanDraft,
+    },
     map::{Coordinate, Terrain},
+    money::Income,
     movement, movement_resolution,
     player_number::PlayerNumber,
     scenario::{
         Building, BuildingKind, Direction, Entrenchment, ResourceKind, ResourceSettlement,
         Scenario, SpriteFacing, Unit, UnitId, UnitKind,
     },
-    supplies::{self, CrateUnload, GroundFreightChange, GroundSupplyCrate, SupplyOrder},
+    supplies::{
+        self, BuildingLoad, CrateUnload, GroundFreightChange, GroundSupplyCrate, SupplyOrder,
+    },
     unit_loss::UnitLoss,
     unit_order::{
         ArrivalFacing, Journey, OrderAction, Route, TransportPlan, UnitOrder, UnitOrderKind,
@@ -48,8 +54,13 @@ pub struct UnitOrderInput {
     /// Passenger destinations after this truck moves.
     pub(crate) unloads: Option<Vec<UnloadOrderInput>>,
     pub(crate) load_crates: Option<i32>,
+    /// Total fuel reserved for this truck's refinery drums, including a partial last drum.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) refinery_fuel: Option<i32>,
     /// Collect one ground load of this resource at the planned destination.
     pub(crate) pickup_ground_freight: Option<ResourceKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) factory_cargo: Option<FactoryCargoInput>,
     pub(crate) crate_unloads: Option<Vec<CrateUnloadInput>>,
 }
 
@@ -233,6 +244,15 @@ pub struct TurnFrame {
     pub visible_tiles: Vec<Coordinate>,
 }
 
+/// The player's balances and forecasts before purchases and deployments.
+#[derive(Clone, Debug, GraphQLObject)]
+pub struct OpeningResources {
+    pub purse: i32,
+    pub cash_income_estimate: Option<i32>,
+    pub fuel_reserve: Option<i32>,
+    pub refinery_income_estimate: Option<i32>,
+}
+
 /// The visibility projection exposes only the viewer's report.
 #[derive(Clone, Debug, GraphQLObject, Serialize, Deserialize)]
 pub struct TurnReport {
@@ -242,22 +262,38 @@ pub struct TurnReport {
     /// Actual HP removed by the viewer's projected shots, capped at remaining health.
     pub damage_inflicted: i32,
     pub supplies_consumed: i32,
-    /// Cash credited at settlement when the battlefield has cities. Older reports omit it.
+    /// Cash credited at settlement. Older reports omit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub income_earned: Option<i32>,
+    /// Live playback only. Archives already contain the preceding board.
+    #[serde(skip)]
+    pub opening_resources: Option<OpeningResources>,
 }
 
 impl TurnReport {
+    fn start(scenario: &Scenario, player_number: PlayerNumber) -> Self {
+        Self {
+            player_number,
+            units_lost: 0,
+            enemy_units_destroyed: 0,
+            damage_inflicted: 0,
+            supplies_consumed: 0,
+            income_earned: None,
+            opening_resources: Some(OpeningResources {
+                purse: scenario.purse(player_number).dollars(),
+                cash_income_estimate: scenario.cash_income(player_number).map(Income::dollars),
+                fuel_reserve: scenario.fuel_reserve(player_number),
+                refinery_income_estimate: scenario.refinery_income(player_number),
+            }),
+        }
+    }
+
     /// Capture movement/readiness/firing costs before sources refill units.
     /// Corpses retain supplies here; discarded stock is not consumption.
-    fn before_replenishment(
-        player_number: PlayerNumber,
-        initial_units: &[Unit],
-        units: &[Unit],
-    ) -> Self {
-        let supplies_consumed = initial_units
+    fn record_supply_consumption(&mut self, initial_units: &[Unit], units: &[Unit]) {
+        self.supplies_consumed = initial_units
             .iter()
-            .filter(|unit| unit.player_number() == player_number)
+            .filter(|unit| unit.player_number() == self.player_number)
             .filter_map(|initial| {
                 units
                     .iter()
@@ -265,31 +301,14 @@ impl TurnReport {
                     .map(|unit| initial.supplies().current() - unit.supplies().current())
             })
             .sum();
-        Self {
-            player_number,
-            units_lost: 0,
-            enemy_units_destroyed: 0,
-            damage_inflicted: 0,
-            supplies_consumed,
-            income_earned: None,
-        }
     }
 
-    fn finish(
-        &mut self,
-        initial_units: &[Unit],
-        scenario: &Scenario,
-        settlement: &ResourceSettlement,
-    ) {
-        self.units_lost = initial_units
+    fn finish(&mut self, settlement: &ResourceSettlement) {
+        // The pre-cleanup snapshot includes combat casualties and late factory pickups.
+        self.units_lost = settlement
+            .units
             .iter()
-            .filter(|unit| {
-                unit.player_number() == self.player_number
-                    && !scenario
-                        .units
-                        .iter()
-                        .any(|survivor| survivor.unit_id() == unit.unit_id())
-            })
+            .filter(|unit| unit.player_number() == self.player_number && !unit.is_alive())
             .count() as i32;
         self.supplies_consumed += settlement
             .upkeep
@@ -354,6 +373,21 @@ impl GameOutcome {
             Self::Draw => None,
         }
     }
+}
+
+/// Recoverable failures in an accepted plan. Only committed live turns publish these.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ResolutionIssue {
+    DeploymentUnavailable(UnitId),
+    DeploymentFuel {
+        unit_id: UnitId,
+        reason: &'static str,
+    },
+    PassengerUnavailable(UnitId),
+    RefineryLoadFuel {
+        unit_id: UnitId,
+        reason: &'static str,
+    },
 }
 
 #[derive(Clone)]
@@ -514,6 +548,14 @@ fn validate_orders(
         .iter()
         .map(|deployment| (deployment.unit.unit_id(), deployment))
         .collect();
+    let mut reserved_factory_passengers: BTreeSet<_> = spawns.keys().copied().collect();
+    // Budget even a deployment that might be blocked on the concealed board.
+    // The projected units already carry their validated starting fuel.
+    let mut reserved_fuel: i32 = deployments
+        .iter()
+        .filter_map(|deployment| deployment.unit.fuel())
+        .map(|fuel| fuel.current)
+        .sum();
     // Read dependencies before validating individual orders so submission order
     // cannot decide whether an infantry order starts aboard or at its exit.
     let mut infantry_exits = BTreeMap::new();
@@ -634,6 +676,7 @@ fn validate_orders(
                 || !input.unloads.as_ref().is_none_or(Vec::is_empty)
                 || input.load_crates.is_some_and(|count| count != 0)
                 || input.pickup_ground_freight.is_some()
+                || input.factory_cargo.is_some()
                 || !input.crate_unloads.as_ref().is_none_or(Vec::is_empty)
             {
                 return Err("sabotage takes the whole turn without other actions.");
@@ -807,10 +850,19 @@ fn validate_orders(
         if cost > rule.budget {
             return Err("movement exceeds the unit's budget.");
         }
+        let fuel_path = if spawns
+            .get(&unit_id)
+            .is_some_and(|deployment| deployment.legacy_origin.is_some())
+        {
+            // Older clients include the step onto the deployment square as placement.
+            &path[1..]
+        } else {
+            &path
+        };
         if let Some(fuel) = unit.fuel()
             && unit.fuel_movement_cost(
                 &scenario.map,
-                &path,
+                fuel_path,
                 scenario.passenger_count(unit.unit_id()),
             ) > fuel.current
         {
@@ -873,8 +925,10 @@ fn validate_orders(
         let load_crates = usize::try_from(input.load_crates.unwrap_or_default())
             .map_err(|_| "crate count cannot be negative.")?;
         let crate_inputs = input.crate_unloads.unwrap_or_default();
-        let supply_action =
-            load_crates > 0 || !crate_inputs.is_empty() || input.pickup_ground_freight.is_some();
+        let supply_action = load_crates > 0
+            || !crate_inputs.is_empty()
+            || input.pickup_ground_freight.is_some()
+            || input.factory_cargo.is_some();
         if supply_action
             && (unit.kind() != UnitKind::Truck
                 || unit.carrier_id().is_some()
@@ -885,15 +939,16 @@ fn validate_orders(
         {
             return Err("only on-map trucks can handle freight.");
         }
+        let occupied_after_dismounts = if supply_action {
+            supplies::occupied_berths(scenario, unit) - unloads.len()
+        } else {
+            0
+        };
         if let Some(kind) = input.pickup_ground_freight {
-            if load_crates > 0 || !crate_inputs.is_empty() {
-                return Err(
-                    "ground pickup cannot combine with depot loading or freight unloading.",
-                );
+            if !crate_inputs.is_empty() {
+                return Err("ground pickup cannot combine with freight unloading.");
             }
-            if supplies::occupied_berths(scenario, unit) - unloads.len()
-                >= unit.cargo_capacity() as usize
-            {
+            if occupied_after_dismounts >= unit.cargo_capacity() as usize {
                 return Err("the truck has no room for ground freight.");
             }
             if !planning_scenario
@@ -932,7 +987,52 @@ fn validate_orders(
                 destination: exit,
             });
         }
-        if load_crates > 0 {
+        let reserved = occupied_after_dismounts - crate_unloads.len()
+            + usize::from(input.pickup_ground_freight.is_some());
+        let building_room = (unit.cargo_capacity() as usize).saturating_sub(reserved);
+        if load_crates > building_room {
+            return Err("the truck has no room for these crates.");
+        }
+        let refinery_balance = if load_crates > 0 {
+            supplies::refinery_fuel_at(planning_scenario, destination, player_number)
+        } else {
+            None
+        };
+        if input.refinery_fuel.is_some() && refinery_balance.is_none() {
+            return Err("reserving fuel requires loading drums at a friendly refinery.");
+        }
+        let building = if let Some(input_cargo) = input.factory_cargo {
+            if load_crates > 0 || spawns.contains_key(&unit_id) {
+                return Err(
+                    "factory pickup requires an existing truck and cannot combine with depot loading.",
+                );
+            }
+            let cargo = factory::validate_cargo(
+                scenario,
+                player_number,
+                destination,
+                building_room,
+                input_cargo,
+                &mut reserved_factory_passengers,
+            )?;
+            Some(BuildingLoad::Factory(cargo))
+        } else if let Some(balance) = refinery_balance {
+            let available = balance - reserved_fuel;
+            let capacity = supplies::rules().fuel_drum_capacity;
+            let maximum = capacity * load_crates as i32;
+            let minimum = maximum - capacity + 1;
+            // Older orders only specify the number of drums. Newly planned
+            // partial loads keep their size even if another order is revoked.
+            let fuel = input.refinery_fuel.unwrap_or(available.min(maximum));
+            if available < minimum || fuel > available {
+                return Err("there is not enough fuel in the reserve for these drums.");
+            }
+            if !(minimum..=maximum).contains(&fuel) {
+                return Err("the reserved fuel must match the number of drums.");
+            }
+            reserved_fuel += fuel;
+            Some(BuildingLoad::Refinery { fuel })
+        } else if load_crates > 0 {
             let nearby: Vec<_> = planning_scenario
                 .buildings
                 .iter()
@@ -953,36 +1053,47 @@ fn validate_orders(
             {
                 return Err("only fuel drum unloads can combine with supply depot loading.");
             }
-            let occupied_after_unloading =
-                supplies::occupied_berths(scenario, unit) - unloads.len() - crate_unloads.len();
-            if occupied_after_unloading + load_crates > unit.cargo_capacity() as usize {
-                return Err("the truck has no room for these crates.");
-            }
             let unknown_stock = nearby.iter().any(|depot| !depot.stock_visible);
             let known_stock: i32 = nearby.iter().map(|depot| depot.stock.current).sum();
             let capacity = depot_kind.map(|kind| supplies::rules().cargo_capacity(kind));
             let enough_stock = capacity.is_some_and(|capacity| {
                 known_stock > (load_crates.saturating_sub(1) as i32) * capacity
             });
-            if nearby.is_empty() || (!unknown_stock && !enough_stock) {
+            if depot_kind.is_none() || (!unknown_stock && !enough_stock) {
                 return Err("loading cargo requires a stocked depot at the destination.");
             }
-        }
+            Some(BuildingLoad::Depot(load_crates))
+        } else {
+            None
+        };
         let supply = if let Some(kind) = input.pickup_ground_freight {
             SupplyOrder::PickUpGroundFreight {
                 position: destination,
                 kind,
+                building,
             }
-        } else if load_crates > 0 && !crate_unloads.is_empty() {
-            SupplyOrder::UnloadFuelAndLoadSupplies {
-                position: destination,
-                unloads: crate_unloads,
-                load_crates,
-            }
-        } else if load_crates > 0 {
-            SupplyOrder::LoadCrates(load_crates)
         } else if !crate_unloads.is_empty() {
-            SupplyOrder::UnloadCrates(crate_unloads)
+            match building {
+                Some(BuildingLoad::Factory(cargo)) => SupplyOrder::UnloadAndLoadFactory {
+                    position: destination,
+                    unloads: crate_unloads,
+                    cargo,
+                },
+                Some(BuildingLoad::Depot(count)) => SupplyOrder::UnloadFuelAndLoadSupplies {
+                    position: destination,
+                    unloads: crate_unloads,
+                    load_crates: count,
+                },
+                Some(BuildingLoad::Refinery { .. }) => {
+                    return Err("refinery loading cannot combine with freight unloading.");
+                }
+                None => SupplyOrder::UnloadCrates(crate_unloads),
+            }
+        } else if let Some(source) = building {
+            SupplyOrder::LoadBuilding {
+                position: destination,
+                source,
+            }
         } else {
             SupplyOrder::None
         };
@@ -1139,8 +1250,14 @@ fn validate_order_claims(
         if ids.len() < 2 {
             continue;
         }
-        // Boarding and sharing an endpoint on the deployment turn are separate rules.
-        if ids.iter().any(|id| spawns.contains_key(id)) {
+        // A new truck can pick up existing passengers after leaving its exit.
+        // The ordinary boarding and capacity checks below still apply.
+        let deploying_non_truck = ids.iter().any(|id| {
+            spawns
+                .get(id)
+                .is_some_and(|spawn| spawn.unit.kind() != UnitKind::Truck)
+        });
+        if deploying_non_truck {
             return Err("factory deployments must have available destinations.");
         }
         let conflict_error = if orders
@@ -1191,6 +1308,18 @@ fn validate_order_claims(
     Ok(())
 }
 
+/// Declaration order keeps movement and holds before transport so the first
+/// event still restores a unit's origin. Sabotage attempts have their own
+/// group so they do not change how the other actions interleave.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum PlaybackGroup {
+    Movement,
+    Stationary,
+    Load,
+    Unload,
+    Sabotage,
+}
+
 /// Presentation order never determines outcomes. Complete routes alternate when
 /// counts match and spread proportionally when counts differ. Initiative switches
 /// each turn; both viewers replay the same schedule, regardless of submission order.
@@ -1204,40 +1333,28 @@ fn playback_order(
         .iter()
         .map(|unit| (unit.unit_id(), unit.player_number().index()))
         .collect();
-    let events: Vec<_> = events
-        .into_iter()
-        .map(|event| {
-            let player_index = *player_indices
-                .get(&event.unit_id)
-                .ok_or("playback references a missing unit.")?;
-            Ok((event, player_index))
-        })
-        .collect::<Result<_, &str>>()?;
     let mut ordered = Vec::with_capacity(events.len());
-    // Keep transport dependencies: complete movement before boarding/unloading.
-    // Holds remain before loads so the first event still restores a unit's origin.
-    for kinds in [
-        &[TurnEventKind::Move, TurnEventKind::Ambush][..],
-        &[
-            TurnEventKind::Hold,
-            TurnEventKind::StandGround,
-            TurnEventKind::MovementStopped,
-        ][..],
-        &[TurnEventKind::Load][..],
-        &[TurnEventKind::Unload][..],
-    ] {
-        let mut queues: [Vec<_>; 2] = std::array::from_fn(|player_index| {
-            let mut queue: Vec<_> = events
-                .iter()
-                .filter(|(event, owner)| kinds.contains(&event.kind) && *owner == player_index)
-                .map(|(event, _)| event.clone())
-                .collect();
-            queue.sort_by_key(|event| event.unit_id);
-            queue
-        });
+    let mut groups = BTreeMap::<PlaybackGroup, [Vec<TurnEvent>; 2]>::new();
+    for event in events {
+        let player_index = *player_indices
+            .get(&event.unit_id)
+            .ok_or("playback references a missing unit.")?;
+        let group = match event.kind {
+            TurnEventKind::Move | TurnEventKind::Ambush => PlaybackGroup::Movement,
+            TurnEventKind::Hold | TurnEventKind::StandGround | TurnEventKind::MovementStopped => {
+                PlaybackGroup::Stationary
+            }
+            TurnEventKind::Load => PlaybackGroup::Load,
+            TurnEventKind::Unload => PlaybackGroup::Unload,
+            TurnEventKind::Sabotage => PlaybackGroup::Sabotage,
+        };
+        groups.entry(group).or_default()[player_index].push(event);
+    }
+    for mut queues in groups.into_values() {
         let counts = queues.each_ref().map(Vec::len);
         // Reverse for efficient removal while preserving stable within-player order.
         for queue in &mut queues {
+            queue.sort_by_key(|event| event.unit_id);
             queue.reverse();
         }
         let mut emitted = [0usize; 2];
@@ -1320,13 +1437,13 @@ impl Turns {
         self.plans = [None, None];
     }
 
-    pub fn submit(
+    pub(crate) fn submit(
         &mut self,
         scenario: &mut Scenario,
         player_number: PlayerNumber,
         number: i32,
         inputs: Vec<UnitOrderInput>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<Vec<ResolutionIssue>, &'static str> {
         self.submit_with_factories(
             scenario,
             player_number,
@@ -1343,10 +1460,10 @@ impl Turns {
         number: i32,
         inputs: Vec<UnitOrderInput>,
         factory_inputs: FactoryOrdersInput,
-    ) -> Result<(), &'static str> {
+    ) -> Result<Vec<ResolutionIssue>, &'static str> {
         let mut next_turns = self.clone();
         let mut next_scenario = scenario.clone();
-        next_turns.submit_pending(
+        let issues = next_turns.submit_pending(
             &mut next_scenario,
             player_number,
             number,
@@ -1355,7 +1472,7 @@ impl Turns {
         )?;
         *self = next_turns;
         *scenario = next_scenario;
-        Ok(())
+        Ok(issues)
     }
 
     fn submit_pending(
@@ -1365,7 +1482,7 @@ impl Turns {
         number: i32,
         inputs: Vec<UnitOrderInput>,
         factory_inputs: FactoryOrdersInput,
-    ) -> Result<(), &'static str> {
+    ) -> Result<Vec<ResolutionIssue>, &'static str> {
         if self.outcome.is_some() {
             return Err("the game has ended.");
         }
@@ -1375,7 +1492,7 @@ impl Turns {
         let index = player_number.index();
         // A retry after a lost response cannot alter or duplicate locked orders.
         if self.plans[index].is_some() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         self.plans[index] = Some(AcceptedTurnPlan::validate(
             scenario,
@@ -1383,9 +1500,11 @@ impl Turns {
             inputs,
             factory_inputs,
         )?);
+        let mut issues = Vec::new();
         if let [Some(first), Some(second)] = &mut self.plans {
             let plans = [std::mem::take(first), std::mem::take(second)];
             self.plans = [None, None];
+            let mut reports = PlayerNumber::ALL.map(|player| TurnReport::start(scenario, player));
             let mut orders = Vec::new();
             let mut factory_orders = Vec::new();
             for (player, plan) in PlayerNumber::ALL.into_iter().zip(plans) {
@@ -1393,7 +1512,7 @@ impl Turns {
                 orders.extend(plan.unit_orders);
                 factory_orders.push(plan.factory_orders);
             }
-            orders.extend(factory::deploy(scenario, &factory_orders));
+            orders.extend(factory::deploy(scenario, factory_orders, &mut issues));
             // Stable unit order, independent of which player's request arrives first.
             orders.sort_by_key(|order| order.unit_id);
             let initial_units = scenario.units.clone();
@@ -1658,12 +1777,9 @@ impl Turns {
             }
             combat.finish(scenario, &mut combat_stopped, &mut frames);
             // Capture spending before city raids or other sources refill supplies.
-            let mut reports: Vec<_> = PlayerNumber::ALL
-                .into_iter()
-                .map(|player_number| {
-                    TurnReport::before_replenishment(player_number, &initial_units, &scenario.units)
-                })
-                .collect();
+            for report in &mut reports {
+                report.record_supply_consumption(&initial_units, &scenario.units);
+            }
             let mut sabotages = Vec::new();
             for order in orders
                 .iter()
@@ -1742,7 +1858,7 @@ impl Turns {
                 }
             }
             self.ground_freight_changes =
-                supplies::resolve_orders(scenario, &supply_orders, self.number);
+                supplies::resolve_orders(scenario, &supply_orders, self.number, &mut issues);
             // Remember the resolved fronts before replenishment and upkeep change readiness.
             let facings: BTreeMap<_, _> = scenario
                 .units
@@ -1759,11 +1875,12 @@ impl Turns {
                 }
                 units
             };
+            scenario.collect_refinery_income();
             let settlement = scenario.finish_turn_resources(self.number);
-            let city_income = scenario.collect_city_income();
+            let cash_income = scenario.collect_cash_income();
             for report in &mut reports {
-                report.income_earned = city_income[report.player_number.index()];
-                report.finish(&initial_units, scenario, &settlement);
+                report.income_earned = cash_income[report.player_number.index()];
+                report.finish(&settlement);
             }
             let resource_snapshot = settlement.units;
             let deaths = resource_snapshot.len() != scenario.units.len();
@@ -1802,7 +1919,7 @@ impl Turns {
                 duration_ms: if settlement_pause { 1400 } else { 180 },
             });
             self.last_resolution = Some(TurnResolution {
-                reports,
+                reports: reports.into(),
                 turn_number: self.number,
                 events,
                 frames,
@@ -1810,7 +1927,7 @@ impl Turns {
             self.outcome = GameOutcome::from_scenario(scenario);
             self.number += 1;
         }
-        Ok(())
+        Ok(issues)
     }
 }
 
@@ -2117,6 +2234,33 @@ mod tests {
     }
 
     #[test]
+    fn playback_orders_every_event_kind_once_with_sabotage_after_transport() -> TestResult<()> {
+        let scenario = Scenario::combined_arms_fixture().fixture()?;
+        let kinds = [
+            TurnEventKind::Move,
+            TurnEventKind::Ambush,
+            TurnEventKind::Hold,
+            TurnEventKind::StandGround,
+            TurnEventKind::MovementStopped,
+            TurnEventKind::Load,
+            TurnEventKind::Unload,
+            TurnEventKind::Sabotage,
+        ];
+        let mut events = playback_fixture(&scenario, [kinds.len(), 0])?;
+        events.sort_by_key(|event| event.unit_id);
+        for (event, kind) in events.iter_mut().zip(kinds) {
+            event.kind = kind;
+        }
+        events.reverse();
+        let ordered = playback_order(&scenario, 1, events)?;
+        assert_eq!(
+            ordered.iter().map(|event| event.kind).collect::<Vec<_>>(),
+            kinds
+        );
+        Ok(())
+    }
+
+    #[test]
     fn playback_keeps_transport_after_all_movement() -> TestResult<()> {
         let scenario = Scenario::combined_arms_fixture().fixture()?;
         let mut events = playback_fixture(&scenario, [2, 2])?;
@@ -2157,7 +2301,9 @@ mod tests {
                         unit_id: unit.id(),
                         unloads: None,
                         load_crates: None,
+                        refinery_fuel: None,
                         pickup_ground_freight: None,
+                        factory_cargo: None,
                         crate_unloads: None,
                         path: vec![CoordinateInput {
                             x: position.x(),
@@ -5170,6 +5316,57 @@ mod tests {
     }
 
     #[test]
+    fn refineries_refuel_after_arrival_and_holding_with_same_turn_production() -> TestResult<()> {
+        let mut scenario = MapDefinition::parse(
+            r#"{
+                "width": 5, "height": 3, "theme": "GreenForest", "features": [],
+                "depots": [
+                    {"position": {"x": 1, "y": 1}, "kind": "Refinery", "owner": "Player1"}
+                ],
+                "units": [
+                    {"id": 1, "position": {"x": 0, "y": 0}, "playerNumber": "Player1", "kind": "Truck"},
+                    {"id": 2, "position": {"x": 4, "y": 2}, "playerNumber": "Player2", "kind": "Infantry", "direction": "West"},
+                    {"id": 3, "position": {"x": 0, "y": 2}, "playerNumber": "Player1", "kind": "Infantry", "direction": "East"}
+                ]
+            }"#,
+        )
+        .fixture()?
+        .scenario()
+        .fixture()?;
+        let player = PlayerNumber::Player1;
+        let reserve = scenario.fuel_reserve(player).fixture()?;
+        scenario.debit_fuel_reserve(player, reserve)?;
+        vehicle(&mut scenario, "1")?.set_fuel_for_test(20);
+        let mut orders = holds(&scenario, player)?;
+        set_path(&mut orders, "1", &[(0, 0), (1, 0)])?;
+        let mut turns = Turns::default();
+
+        resolve_orders(&mut scenario, &mut turns, orders)?;
+
+        let truck = vehicle(&mut scenario, "1")?;
+        assert_eq!(truck.board_position(), Some(Coordinate::new(1, 0)));
+        assert_eq!(truck.fuel().fixture()?.current, 268);
+        assert_eq!(scenario.fuel_reserve(player), Some(0));
+        let truck = turns
+            .last_resolution
+            .as_ref()
+            .fixture()?
+            .frames
+            .last()
+            .fixture()?
+            .units
+            .iter()
+            .find(|unit| unit.id() == "1")
+            .fixture()?;
+        assert_eq!(truck.fuel().fixture()?.current, 268);
+
+        resolve_holds(&mut scenario, &mut turns)?;
+        assert_eq!(vehicle(&mut scenario, "1")?.fuel().fixture()?.current, 512);
+        assert_eq!(scenario.fuel_reserve(player), Some(12));
+        Ok(())
+    }
+
+    #[test]
     fn supply_depots_do_not_replenish_fuel_after_arrival_or_holding() -> TestResult<()> {
         let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         scenario
@@ -5238,20 +5435,20 @@ mod tests {
     }
 
     #[test]
-    fn surviving_cities_pay_their_owners_once_per_completed_turn() -> TestResult<()> {
+    fn surviving_cities_factories_and_refineries_pay_once_per_completed_turn() -> TestResult<()> {
         let mut scenario = bombardment_fixture()?;
         let red = PlayerNumber::Player1;
         let blue = PlayerNumber::Player2;
-        assert!(scenario.city_income(red).is_none());
+        assert!(scenario.cash_income(red).is_none());
         scenario.buildings = vec![
             Building::new(BuildingKind::City, Coordinate::new(1, 1), Some(red)),
-            Building::new(BuildingKind::City, Coordinate::new(2, 1), Some(red)),
-            Building::new(BuildingKind::City, Coordinate::new(9, 1), Some(blue)),
+            Building::new(BuildingKind::Factory, Coordinate::new(2, 1), Some(red)),
+            Building::new(BuildingKind::Refinery, Coordinate::new(9, 1), Some(blue)),
             Building::new(BuildingKind::Supply, Coordinate::new(5, 1), None),
         ];
         let forecast = |scenario: &Scenario| {
             PlayerNumber::ALL
-                .map(|player| scenario.city_income(player).map(|income| income.dollars()))
+                .map(|player| scenario.cash_income(player).map(|income| income.dollars()))
         };
         let earnings = |turns: &Turns| -> TestResult<Vec<_>> {
             Ok(turns
@@ -5264,7 +5461,7 @@ mod tests {
                 .collect())
         };
         let mut turns = Turns::default();
-        assert_eq!(forecast(&scenario), [Some(2_000), Some(1_000)]);
+        assert_eq!(forecast(&scenario), [Some(1_024), Some(512)]);
         assert_eq!(scenario.purse(red).dollars(), 0);
         assert_eq!(scenario.purse(blue).dollars(), 0);
 
@@ -5276,11 +5473,11 @@ mod tests {
 
         let second = holds(&scenario, blue)?;
         turns.submit(&mut scenario, blue, 1, second)?;
-        assert_eq!(scenario.purse(red).dollars(), 2_000);
-        assert_eq!(scenario.purse(blue).dollars(), 1_000);
+        assert_eq!(scenario.purse(red).dollars(), 1_024);
+        assert_eq!(scenario.purse(blue).dollars(), 512);
         assert_eq!(
             earnings(&turns)?,
-            vec![(red, Some(2_000)), (blue, Some(1_000))]
+            vec![(red, Some(1_024)), (blue, Some(512))]
         );
 
         let first = holds(&scenario, red)?;
@@ -5288,15 +5485,15 @@ mod tests {
         second.first_mut().fixture()?.sabotage = Some(true);
         turns.submit(&mut scenario, red, 2, first)?;
         turns.submit(&mut scenario, blue, 2, second)?;
-        assert_eq!(scenario.purse(red).dollars(), 4_000);
-        assert_eq!(scenario.purse(blue).dollars(), 1_000);
+        assert_eq!(scenario.purse(red).dollars(), 2_048);
+        assert_eq!(scenario.purse(blue).dollars(), 512);
         assert!(scenario.buildings.get(2).fixture()?.is_destroyed());
-        assert_eq!(forecast(&scenario), [Some(2_000), Some(0)]);
-        assert_eq!(earnings(&turns)?, vec![(red, Some(2_000)), (blue, Some(0))]);
+        assert_eq!(forecast(&scenario), [Some(1_024), Some(0)]);
+        assert_eq!(earnings(&turns)?, vec![(red, Some(1_024)), (blue, Some(0))]);
 
         let archived: Scenario = serde_json::from_value(serde_json::to_value(&scenario)?)?;
-        assert_eq!(archived.purse(red).dollars(), 4_000);
-        assert_eq!(archived.purse(blue).dollars(), 1_000);
+        assert_eq!(archived.purse(red).dollars(), 2_048);
+        assert_eq!(archived.purse(blue).dollars(), 512);
         Ok(())
     }
 
@@ -6197,8 +6394,7 @@ mod tests {
     }
 
     #[test]
-    fn ground_pickup_validates_resource_capacity_and_exclusive_freight_handling() -> TestResult<()>
-    {
+    fn ground_pickup_validates_resource_capacity_and_excludes_unloading() -> TestResult<()> {
         let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         scenario.units.retain(|unit| {
             unit.id() == "1" || unit.id() == "4" || unit.player_number() == PlayerNumber::Player2
@@ -6248,9 +6444,106 @@ mod tests {
         assert!(validate(&scenario, PlayerNumber::Player1, own.clone()).is_err());
         vehicle(&mut scenario, "4")?.supply_cargo.clear();
         validate(&scenario, PlayerNumber::Player1, own.clone()).fixture()?;
+        // A boarding passenger and a ground pickup already use both berths.
+        scenario.buildings = vec![Building::new(
+            BuildingKind::Supply,
+            Coordinate::new(3, 8),
+            None,
+        )];
+        let mut mixed = own.clone();
+        mixed
+            .iter_mut()
+            .find(|order| order.unit_id == "4")
+            .fixture()?
+            .load_crates = Some(1);
+        assert_eq!(
+            validate(&scenario, PlayerNumber::Player1, mixed).err(),
+            Some("the truck has no room for another unit.")
+        );
         vehicle(&mut scenario, "4")?.supply_cargo =
             vec![supplies::CargoStock::new(ResourceKind::Supply, 20); 2];
         assert!(validate(&scenario, PlayerNumber::Player1, own).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn mixed_pickup_reserves_both_berths_and_collects_independent_stock() -> TestResult {
+        let definition = MapDefinition::parse(
+            r#"{
+            "width": 4, "height": 2, "theme": "GreenForest", "features": [],
+            "depots": [
+                {"position": {"x": 0, "y": 0}, "kind": "Refinery", "owner": "Player1"},
+                {"position": {"x": 1, "y": 0}, "kind": "Supply"},
+                {"position": {"x": 2, "y": 0}, "kind": "Fuel"}
+            ],
+            "units": [
+                {"id": 1, "position": {"x": 1, "y": 0}, "playerNumber": "Player1", "kind": "Truck"}
+            ]
+        }"#,
+        )
+        .fixture()?;
+        let red = PlayerNumber::Player1;
+        let ground = supplies::CargoStock::new(ResourceKind::Supply, 23);
+        for (x, stock) in [
+            (0, supplies::CargoStock::new(ResourceKind::Fuel, 512)),
+            (1, supplies::CargoStock::new(ResourceKind::Supply, 256)),
+            (2, supplies::CargoStock::new(ResourceKind::Fuel, 1024)),
+        ] {
+            let mut board = definition.scenario().fixture()?;
+            let truck = board.units.first_mut().fixture()?;
+            let id = truck.unit_id();
+            let position = Coordinate::new(x, 0);
+            truck.move_to(position);
+            board.supply_crates.push(GroundSupplyCrate {
+                position,
+                stock: ground.clone(),
+            });
+            let mut orders = holds(&board, red)?;
+            let order = orders.first_mut().fixture()?;
+            order.pickup_ground_freight = Some(ground.kind);
+            order.load_crates = Some(2);
+            assert_eq!(
+                validate(&board, red, orders.clone()).err(),
+                Some("the truck has no room for these crates.")
+            );
+            orders.first_mut().fixture()?.load_crates = Some(1);
+            let accepted = validate(&board, red, orders.clone())?;
+            let supply = accepted.first().fixture()?.supply().fixture()?;
+            assert_eq!(supply.occupied_berths_after(0), 2);
+            let loads = [(id, supply.clone())];
+
+            let mut no_crate = board.clone();
+            no_crate.supply_crates.clear();
+            assert!(validate(&no_crate, red, orders.clone()).is_err());
+            supplies::resolve_without_issues(&mut no_crate, &loads, 1);
+            assert_eq!(
+                no_crate.units.first().fixture()?.supply_cargo,
+                vec![stock.clone()]
+            );
+
+            let mut no_building = board.clone();
+            no_building.buildings.clear();
+            assert!(validate(&no_building, red, orders).is_err());
+            supplies::resolve_without_issues(&mut no_building, &loads, 1);
+            assert_eq!(
+                no_building.units.first().fixture()?.supply_cargo,
+                vec![ground.clone()]
+            );
+
+            let changes = supplies::resolve_without_issues(&mut board, &loads, 1);
+            assert_eq!(
+                changes[red.index()],
+                vec![GroundFreightChange::PickedUp(position)]
+            );
+            assert!(board.supply_crates.is_empty());
+            assert_eq!(
+                board.units.first().fixture()?.supply_cargo,
+                vec![ground.clone(), stock]
+            );
+            if x == 0 {
+                assert_eq!(board.fuel_reserve(red), Some(0));
+            }
+        }
         Ok(())
     }
 
@@ -6276,6 +6569,122 @@ mod tests {
             .fixture()?
             .load_crates = Some(1);
         assert!(validate(&scenario, PlayerNumber::Player1, orders).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn refinery_loading_validates_the_owner_and_reserves_a_specific_destination() -> TestResult<()>
+    {
+        let definition = MapDefinition::parse(
+            r#"{
+                "width": 5, "height": 2, "theme": "GreenForest", "features": [],
+                "depots": [
+                    {"position": {"x": 1, "y": 0}, "kind": "Refinery", "owner": "Player1"},
+                    {"position": {"x": 3, "y": 0}, "kind": "Refinery", "owner": "Player2"}
+                ],
+                "units": [
+                    {"id": 1, "position": {"x": 2, "y": 0}, "playerNumber": "Player1", "kind": "Truck"}
+                ]
+            }"#,
+        )
+        .fixture()?;
+        let mut scenario = definition.scenario().fixture()?;
+        let red = PlayerNumber::Player1;
+        let mut orders = holds(&scenario, red)?;
+        orders.first_mut().fixture()?.load_crates = Some(1);
+        set_path(&mut orders, "1", &[(2, 0), (3, 0)])?;
+        assert!(validate(&scenario, red, orders.clone()).is_err());
+
+        set_path(&mut orders, "1", &[(2, 0), (1, 0)])?;
+        let accepted = validate(&scenario, red, orders.clone()).fixture()?;
+        assert!(match accepted.first().fixture()?.supply() {
+            Some(SupplyOrder::LoadBuilding {
+                position,
+                source: BuildingLoad::Refinery { fuel },
+            }) => {
+                *position == Coordinate::new(1, 0) && *fuel == 512
+            }
+            _ => false,
+        });
+        assert_eq!(scenario.fuel_reserve(red), Some(512));
+
+        scenario.buildings.first_mut().fixture()?.sabotage();
+        assert!(validate(&scenario, red, orders).is_err());
+        assert_eq!(scenario.fuel_reserve(red), Some(512));
+        assert_eq!(scenario.refinery_income(red), Some(0));
+        Ok(())
+    }
+
+    #[test]
+    fn refinery_orders_keep_exact_amounts_across_multiple_trucks() -> TestResult {
+        let mut board = MapDefinition::parse(
+            r#"{
+                "width": 8, "height": 4, "theme": "GreenForest", "features": [],
+                "depots": [
+                    {"position": {"x": 0, "y": 0}, "kind": "Refinery", "owner": "Player1"},
+                    {"position": {"x": 1, "y": 0}, "kind": "Refinery", "owner": "Player1"},
+                    {"position": {"x": 0, "y": 1}, "kind": "Fuel"}
+                ],
+                "units": [
+                    {"id": 1, "position": {"x": 0, "y": 0}, "playerNumber": "Player1", "kind": "Truck"},
+                    {"id": 2, "position": {"x": 1, "y": 0}, "playerNumber": "Player1", "kind": "Truck"},
+                    {"id": 3, "position": {"x": 7, "y": 3}, "playerNumber": "Player2", "kind": "Infantry", "direction": "West"}
+                ]
+            }"#,
+        )
+        .fixture()?
+        .scenario()
+        .fixture()?;
+        let red = PlayerNumber::Player1;
+        board.collect_refinery_income();
+        assert_eq!(board.fuel_reserve(red), Some(1536));
+        let mut orders = holds(&board, red)?;
+        for (count, fuel) in [(0, 1), (1, -1), (1, 0), (1, 1025), (2, 1024)] {
+            let mut invalid = orders.clone();
+            let truck = invalid.first_mut().fixture()?;
+            truck.load_crates = Some(count);
+            truck.refinery_fuel = Some(fuel);
+            assert!(validate(&board, red, invalid).is_err());
+        }
+        let mut two_drums = orders.clone();
+        let loader = two_drums.first_mut().fixture()?;
+        loader.load_crates = Some(2);
+        loader.refinery_fuel = Some(1536);
+        let mut one_truck = board.clone();
+        resolve_orders(&mut one_truck, &mut Turns::default(), two_drums)?;
+        assert_eq!(
+            vehicle(&mut one_truck, "1")?.supply_cargo,
+            vec![
+                supplies::CargoStock::new(ResourceKind::Fuel, 1024),
+                supplies::CargoStock::new(ResourceKind::Fuel, 512),
+            ]
+        );
+
+        for truck in &mut orders {
+            truck.load_crates = Some(1);
+            truck.refinery_fuel = Some(1024);
+        }
+        assert_eq!(
+            validate(&board, red, orders.clone()).err(),
+            Some("there is not enough fuel in the reserve for these drums.")
+        );
+        orders.first_mut().fixture()?.refinery_fuel = Some(512);
+        let mut depot = orders.clone();
+        set_path(&mut depot, "1", &[(0, 0), (0, 1)])?;
+        assert_eq!(
+            validate(&board, red, depot).err(),
+            Some("reserving fuel requires loading drums at a friendly refinery.")
+        );
+        // Lower unit IDs settle first, even when the larger load was planned first.
+        orders.reverse();
+        resolve_orders(&mut board, &mut Turns::default(), orders)?;
+        for (id, fuel) in [("1", 512), ("2", 1024)] {
+            assert_eq!(
+                vehicle(&mut board, id)?.supply_cargo,
+                vec![supplies::CargoStock::new(ResourceKind::Fuel, fuel)]
+            );
+        }
+        assert_eq!(board.fuel_reserve(red), Some(512));
         Ok(())
     }
 
@@ -6445,12 +6854,13 @@ mod tests {
 
     #[test]
     fn shell_hits_destroy_buildings_at_the_kind_threshold_and_leave_freight() -> TestResult<()> {
-        for (kind, hits) in [
-            (BuildingKind::Fuel, 1),
-            (BuildingKind::Supply, 3),
-            (BuildingKind::Fortress, 8),
-            (BuildingKind::City, 3),
-            (BuildingKind::Factory, 3),
+        for (kind, starting_hp, hits) in [
+            (BuildingKind::Fuel, 1, 1),
+            (BuildingKind::Supply, 3, 3),
+            (BuildingKind::Fortress, 8, 8),
+            (BuildingKind::City, 3, 3),
+            (BuildingKind::Factory, 3, 3),
+            (BuildingKind::Refinery, 3, 1),
         ] {
             for freight_kind in [ResourceKind::Fuel, ResourceKind::Supply] {
                 let mut scenario = bombardment_fixture()?;
@@ -6463,6 +6873,7 @@ mod tests {
                 let defender = PlayerNumber::Player2;
                 let owner = kind.requires_owner().then_some(defender);
                 let depot = Building::new(kind, position, owner);
+                assert_eq!(depot.hit_points().current, starting_hp);
                 let starting_stock = depot.stock.current;
                 scenario.buildings.push(depot);
                 let freight = GroundSupplyCrate {
@@ -6482,15 +6893,18 @@ mod tests {
                     turns.submit(&mut scenario, PlayerNumber::Player1, number, first)?;
                     turns.submit(&mut scenario, PlayerNumber::Player2, number, second)?;
                     let depot = scenario.buildings.first().fixture()?;
-                    assert_eq!(depot.hit_points().current, hits - hit);
-                    assert_eq!(depot.is_destroyed(), hit == hits);
-                    let expected_purse = if kind == BuildingKind::City {
-                        hit.min(hits - 1) * 1_000
-                    } else {
-                        0
+                    let destroyed = hit == hits;
+                    let remaining_hp = if destroyed { 0 } else { starting_hp - hit };
+                    assert_eq!(depot.hit_points().current, remaining_hp);
+                    assert_eq!(depot.is_destroyed(), destroyed);
+                    let expected_purse = match kind {
+                        BuildingKind::City | BuildingKind::Factory | BuildingKind::Refinery => {
+                            hit.min(hits - 1) * 512
+                        }
+                        BuildingKind::Supply | BuildingKind::Fuel | BuildingKind::Fortress => 0,
                     };
                     assert_eq!(scenario.purse(defender).dollars(), expected_purse);
-                    let expected_stock = if hit == hits { 0 } else { starting_stock };
+                    let expected_stock = if destroyed { 0 } else { starting_stock };
                     assert_eq!(depot.stock.current, expected_stock);
                     assert_eq!(scenario.supply_crates, vec![freight.clone()]);
                     let impact = turns
@@ -6504,7 +6918,7 @@ mod tests {
                         .fixture()?;
                     assert_eq!(
                         impact.building.as_ref().fixture()?.after.current,
-                        hits - hit
+                        remaining_hp
                     );
                     assert!(impact.target.is_none());
                     let visible = visibility::visible_tiles(&scenario, PlayerNumber::Player1);
@@ -6594,10 +7008,26 @@ mod tests {
                 assert!(survivor.is_none());
                 assert_eq!(depot.hit_points().current, 2);
             }
-            let sabotages: Vec<_> = turns
-                .last_resolution
-                .as_ref()
-                .fixture()?
+            let resolution = turns.last_resolution.as_ref().fixture()?;
+            let attempts: Vec<_> = resolution
+                .events
+                .iter()
+                .filter(|event| event.kind == TurnEventKind::Sabotage)
+                .map(|event| (event.unit_id, event.path.as_slice()))
+                .collect();
+            assert_eq!(attempts, [(id, [position].as_slice())]);
+            // The gun fires from outside sight of the infantry.
+            for viewer in PlayerNumber::ALL {
+                let visible = visibility::visible_tiles(&scenario, viewer);
+                let observed =
+                    visibility::observed_resolution(&scenario, viewer, &visible, resolution);
+                let sees_attempt = observed
+                    .events
+                    .iter()
+                    .any(|event| event.kind == TurnEventKind::Sabotage);
+                assert_eq!(sees_attempt, viewer == PlayerNumber::Player2);
+            }
+            let sabotages: Vec<_> = resolution
                 .frames
                 .iter()
                 .flat_map(|frame| &frame.sabotages)
@@ -6639,7 +7069,11 @@ mod tests {
         scenario.buildings.first_mut().fixture()?.stock =
             supplies::ResourceStock::depot(ResourceKind::Supply);
         let id = scenario.units.first().fixture()?.unit_id();
-        supplies::resolve_orders(&mut scenario, &[(id, SupplyOrder::LoadCrates(1))], 1);
+        let load = SupplyOrder::LoadBuilding {
+            position: Coordinate::new(0, 0),
+            source: BuildingLoad::Depot(1),
+        };
+        supplies::resolve_without_issues(&mut scenario, &[(id, load)], 1);
         assert!(scenario.units.first().fixture()?.supply_cargo.is_empty());
         Ok(())
     }
@@ -6655,6 +7089,7 @@ mod tests {
             (BuildingKind::City, Some(opponent)),
             (BuildingKind::City, Some(raider)),
             (BuildingKind::Factory, Some(opponent)),
+            (BuildingKind::Refinery, Some(opponent)),
         ] {
             let mut scenario = bombardment_fixture()?;
             scenario
@@ -6752,6 +7187,19 @@ mod tests {
         turns.submit(&mut scenario, attacker, 1, first)?;
         turns.submit(&mut scenario, raider, 1, second)?;
         assert!(scenario.buildings.first().fixture()?.is_destroyed());
+        let resolution = turns.last_resolution.as_ref().fixture()?;
+        assert!(
+            resolution
+                .events
+                .iter()
+                .any(|event| event.unit_id == id && event.kind == TurnEventKind::Sabotage)
+        );
+        assert!(
+            resolution
+                .frames
+                .iter()
+                .all(|frame| frame.sabotages.is_empty())
+        );
         assert_eq!(
             scenario
                 .units
@@ -7268,6 +7716,137 @@ mod tests {
             .fixture()?;
         assert_eq!(shot.attacker.unit_id(), shot.target.unit_id());
         assert!(shot.damage > 0);
+        Ok(())
+    }
+
+    #[test]
+    fn city_strike_stays_visible_on_both_blind_hits_and_misses() -> TestResult<()> {
+        let player = PlayerNumber::Player1;
+        let enemy = player.opponent();
+        let city_position = Coordinate::new(5, 1);
+        let blind_target = Coordinate::new(9, 1);
+        for hit in [false, true] {
+            let mut scenario = bombardment_fixture()?;
+            let mut city = Building::new(BuildingKind::City, city_position, Some(player));
+            city.take_structural_hit();
+            city.take_structural_hit();
+            scenario.buildings.push(city);
+            if !hit {
+                scenario
+                    .units
+                    .last_mut()
+                    .fixture()?
+                    .move_to(Coordinate::new(10, 1));
+            }
+            scenario.units.push(Unit::starting(
+                UnitId::parse("99").fixture()?,
+                enemy,
+                UnitKind::FieldGun,
+                Coordinate::new(12, 1),
+                Some(Direction::West),
+            ));
+            let mut first = holds(&scenario, player)?;
+            first.first_mut().fixture()?.indirect_fire = Some(CoordinateInput {
+                x: blind_target.x(),
+                y: blind_target.y(),
+            });
+            let mut second = holds(&scenario, enemy)?;
+            second.last_mut().fixture()?.indirect_fire = Some(CoordinateInput {
+                x: city_position.x(),
+                y: city_position.y(),
+            });
+            let mut turns = Turns::default();
+            turns.submit(&mut scenario, player, 1, first)?;
+            turns.submit(&mut scenario, enemy, 1, second)?;
+            let resolution = turns.last_resolution.as_ref().fixture()?;
+            let landing = resolution
+                .frames
+                .iter()
+                .flat_map(|frame| &frame.indirect_impacts)
+                .find(|impact| impact.destination == blind_target)
+                .fixture()?;
+            assert_eq!(landing.target.is_some(), hit);
+
+            let visible = visibility::visible_tiles(&scenario, player);
+            let projected =
+                visibility::observed_resolution(&scenario, player, &visible, resolution);
+            let mut frames = projected.frames.iter();
+            let opening = frames.next().fixture()?;
+            let volley = frames
+                .find(|frame| !frame.indirect_impacts.is_empty())
+                .fixture()?;
+            assert!(opening.visible_tiles.contains(&city_position));
+            assert!(!opening.visible_tiles.contains(&blind_target));
+            assert_eq!(volley.visible_tiles, opening.visible_tiles);
+            let pause = frames.next().fixture()?;
+            let settlement = frames.next().fixture()?;
+            assert_eq!(pause.visible_tiles, opening.visible_tiles);
+            assert!(!settlement.visible_tiles.contains(&city_position));
+            assert_eq!(volley.indirect_impacts.len(), 2);
+            let strike = volley
+                .indirect_impacts
+                .iter()
+                .find(|impact| impact.destination == city_position)
+                .fixture()?;
+            assert!(strike.attacker.is_none());
+            let damage = strike.building.as_ref().fixture()?;
+            assert_eq!(damage.before.current, 1);
+            assert_eq!(damage.after.current, 0);
+            assert!(
+                volley
+                    .indirect_impacts
+                    .iter()
+                    .all(|impact| impact.target.is_none())
+            );
+            assert!(volley.shots.is_empty());
+            assert!(volley.losses.is_empty());
+            let report = projected.reports.first().fixture()?;
+            assert_eq!(report.damage_inflicted, 0);
+            assert_eq!(report.enemy_units_destroyed, 0);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn observer_killed_in_an_earlier_volley_cannot_see_a_later_landing() -> TestResult<()> {
+        let mut scenario = bombardment_fixture()?;
+        let observer = scenario.units.last_mut().fixture()?;
+        observer.move_to(Coordinate::new(3, 1));
+        let viewer = observer.player_number();
+        let attacker = viewer.opponent();
+        scenario.units.push(Unit::starting(
+            UnitId::parse("99").fixture()?,
+            attacker,
+            UnitKind::FieldGun,
+            Coordinate::new(10, 1),
+            Some(Direction::West),
+        ));
+        let mut orders = holds(&scenario, attacker)?;
+        let ambush = orders.first_mut().fixture()?;
+        ambush.ambush = Some(true);
+        ambush.direction = Some(Direction::East);
+        orders.last_mut().fixture()?.indirect_fire = Some(CoordinateInput { x: 5, y: 1 });
+        let mut turns = Turns::default();
+        resolve_orders(&mut scenario, &mut turns, orders)?;
+        let resolution = turns.last_resolution.as_ref().fixture()?;
+        let landing = resolution
+            .frames
+            .iter()
+            .flat_map(|frame| &frame.indirect_impacts)
+            .next()
+            .fixture()?;
+        let visible = visibility::visible_tiles(&scenario, viewer);
+        let projected = visibility::observed_resolution(&scenario, viewer, &visible, resolution);
+        let mut frames = projected.frames.iter();
+        let volley = frames.find(|frame| !frame.shots.is_empty()).fixture()?;
+        assert_eq!(volley.losses.len(), 1);
+        let pause = frames.next().fixture()?;
+        assert!(pause.visible_tiles.contains(&landing.destination));
+        assert!(!frames.as_slice().is_empty());
+        for frame in frames {
+            assert!(!frame.visible_tiles.contains(&landing.destination));
+            assert!(frame.indirect_impacts.is_empty());
+        }
         Ok(())
     }
 

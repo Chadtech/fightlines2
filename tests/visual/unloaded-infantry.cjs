@@ -20,6 +20,7 @@ async function startWithLoadedTruck(page, peer) {
     'mutation { createLobby(name: "commander", lobbyName: "transport patrol") { id } }');
   const lobby = JSON.stringify(id);
   await graphql(page, `mutation { setLobbySide(id: ${lobby}, playerNumber: PLAYER1) { id } }`);
+  await graphql(peer, `{ lobby(id: ${lobby}) { id } }`);
   await graphql(peer, `mutation { joinLobby(id: ${lobby}, name: "peer") { id } }`);
   await graphql(page, `mutation { startGame(id: ${lobby}) { id } }`);
 

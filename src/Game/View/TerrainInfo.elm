@@ -5,7 +5,7 @@ module Game.View.TerrainInfo exposing
 
 import Game.Coordinate exposing (Coordinate)
 import Game.Map as Map exposing (Map)
-import Game.Terrain as Terrain exposing (Terrain)
+import Game.Terrain as Terrain
 import Game.View.InspectionHelp as InspectionHelp exposing (Help(..))
 import Game.View.TerrainTile as TerrainTile
 import Html.Styled as H exposing (Html)
@@ -38,9 +38,9 @@ inspectionView onHelp map position =
 helpButton : (Help -> msg) -> Map -> Coordinate -> Html msg
 helpButton onHelp map position =
     let
-        terrain : Terrain
-        terrain =
-            Map.terrainAt map position
+        label : String
+        label =
+            Terrain.label { includeRoadShape = False } (Map.terrainAt map position)
 
         help : InspectionHelp.Help
         help =
@@ -49,7 +49,7 @@ helpButton onHelp map position =
     H.button
         [ A.type_ "button"
         , A.id (InspectionHelp.buttonHtmlId help)
-        , Aria.label ("about terrain: " ++ Terrain.label terrain)
+        , Aria.label ("about terrain: " ++ label)
         , A.attribute "aria-haspopup" "dialog"
         , Ev.onClick (onHelp help)
         , A.css
@@ -67,6 +67,6 @@ helpButton onHelp map position =
                 ]
             ]
         ]
-        [ H.text ("terrain: " ++ Terrain.label terrain)
+        [ H.text ("terrain: " ++ label)
         , InfoMarker.toHtml
         ]

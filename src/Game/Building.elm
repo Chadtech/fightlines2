@@ -46,7 +46,7 @@ type alias Hp =
     }
 
 
-{-| A surviving resource building that can offer freight loading.
+{-| A surviving depot that can load freight from its own stock.
 -}
 type alias LoadingSource =
     { kind : ResourceKind
@@ -80,6 +80,9 @@ requiresOwner kind =
         BuildingKind.Factory ->
             True
 
+        BuildingKind.Refinery ->
+            True
+
         _ ->
             False
 
@@ -105,6 +108,9 @@ resourceKind building =
             Nothing
 
         BuildingKind.Factory ->
+            Nothing
+
+        BuildingKind.Refinery ->
             Nothing
 
 
@@ -164,6 +170,9 @@ kindLabel kind =
         BuildingKind.Factory ->
             "factory"
 
+        BuildingKind.Refinery ->
+            "refinery"
+
 
 image : Building -> String
 image building =
@@ -189,6 +198,12 @@ intactImage building =
         ( BuildingKind.Factory, Just PlayerNumber.Player2 ) ->
             "assets/factory-flat-pitched-roof-blue.png"
 
+        ( BuildingKind.Refinery, Just PlayerNumber.Player1 ) ->
+            "assets/refinery-left-flare-red.png"
+
+        ( BuildingKind.Refinery, Just PlayerNumber.Player2 ) ->
+            "assets/refinery-left-flare-blue.png"
+
         _ ->
             kindImage building.kind
 
@@ -211,6 +226,9 @@ kindImage kind =
         BuildingKind.Factory ->
             "assets/factory-flat-pitched-roof.png"
 
+        BuildingKind.Refinery ->
+            "assets/refinery-left-flare.png"
+
 
 description : Building -> String
 description building =
@@ -225,10 +243,13 @@ description building =
             "a neutral defensive position for either player. units occupying its square take 75% less damage from direct and indirect fire."
 
         BuildingKind.City ->
-            "the owner earns $1,000 at the end of each turn the city survives. indirect fire and infantry sabotage can destroy it. infantry who sabotage the city refill their supplies before upkeep."
+            "the owner earns $512 at the end of each turn the city survives. indirect fire and infantry sabotage can destroy it. infantry who sabotage the city refill their supplies before upkeep."
 
         BuildingKind.Factory ->
-            "a factory keeps its starting owner. indirect fire and infantry sabotage can destroy it."
+            "a factory keeps its starting owner and earns cash for them each turn it survives. indirect fire and infantry sabotage can destroy it."
+
+        BuildingKind.Refinery ->
+            "each surviving refinery earns cash and adds 256 fuel to its owner's reserve at turn end. it uses that reserve to refill friendly vehicles on this square or one square away horizontally or vertically. trucks can load fuel drums here, and factory deployments use the same reserve."
 
 
 stockDescription : ResourceKind -> String

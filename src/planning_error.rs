@@ -1,8 +1,9 @@
-//! Browser planning invariant reports for the authenticated Admin dashboard.
+//! Browser planning and server turn invariant reports for the authenticated Admin dashboard.
 use crate::{
     app_version, deployment, game,
     graphql::Context,
     lobby_id::LobbyId,
+    scenario::UnitId,
     server_log,
     storage_budget::{self, Budget, Capacity, Usage},
 };
@@ -13,7 +14,7 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 const DIRECTORY: &str = "planning-errors";
@@ -35,10 +36,19 @@ struct PlanningErrorInput {
 }
 
 #[derive(Deserialize, Serialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum Origin {
+    Browser { client_version: u64 },
+    Server { unit_id: UnitId },
+}
+
+#[derive(Deserialize, Serialize)]
 struct Report {
     game_id: LobbyId,
     turn_number: i32,
-    client_version: u64,
+    // Existing browser reports have a top-level client_version.
+    #[serde(flatten)]
+    origin: Origin,
     details: String,
     server_version: String,
     received_at_unix_ms: u128,
@@ -48,10 +58,29 @@ struct Report {
 struct PlanningErrorRecord {
     game_id: String,
     turn_number: i32,
-    client_version: String,
+    client_version: Option<String>,
+    unit_id: Option<String>,
     details: String,
     server_version: String,
     received_at: String,
+}
+
+impl From<Report> for PlanningErrorRecord {
+    fn from(report: Report) -> Self {
+        let (client_version, unit_id) = match report.origin {
+            Origin::Browser { client_version } => (Some(client_version.to_string()), None),
+            Origin::Server { unit_id } => (None, Some(unit_id.to_string())),
+        };
+        Self {
+            game_id: report.game_id.to_string(),
+            turn_number: report.turn_number,
+            client_version,
+            unit_id,
+            details: report.details,
+            server_version: report.server_version,
+            received_at: report.received_at_unix_ms.to_string(),
+        }
+    }
 }
 
 #[derive(GraphQLObject)]
@@ -99,7 +128,42 @@ impl Directory {
         })
     }
 
-    fn save(&self, report: &Report, timestamp_ns: u128) -> io::Result<()> {
+    pub(crate) fn save_turn_invariant(
+        &self,
+        game_id: &LobbyId,
+        turn_number: i32,
+        unit_id: UnitId,
+        details: &str,
+    ) -> io::Result<()> {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(io::Error::other)?;
+        self.save(
+            game_id,
+            turn_number,
+            Origin::Server { unit_id },
+            details,
+            now,
+        )
+    }
+
+    fn save(
+        &self,
+        game_id: &LobbyId,
+        turn_number: i32,
+        origin: Origin,
+        details: &str,
+        now: Duration,
+    ) -> io::Result<()> {
+        let report = Report {
+            game_id: game_id.clone(),
+            turn_number,
+            origin,
+            details: details.to_owned(),
+            server_version: app_version::current().to_owned(),
+            received_at_unix_ms: now.as_millis(),
+        };
+        let timestamp_ns = now.as_nanos();
         let id = format!(
             "{timestamp_ns:020}-{}-{}",
             std::process::id(),
@@ -107,7 +171,7 @@ impl Directory {
         );
         let pending = self.path.join(format!(".{id}.pending"));
         let published = self.path.join(format!("{id}.json"));
-        let bytes = serde_json::to_vec(report)?;
+        let bytes = serde_json::to_vec(&report)?;
         let reservation = self.budget.reserve(Usage::file(bytes.len() as u64))?;
         let mut options = fs::OpenOptions::new();
         options.write(true).create_new(true);
@@ -195,14 +259,7 @@ impl Directory {
                 serde_json::from_slice::<Report>(&fs::read(path)?).map_err(io::Error::other)
             });
             match report {
-                Ok(report) => reports.push(PlanningErrorRecord {
-                    game_id: report.game_id.to_string(),
-                    turn_number: report.turn_number,
-                    client_version: report.client_version.to_string(),
-                    details: report.details,
-                    server_version: report.server_version,
-                    received_at: report.received_at_unix_ms.to_string(),
-                }),
+                Ok(report) => reports.push(report.into()),
                 Err(_) => unreadable += 1,
             }
         }
@@ -262,21 +319,45 @@ pub fn submit(context: &Context, input: PlanningErrorBatchInput) -> FieldResult<
         })?;
     let directory = directory(context)?;
     for error in input.errors {
-        let report = Report {
-            game_id: game_id.clone(),
-            turn_number: error.turn_number,
-            client_version,
-            details: error.details.trim().to_owned(),
-            server_version: app_version::current().to_owned(),
-            received_at_unix_ms: now.as_millis(),
-        };
-        directory.save(&report, now.as_nanos()).map_err(|error| {
-            if error.kind() == io::ErrorKind::StorageFull {
-                return storage_budget::full("planning error storage is full.");
-            }
-            tracing::error!(event = "planning_error_save_failed", %error);
-            server_log::internal_error("could not save planning error.")
-        })?;
+        directory
+            .save(
+                &game_id,
+                error.turn_number,
+                Origin::Browser { client_version },
+                error.details.trim(),
+                now,
+            )
+            .map_err(|error| {
+                if error.kind() == io::ErrorKind::StorageFull {
+                    return storage_budget::full("planning error storage is full.");
+                }
+                tracing::error!(event = "planning_error_save_failed", %error);
+                server_log::internal_error("could not save planning error.")
+            })?;
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::TestResult;
+    use serde_json::json;
+
+    #[test]
+    fn existing_browser_reports_keep_their_origin_and_reject_mixed_sources() -> TestResult {
+        let mut original = json!({
+            "game_id": "0123456789abcdef0123456789abcdef",
+            "turn_number": 2,
+            "client_version": 12,
+            "details": "planning unit not found",
+            "server_version": "13",
+            "received_at_unix_ms": 1750000000000_u64,
+        });
+        let report = serde_json::from_value::<Report>(original.clone())?;
+        assert_eq!(serde_json::to_value(&report)?, original);
+        original["unit_id"] = json!(42);
+        assert!(serde_json::from_value::<Report>(original).is_err());
+        Ok(())
+    }
 }

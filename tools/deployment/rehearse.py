@@ -201,10 +201,12 @@ def main():
         # Routing must work immediately, without waiting for a heartbeat/sweep.
         assert '<base href="/_releases/a/">' in request(host, origin + f'/lobby/{game_id}')[1]
         first_match, second_match = browser(args.https), browser(args.https)
+        waiter = browser(args.https)
+        for client in [first_match, second_match, waiter]:
+            query(client, 'a', '{ matchMaking { __typename } }')
         match_selection = ' { ... on MatchMakingMatched { gameId } }'
         query(first_match, 'a', 'mutation { joinMatchMaking(name:"match one")' + match_selection + ' }')
         paired = query(second_match, 'a', 'mutation { joinMatchMaking(name:"match two")' + match_selection + ' }')['joinMatchMaking']['gameId']
-        waiter = browser(args.https)
         waiting = query(waiter, 'a', 'mutation { joinMatchMaking(name:"waiting") { ... on MatchMakingWaiting { ticket } } }')['joinMatchMaking']
         activate('b')
         wait_for(assert_draining)
@@ -238,6 +240,7 @@ def main():
         rejected = request(host, api('a'), 'mutation { createLobby(name:"host", lobbyName:"must move") { id } }', origin)
         assert rejected['errors'][0]['extensions']['code'] == 'DEPLOYMENT_DRAINING', rejected
         # Existing invite still admits the guest and can transition into a game.
+        query(guest, 'a', f'{{ lobby(id:"{game_id}") {{ id }} }}')
         query(guest, 'a', f'mutation {{ joinLobby(id:"{game_id}", name:"guest") {{ id }} }}')
         query(host, 'a', f'mutation {{ startGame(id:"{game_id}") {{ id }} }}')
         # Read each player's actual board, independent of the authored default map.

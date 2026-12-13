@@ -5,6 +5,7 @@ module Game.OrderDependencies exposing
     )
 
 import Game.Coordinate as Coordinate exposing (Coordinate)
+import Game.Factory as Factory
 import Game.Factory.Plan as Plan exposing (Plan)
 import Game.PlannedOrder as PlannedOrder exposing (PlannedOrder)
 import Game.PlannedTransport as PlannedTransport
@@ -53,8 +54,8 @@ revoke units revokedIds drafts =
             IC.happy (revokeValidated units revokedIds drafts)
 
 
-{-| Apply the same departure dependency to factory deployments after revocation
-has removed the selected order and any dependent battlefield orders.
+{-| A deployment can depend on an ally leaving a square or on
+a passenger meeting a newly deployed truck there.
 -}
 revokeDependentDeployments :
     List Unit
@@ -75,8 +76,32 @@ revokeDependentDeployments units orders plan =
             occupiedAgain =
                 movingOrigins units orders.before
                     |> List.filter (\origin -> not (List.member origin vacatedAfterEdit))
+
+            retainedIds : List UnitId
+            retainedIds =
+                List.map .unitId orders.after
+
+            revoked : UnitId -> Bool
+            revoked id =
+                not (List.member id retainedIds)
+
+            lostPassenger : Plan.Deployment -> Bool
+            lostPassenger deployment =
+                Factory.deploymentPassengers
+                    units
+                    orders.before
+                    deployment
+                    |> List.any revoked
+
+            canceledPickups : List Coordinate
+            canceledPickups =
+                Plan.deployments plan
+                    |> List.filter lostPassenger
+                    |> List.map Plan.finalPosition
         in
-        Plan.revokeDeploymentsAt occupiedAgain plan
+        Plan.revokeDeploymentsAt
+            (occupiedAgain ++ canceledPickups)
+            plan
 
 
 

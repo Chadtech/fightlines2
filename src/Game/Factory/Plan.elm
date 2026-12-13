@@ -1,6 +1,7 @@
 module Game.Factory.Plan exposing
     ( Deployment
     , Plan
+    , Product(..)
     , Purchase
     , addDeployment
     , addPurchase
@@ -18,7 +19,8 @@ module Game.Factory.Plan exposing
     )
 
 import Api.Enum.Direction exposing (Direction)
-import Api.Enum.UnitKind exposing (UnitKind)
+import Api.Enum.FactoryProduct as FactoryProduct exposing (FactoryProduct)
+import Api.Enum.UnitKind as UnitKind exposing (UnitKind)
 import Api.InputObject as Input
 import Api.Object
 import Api.Object.FactoryDeployment as DeploymentApi
@@ -40,8 +42,13 @@ type Plan
 
 type alias Purchase =
     { factory : Coordinate
-    , kind : UnitKind
+    , product : Product
     }
+
+
+type Product
+    = UnitProduct UnitKind
+    | SupplyCrate
 
 
 type alias Deployment =
@@ -154,12 +161,53 @@ revokeDeploymentsAt occupied (Plan plan) =
     Plan { plan | deployments = remaining }
 
 
+fromApiProduct : FactoryProduct -> Product
+fromApiProduct product =
+    case product of
+        FactoryProduct.Infantry ->
+            UnitProduct UnitKind.Infantry
+
+        FactoryProduct.Truck ->
+            UnitProduct UnitKind.Truck
+
+        FactoryProduct.FieldGun ->
+            UnitProduct UnitKind.FieldGun
+
+        FactoryProduct.Tank ->
+            UnitProduct UnitKind.Tank
+
+        FactoryProduct.SupplyCrate ->
+            SupplyCrate
+
+
+toApiProduct : Product -> FactoryProduct
+toApiProduct product =
+    case product of
+        UnitProduct UnitKind.Infantry ->
+            FactoryProduct.Infantry
+
+        UnitProduct UnitKind.Truck ->
+            FactoryProduct.Truck
+
+        UnitProduct UnitKind.FieldGun ->
+            FactoryProduct.FieldGun
+
+        UnitProduct UnitKind.Tank ->
+            FactoryProduct.Tank
+
+        SupplyCrate ->
+            FactoryProduct.SupplyCrate
+
+
 selection : SelectionSet Plan Api.Object.FactoryOrders
 selection =
     let
         fromOrders : List Purchase -> List Deployment -> Plan
         fromOrders orderedPurchases orderedDeployments =
-            Plan { purchases = orderedPurchases, deployments = orderedDeployments }
+            Plan
+                { purchases = orderedPurchases
+                , deployments = orderedDeployments
+                }
 
         deploymentSelection : SelectionSet Deployment Api.Object.FactoryDeployment
         deploymentSelection =
@@ -173,7 +221,7 @@ selection =
         purchaseSelection =
             SS.succeed Purchase
                 |> SS.with (PurchaseApi.factory Coordinate.selection)
-                |> SS.with PurchaseApi.kind
+                |> SS.with (SS.map fromApiProduct PurchaseApi.product)
     in
     SS.succeed fromOrders
         |> SS.with (OrdersApi.purchases purchaseSelection)
@@ -187,7 +235,7 @@ toInput (Plan plan) =
         purchaseInput purchase =
             Input.buildFactoryPurchaseInput
                 { factory = Input.buildCoordinateInput purchase.factory
-                , kind = purchase.kind
+                , product = toApiProduct purchase.product
                 }
 
         deploymentInput : Deployment -> Input.FactoryDeploymentInput

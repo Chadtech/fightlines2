@@ -31,6 +31,7 @@
 # Source artwork and obsolete exports stay local; commit only runtime sprites.
 /artwork/
 /design/buildings/city/*.png
+/design/buildings/refinery/*.png
 /public/assets/*
 !/public/assets/README.md
 !/public/assets/fightlines-logo-v1.png
@@ -54,6 +55,9 @@
 !/public/assets/factory-flat-pitched-roof.png
 !/public/assets/factory-flat-pitched-roof-red.png
 !/public/assets/factory-flat-pitched-roof-blue.png
+!/public/assets/refinery-left-flare.png
+!/public/assets/refinery-left-flare-red.png
+!/public/assets/refinery-left-flare-blue.png
 !/public/assets/supply-crate-illustrated-v1.png
 !/public/assets/pack-horse-illustrated-v1.png
 !/public/assets/pack-horse-illustrated-v2.png

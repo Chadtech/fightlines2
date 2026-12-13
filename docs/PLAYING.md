@@ -12,7 +12,7 @@ Rust owns the authoritative rules; this guide explains the intended behavior.
 - [Supplies and replenishment](#supplies-and-replenishment)
 - [Orders and turn submission](#orders-and-turn-submission)
 - [Ambush combat](#ambush-combat) · [attack move](#attack-move)
-- [Fuel depots and drums](#fuel-depots-and-drums) · [stand ground](#stand-ground)
+- [Fuel depots and drums](#fuel-depots-and-drums) · [refineries](#refineries) · [stand ground](#stand-ground)
 - [Mountains](#mountains) · [indirect fire and buildings](#indirect-fire-and-buildings)
 
 ## Turn playback and game flow
@@ -42,9 +42,9 @@ and stock discarded with destroyed units are not spending. Choose **begin turn**
 **skip this dialog** dismisses it and remembers the preference in this browser.
 When the previous turn has an animation, **replay turn** on this card rewatches it
 and returns to the card. Replay is available only here, before beginning the turn.
-Choose **surrender** in the desktop bottom controls or at the left of the mobile
-header to concede, including after submitting orders. Confirm with **surrender**,
-or choose **keep fighting** to return to the battlefield. If you concede, your
+Choose **surrender** in the desktop bottom controls or under **menu** on a phone
+to concede, including after submitting orders. Confirm with **surrender**,
+or choose **keep fighting** to cancel. If you concede, your
 opponent wins and both players see the game-over card.
 Choose **home** in the menu to return to the home screen. If the game is
 still ongoing, confirm with **surrender and go home**. Finished games return
@@ -153,8 +153,8 @@ rides, mix passengers with freight, and choose separate legal unload squares.
 Infantry can prepare an ambush after unloading; field guns act on the following
 turn. Transports avoid known enemy firing ranges and can unload early when
 threatened or immobile.
-Vehicles reserve fuel to reach a depot,
-ground fuel, or a planned fuel-truck rendezvous; low-fuel tanks seek the nearest
+Vehicles reserve fuel to reach a fuel depot, a friendly refinery, drums on the
+ground, or a planned fuel-truck rendezvous. Low-fuel tanks seek the nearest
 reachable refill instead of always returning to base. This planning cannot
 guarantee arrival through enemy action or blocked routes. Deliberate freight
 unloading is not planned yet; trucks deliver by bringing carried stock into range.
@@ -329,9 +329,9 @@ after all combat resolves. Entrenchment persists through holding, ambush, stand
 ground, and facing changes; infantry and field guns do very little damage to
 them, while tank hits deal 75% of their otherwise capped damage (at most 12 HP
 before fortress protection). Entrenchment grants no
-automatic firing: choose ambush on later turns to intercept enemies. Successful
-movement or boarding removes it, leaving no trench behind; a move blocked before
-departure preserves it. Infantry cannot dig on roads, supply or fuel depots,
+automatic firing: choose ambush on later turns to intercept enemies. Infantry
+lose their entrenchment when they try to move or board a truck. They leave
+no trench behind. Infantry cannot dig on roads, supply or fuel depots,
 fortresses, or building wreckage, or on their unloading turn. Adjacent tiles
 remain eligible.
 
@@ -356,7 +356,12 @@ Loading happens only at the destination, after paying the moving unit's
 usual movement costs. A waiting receiving unit gets a hold order automatically;
 an already moving unit keeps its saved route. Multiple units may converge on the same
 truck destination when its two berths can fit all incoming passengers, existing
-cargo, and planned crate loads. Unloading that turn does not free boarding space.
+cargo, and planned pickups. Unloading that turn does not free boarding space.
+Moving a passenger onto a truck skips the cargo picker and keeps the truck’s
+planned pickups and unloads. To carry a crate and a passenger, order the truck to move
+or hold and select the crate first. Then move the passenger to the truck’s
+destination. If you ordered the passenger first, revoke the truck’s automatic
+hold to start over.
 Boarding requires both units to reach the destination alive; interrupted routes
 use ordinary occupancy rules so failed rendezvous leave units on separate squares.
 Revoking a truck’s order also clears dependent boarding moves.
@@ -479,22 +484,32 @@ Combat deaths cannot be rescued. Supply sources never refill one another;
 empty crates disappear and free their cargo berths. Supply sources do not restore vehicle fuel; fuel depots do.
 
 Move a truck onto a depot. Saving its destination opens a **load supply crates**
-dialog asking how many crates to load, with compact **none**, **1**, and **2**
-buttons for the available loads. The depot stock appears above the choices;
-quantities and two cargo fill bars sit below each numbered button. Partial
-loads fill only part of a bar. Unavailable counts are omitted.
-Choosing **none** keeps the planned move and unloads. Holding on a depot also
-offers this choice. Trucks with no free cargo berths skip the loading
-dialog and keep their saved orders. Saving a truck move or hold on visible ground
-freight with a free cargo berth opens a **pick up supply crate** or **pick up fuel drums**
-dialog. Choose **pick up** to collect it when the turn resolves, or **leave on ground**
-to keep the route without collecting it. Escape also leaves it on the ground.
-Either player can collect neutral freight, and its remaining stock is preserved.
-Full trucks leave the freight on the ground.
+or **load fuel drums** dialog with an illustrated card for each available load.
+Select cargo up to the number of free berths, then choose **load cargo**. Stock
+gauges show how much each selected load will carry, including a partial last
+load. Choose **proceed without loading** to keep the planned move and unloads.
+Holding on a depot also offers this choice. Trucks with no free cargo berths
+skip the loading dialog and keep their saved orders.
+
+Move or hold on visible freight away from a loading site to open **pick up
+supply crate** or **pick up fuel drums**. Select the freight and choose **load
+cargo** to collect it when the turn resolves. Choose **proceed without loading**
+or press Escape to leave it on the ground. Either player can collect neutral
+freight, and its remaining stock is preserved.
+
+If visible freight sits on a depot, a friendly refinery, or a friendly factory,
+**load cargo** lists the ground freight and building cargo together. Choose
+either source or both. For example, an empty truck can pick up a crate on the
+ground and load a drum from the shared fuel reserve at the same refinery.
+If one source becomes unavailable, the truck still collects what it can from
+the other source at its destination.
+
 Passenger unloads free berths for freight loading in the same turn. A truck can
 also unload fuel drums beside a supply depot and load supply crates in that turn.
 If an exit is blocked, the truck loads only what fits alongside the cargo still
-aboard.
+aboard. Ready factory passengers board first, followed by ground freight and
+then stock from the building.
+
 Loading is always explicit and shares cargo capacity with passengers. Each
 crate takes up to 256 supplies from the depot; the last crate may be partially
 filled. Moving or holding a loaded truck opens the shared **unload** checklist.
@@ -524,9 +539,8 @@ enemy truck cargo stays concealed. Supplies do not restore hit points.
 
 Your first active game opens a short illustrated welcome briefing about
 logistics and resupply before the turn introduction. Close it with
-**got it — let's play**, the title-bar close button, or Escape. Dismissal is
-remembered in this browser across games and reloads, independently of the
-turn-introduction preference.
+**got it — let's play** or Escape. This browser remembers your choice across
+games and reloads, independently of the turn-introduction preference.
 
 The right panel opens when a unit, depot, or tile is selected and closes when
 selection clears. Selected units show their name and player, inset portrait,
@@ -550,14 +564,15 @@ Revoking returns to the orders.
 Escape clears selection without removing saved orders. Orders remain editable
 until the turn is submitted.
 
-The centered top header contains a small FightLines logo between the raised
+On desktop, the centered header contains a small FightLines logo between the raised
 **menu** button and an inset turn number, followed by an always-visible **chat**
 button. The inspector stays hidden until an object is selected, then opens over
 the right edge at full height. Closing it
 or pressing Escape clears selection without shifting the map sideways.
 On desktop, the bottom-left control strip contains **submit turn**,
-pan/zoom/reset controls, and **surrender**. In the phone layout, **surrender**
-and **submit turn** sit at opposite ends of the header.
+pan/zoom/reset controls, and **surrender**.
+On phones, the header shows **menu**, both players' names with your name first,
+the turn number, any available cash and fuel, **chat**, and **submit turn**.
 The submit button pulses gold during planning. While waiting for the other
 player, the button reads **turn submitted** and a gray bar sweeps through the
 track beneath it. Reduced-motion settings keep these effects steady.
@@ -645,6 +660,8 @@ is concealed on the battlefield. Before the exchange, playback freezes the battl
 animations. The two participants are spotlighted for 300ms while every other tile
 darkens, then one ambush card pops open with enlarged sprites facing each other.
 Each participant stands on the backdrop matching its occupied terrain and the map's theme.
+Units in cities stand on an asphalt street below glass-fronted shops
+and apartments. On snow maps, snow collects on the sidewalks and balconies.
 Depot tiles use a shared industrial loading-yard backdrop for supply and fuel
 depots, with a snowy variant on snow maps. Entrenched infantry retain their
 trench interior.
@@ -682,10 +699,11 @@ Victory is checked after each resolved turn. A side stays in the game while it
 has a living infantry unit, tank, or field gun, including embarked passengers.
 It can also stay in the game with a surviving factory that can deploy a combat
 unit. The unit can be in production, ready to deploy, or a future infantry
-purchase funded by cash or city income. If both sides lose the ability to field
-combat units in the same turn, the game is a draw. A large result card appears
-after playback, even when turn introductions are skipped. The finished
-battlefield stays available to inspect, and no further turns can be submitted.
+purchase funded by cash on hand or future income from buildings. If both sides
+lose the ability to field combat units in the same turn, the game is a draw. A
+large result card appears after playback, even when turn introductions are
+skipped. The finished battlefield stays available to inspect, and no further
+turns can be submitted.
 
 ## Attack move
 
@@ -764,6 +782,41 @@ when empty.
 Fuel depot inspectors and stock bars conceal
 quantities outside sight and show low/empty warnings like supply depots.
 
+## Refineries
+
+On maps with refineries, each side has one shared fuel reserve. It starts
+with two turns of fuel income, or 512 fuel per refinery the player owns.
+Each refinery that survives a turn adds 256 fuel at the end of that turn.
+The game header shows your available fuel. Open **menu** or hover over the
+fuel total to see estimated production per turn. During playback the header
+shows the opening balance until the turn settles.
+
+Saving a vehicle deployment or a refinery loading order reserves fuel
+immediately. The first order gets priority. For example, with 512 fuel you
+can deploy a tank or load 512 fuel onto a truck. Once you choose one, the
+other dialog shows where the fuel went. Revoke an order to free its fuel.
+
+After movement, combat, and drum loading, surviving refineries use the reserve
+to refuel friendly tanks and trucks on their square or one cardinally adjacent
+square. Depots and drums refill vehicles first. Refineries can use fuel produced
+that turn. If the reserve runs short, eligible vehicles share it using the same
+rotating priority as depots.
+
+To load fuel drums from the reserve, move a truck onto a friendly refinery
+or hold a truck there. Choose **load fuel drums** as you would at a fuel
+depot. Each drum holds up to 1,024 fuel. If less is available, you can
+load a partial drum. Its order keeps the amount shown when you confirm it,
+even if you later revoke another order. Trucks carry drums to refuel
+vehicles in the field.
+
+New tanks and trucks draw their full starting fuel from the reserve when
+they deploy. Deployments take place before loading. A blocked exit leaves
+the unit ready at the factory and its fuel in the reserve. Other trucks
+still load only the amounts they reserved.
+Destroying a refinery stops its production, loading, and refueling. Any fuel
+already in the reserve remains available to the owner's other refineries and
+factories.
+
 ## Stand ground
 
 Choose **stand ground** for infantry, tanks, or field guns to stay in place.
@@ -795,12 +848,13 @@ Indirect fire ignores both the gun's facing and the defender's facing. It receiv
 no side or rear bonus. Readiness, relative health, terrain cover, trenches, and
 fortress protection still affect damage.
 
-Depots, fortresses, cities, and factories can be destroyed by indirect fire or
-infantry sabotage. Fuel depots have 1 HP, supply depots, cities, and factories
-have 3 HP, and fortresses have 8 HP.
-Every shell removes one HP, independently of the
-normal damage to a unit occupying that tile. Ordinary direct
-combat damages only units. Ground supply crates and fuel drums are unaffected.
+Depots, fortresses, cities, factories, and refineries can be destroyed by indirect
+fire or infantry sabotage. Fuel depots have 1 HP, supply depots, cities,
+factories, and refineries have 3 HP, and fortresses have 8 HP.
+One indirect-fire shell destroys a refinery. Other buildings lose one HP per
+shell. Building damage is independent of any damage to a unit on the same tile.
+Ordinary direct combat damages only units. Ground supply crates and fuel drums
+are unaffected.
 
 Fortresses protect any unit occupying their square, reducing incoming direct
 and indirect damage by 75%, rounded with a minimum of 1 HP per hit. The bonus
@@ -809,38 +863,67 @@ the fortress is destroyed. Adjacent units receive no bonus. Fortresses provide
 no supplies, fuel, or loadable freight. Place them with the **fortress** brush in
 the map editor's **buildings** group; depots use that group too.
 
-Each player starts with $0 cash. At the end of each resolved turn, every
-surviving city pays $1,000 to its owner. A city destroyed that turn pays no
-income. On maps with cities, the game header shows your cash and estimated
-income per turn. During playback, the estimate updates when a city is destroyed
-on the battlefield, and the cash balance appears after playback ends. The
-new-turn report shows the amount you earned on the turn that just ended. A city's
-red or blue paint shows its starting owner, which stays the same throughout the
-game. Cities provide no automatic resupply, fuel, or fortress protection.
+Each player starts with $1,024 per city, factory, or refinery they own. At the
+end of each resolved turn, every surviving city, factory, and refinery pays $512
+to its owner. On maps with any of these buildings, the game header shows your
+cash in green. Open **menu** or hover over the cash total to see estimated
+income per turn. During playback, the header keeps the opening cash balance
+and income estimate, then updates both when playback ends.
+The new-turn report shows how much you earned on the turn that just ended.
+
+A city's red or blue paint shows its starting owner, which stays the same
+throughout the game. Cities provide no automatic resupply, fuel, or fortress
+protection.
 
 Factories also keep their starting owner, shown by their red or blue walls.
 Click a surviving friendly factory to open its purchase, production, and deploy
-lists. Cash is shared across your factories. Each factory keeps its own units.
-Infantry cost $1,000, trucks $1,500, field guns $2,500, and tanks $4,000. A new
-purchase reserves cash immediately. Revoke it in the production list to free
-that cash before submitting the turn. All units take two turns to build.
+lists. Cash is shared across your factories. Each factory keeps its own units
+and supply crates.
+Infantry cost $1,024, trucks $2,048, field guns $4,096, and tanks $8,192.
+
+Each factory can build four units at a time. Every purchase reserves cash
+immediately. Units also reserve one slot each at that factory. Supply crates
+use no slots. Revoke a purchase in the production list before submitting to
+free the cash and any reserved slot.
+
+Each unit takes two turns to build, then frees its slot even if you leave it
+at the factory. You can stockpile ready units without a storage limit.
 
 When a unit is ready, choose **deploy**, then select a highlighted square on
 the map. The factory square and its four orthogonal neighbors are eligible
 when free and passable. The unit appears on the chosen square with its order
 menu open. Choose **hold position** to deploy there, **move** to travel from
-there, or **attack move** for infantry and tanks. Saving the order reopens the
-factory dialog. Before submitting, you can revoke the deployment there or
-select the unit on the map and choose **revoke order**. The unit returns to its
-factory's deploy list, ready to deploy again.
+there, or **attack move** for infantry and tanks. Saving the order leaves you
+on the battlefield. Click the factory again to open its dialog. Before
+submitting, you can revoke the deployment there or select the unit on the map
+and choose **revoke order**. The unit returns to its factory's deploy list,
+ready to deploy again.
 
-Reinforcements deploy with full resources before any units move. They start on
-the chosen square and move alongside the rest of the army. Their routes can end
+Reinforcements deploy with full provisions before any units move. They start on
+the chosen square and move alongside the rest of the army. A newly deployed
+truck can move to pick up friendly infantry or a field gun already on the map.
+Choose a free deployment square first, then move the truck to the passenger’s
+square or planned destination. Reinforcement routes can end
 on an enemy's starting square, which they can enter if the enemy vacates it in
 time. They can be intercepted by enemy attack moves, spend movement resources
 along their route, and pay normal upkeep. If the deployment square is occupied
 at the start or both sides choose it, the unit stays ready at its factory. A
 destroyed factory loses its queued units and purchases.
+
+Supply crates cost $512 each and are ready after the purchase turn resolves.
+Each holds 256 supplies. Move a truck onto your factory or hold it there to
+open **load factory cargo** when cargo is ready and the truck has room. Select
+individual crates, ready infantry, or field guns from the scrollable list.
+Each takes one of the truck's two berths. A unit assigned to board cannot deploy separately that
+turn. The truck loads after moving and unloading. When freight is on the factory
+square, the same [loading rules](#supplies-and-replenishment) apply.
+Cargo stays at the factory if the truck fails to arrive. Destroying a factory
+destroys its remaining stock.
+
+On [maps with refineries](#refineries), each new tank or truck needs 512 fuel
+in the shared reserve to deploy. A finished vehicle stays ready until you can
+fuel it. On maps without refineries, new tanks and trucks deploy with empty
+tanks and need to refuel before moving. Infantry and field guns use no fuel.
 
 Place factories with the **factory** brush in the map editor's **buildings** group.
 
@@ -851,7 +934,8 @@ Sabotaging a city of either side also refills that infantry unit's supplies to
 capacity before normal upkeep.
 Infantry cannot sabotage during a dismount. Destruction has no blast damage;
 tanks cannot sabotage. Destroyed buildings remain passable and inspectable.
-You can see the current condition of your cities and factories even after destruction.
+You can see the current condition of your cities, factories, and refineries even
+after destruction.
 Other buildings in fog show their last observed condition.
 
 Only on-board field guns can choose **indirect fire**. Select any tile within a

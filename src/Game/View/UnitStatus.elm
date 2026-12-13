@@ -1,5 +1,6 @@
 module Game.View.UnitStatus exposing
     ( Action(..)
+    , actionView
     , toHtml
     )
 
@@ -21,7 +22,7 @@ import Style as S
 import Svg.Styled as Svg
 import Svg.Styled.Attributes as SA
 import View.Aria as Aria
-import View.Button as Button exposing (Button)
+import View.Button as Button
 import View.Layout as Layout exposing (Layout)
 
 
@@ -42,7 +43,7 @@ type Resource
 
 
 type Action msg
-    = RevokeOrder msg
+    = SavedOrder { label : String, onRevoke : Maybe msg }
     | CancelOrder msg
 
 
@@ -53,58 +54,49 @@ toHtml :
     -> Unit
     -> Maybe (Action msg)
     -> Html msg
-toHtml layout onHelp playerName unit action =
+toHtml =
+    Lazy.lazy5 statusView
+
+
+actionView : Action msg -> Html msg
+actionView action =
     case action of
-        Just portraitAction ->
-            Lazy.lazy5
-                actionableStatusView
-                layout
-                onHelp
-                playerName
-                unit
-                portraitAction
+        SavedOrder order ->
+            let
+                revokeButton : List (Html msg)
+                revokeButton =
+                    case order.onRevoke of
+                        Just onRevoke ->
+                            [ Button.primary "revoke order" onRevoke
+                                |> Button.fullWidth
+                                |> Button.toHtml
+                            ]
 
-        Nothing ->
-            Lazy.lazy4
-                inspectionStatusView
-                layout
-                onHelp
-                playerName
-                unit
+                        Nothing ->
+                            []
 
+                summary : Html msg
+                summary =
+                    H.h3
+                        [ A.css [ S.textGray5 ] ]
+                        [ H.text order.label ]
 
-inspectionStatusView : Layout -> (Help -> msg) -> String -> Unit -> Html msg
-inspectionStatusView layout onHelp playerName unit =
-    statusView layout onHelp playerName unit []
+                content : List (Html msg)
+                content =
+                    summary :: revokeButton
+            in
+            H.div
+                [ A.css
+                    [ S.col
+                    , S.g1
+                    ]
+                ]
+                content
 
-
-actionableStatusView :
-    Layout
-    -> (Help -> msg)
-    -> String
-    -> Unit
-    -> Action msg
-    -> Html msg
-actionableStatusView layout onHelp playerName unit action =
-    let
-        button : Button msg
-        button =
-            case action of
-                RevokeOrder onRevoke ->
-                    Button.primary "revoke order" onRevoke
-
-                CancelOrder onCancel ->
-                    Button.danger "cancel order (esc)" onCancel
-    in
-    statusView
-        layout
-        onHelp
-        playerName
-        unit
-        [ button
-            |> Button.fullWidth
-            |> Button.toHtml
-        ]
+        CancelOrder onCancel ->
+            Button.danger "cancel order (esc)" onCancel
+                |> Button.fullWidth
+                |> Button.toHtml
 
 
 statusView :
@@ -112,10 +104,19 @@ statusView :
     -> (Help -> msg)
     -> String
     -> Unit
-    -> List (Html msg)
+    -> Maybe (Action msg)
     -> Html msg
-statusView layout onHelp playerName unit actions =
+statusView layout onHelp playerName unit action =
     let
+        actions : List (Html msg)
+        actions =
+            case action of
+                Just portraitAction ->
+                    [ actionView portraitAction ]
+
+                Nothing ->
+                    []
+
         identityContent : List (Html msg)
         identityContent =
             case layout of

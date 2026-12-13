@@ -41,6 +41,48 @@
       "secondTrenchSize": 35.0
     }
   },
+  "assets/combat-backdrops-anime-v1/city.png": {
+    "Infantry": {
+      "frontFooting": 91.0,
+      "rowSpacing": 8.0,
+      "unitSize": 16.0,
+      "rearScale": 65.0,
+      "trenchFooting": 89.0,
+      "trenchSize": 27.0,
+      "secondTrenchFooting": 96.0,
+      "secondTrenchSize": 33.0
+    },
+    "Tank": {
+      "frontFooting": 95.0,
+      "rowSpacing": 17.0,
+      "unitSize": 25.0,
+      "rearScale": 65.0,
+      "trenchFooting": 86.0,
+      "trenchSize": 35.0,
+      "secondTrenchFooting": 86.0,
+      "secondTrenchSize": 35.0
+    },
+    "FieldGun": {
+      "frontFooting": 96.0,
+      "rowSpacing": 20.0,
+      "unitSize": 18.0,
+      "rearScale": 95.0,
+      "trenchFooting": 86.0,
+      "trenchSize": 35.0,
+      "secondTrenchFooting": 86.0,
+      "secondTrenchSize": 35.0
+    },
+    "Truck": {
+      "frontFooting": 95.0,
+      "rowSpacing": 17.0,
+      "unitSize": 25.0,
+      "rearScale": 67.0,
+      "trenchFooting": 86.0,
+      "trenchSize": 35.0,
+      "secondTrenchFooting": 86.0,
+      "secondTrenchSize": 35.0
+    }
+  },
   "assets/combat-backdrops-anime-v1/depot.png": {
     "Infantry": {
       "frontFooting": 77.0,
@@ -461,6 +503,48 @@
       "secondTrenchSize": 35.0
     }
   },
+  "assets/combat-backdrops-anime-v1/refinery.png": {
+    "Infantry": {
+      "frontFooting": 82.0,
+      "rowSpacing": 14.0,
+      "unitSize": 21.0,
+      "rearScale": 59.0,
+      "trenchFooting": 76.0,
+      "trenchSize": 32.0,
+      "secondTrenchFooting": 87.0,
+      "secondTrenchSize": 38.0
+    },
+    "Tank": {
+      "frontFooting": 82.0,
+      "rowSpacing": 23.0,
+      "unitSize": 29.0,
+      "rearScale": 62.0,
+      "trenchFooting": 86.0,
+      "trenchSize": 35.0,
+      "secondTrenchFooting": 86.0,
+      "secondTrenchSize": 35.0
+    },
+    "FieldGun": {
+      "frontFooting": 84.0,
+      "rowSpacing": 26.0,
+      "unitSize": 37.0,
+      "rearScale": 76.0,
+      "trenchFooting": 86.0,
+      "trenchSize": 35.0,
+      "secondTrenchFooting": 86.0,
+      "secondTrenchSize": 35.0
+    },
+    "Truck": {
+      "frontFooting": 82.0,
+      "rowSpacing": 22.0,
+      "unitSize": 29.0,
+      "rearScale": 66.0,
+      "trenchFooting": 86.0,
+      "trenchSize": 35.0,
+      "secondTrenchFooting": 86.0,
+      "secondTrenchSize": 35.0
+    }
+  },
   "assets/combat-backdrops-anime-v1/road.png": {
     "Infantry": {
       "frontFooting": 75.0,
@@ -497,6 +581,48 @@
       "rowSpacing": 22.0,
       "unitSize": 38.0,
       "rearScale": 74.0,
+      "trenchFooting": 86.0,
+      "trenchSize": 35.0,
+      "secondTrenchFooting": 86.0,
+      "secondTrenchSize": 35.0
+    }
+  },
+  "assets/combat-backdrops-anime-v1/snowy-city.png": {
+    "Infantry": {
+      "frontFooting": 91.0,
+      "rowSpacing": 8.0,
+      "unitSize": 16.0,
+      "rearScale": 65.0,
+      "trenchFooting": 89.0,
+      "trenchSize": 27.0,
+      "secondTrenchFooting": 96.0,
+      "secondTrenchSize": 33.0
+    },
+    "Tank": {
+      "frontFooting": 95.0,
+      "rowSpacing": 17.0,
+      "unitSize": 25.0,
+      "rearScale": 65.0,
+      "trenchFooting": 86.0,
+      "trenchSize": 35.0,
+      "secondTrenchFooting": 86.0,
+      "secondTrenchSize": 35.0
+    },
+    "FieldGun": {
+      "frontFooting": 96.0,
+      "rowSpacing": 20.0,
+      "unitSize": 18.0,
+      "rearScale": 95.0,
+      "trenchFooting": 86.0,
+      "trenchSize": 35.0,
+      "secondTrenchFooting": 86.0,
+      "secondTrenchSize": 35.0
+    },
+    "Truck": {
+      "frontFooting": 95.0,
+      "rowSpacing": 17.0,
+      "unitSize": 25.0,
+      "rearScale": 67.0,
       "trenchFooting": 86.0,
       "trenchSize": 35.0,
       "secondTrenchFooting": 86.0,
@@ -707,6 +833,48 @@
       "rowSpacing": 13.0,
       "unitSize": 22.0,
       "rearScale": 68.0,
+      "trenchFooting": 86.0,
+      "trenchSize": 35.0,
+      "secondTrenchFooting": 86.0,
+      "secondTrenchSize": 35.0
+    }
+  },
+  "assets/combat-backdrops-anime-v1/snowy-refinery.png": {
+    "Infantry": {
+      "frontFooting": 82.0,
+      "rowSpacing": 14.0,
+      "unitSize": 21.0,
+      "rearScale": 59.0,
+      "trenchFooting": 76.0,
+      "trenchSize": 32.0,
+      "secondTrenchFooting": 87.0,
+      "secondTrenchSize": 38.0
+    },
+    "Tank": {
+      "frontFooting": 82.0,
+      "rowSpacing": 23.0,
+      "unitSize": 29.0,
+      "rearScale": 62.0,
+      "trenchFooting": 86.0,
+      "trenchSize": 35.0,
+      "secondTrenchFooting": 86.0,
+      "secondTrenchSize": 35.0
+    },
+    "FieldGun": {
+      "frontFooting": 84.0,
+      "rowSpacing": 26.0,
+      "unitSize": 37.0,
+      "rearScale": 76.0,
+      "trenchFooting": 86.0,
+      "trenchSize": 35.0,
+      "secondTrenchFooting": 86.0,
+      "secondTrenchSize": 35.0
+    },
+    "Truck": {
+      "frontFooting": 82.0,
+      "rowSpacing": 22.0,
+      "unitSize": 29.0,
+      "rearScale": 66.0,
       "trenchFooting": 86.0,
       "trenchSize": 35.0,
       "secondTrenchFooting": 86.0,

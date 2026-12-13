@@ -2,7 +2,6 @@ module Game.CurrentTurn exposing
     ( Model
     , Msg(..)
     , Observation
-    , PlanningEdit
     , RequestError(..)
     , acknowledgeIntroduction
     , canReplay
@@ -11,6 +10,7 @@ module Game.CurrentTurn exposing
     , introductionPending
     , mapPhase
     , mapPlanning
+    , playbackResources
     , pollFailed
     , pollSucceeded
     , replay
@@ -51,12 +51,6 @@ type alias Model =
     , refreshing : Bool
     , error : Maybe RequestError
     , introduction : Introduction
-    }
-
-
-type alias PlanningEdit =
-    { currentTurn : Model
-    , savedDeployment : Maybe TurnLifecycle.SavedDeployment
     }
 
 
@@ -130,6 +124,18 @@ acknowledgeIntroduction model =
         |> setIntroduction IntroductionAcknowledged
 
 
+playbackResources : Model -> Maybe Turn.OpeningResources
+playbackResources model =
+    case TurnLifecycle.playback model.phase of
+        Just _ ->
+            model.resolution
+                |> Maybe.andThen .report
+                |> Maybe.andThen .openingResources
+
+        Nothing ->
+            Nothing
+
+
 {-| Replay is available only before acknowledging the new turn's introduction.
 Retain the viewer-projected frames until then, including during replay itself.
 -}
@@ -172,27 +178,22 @@ mapPlanning :
     List Unit
     -> (OrderPlanning.Model -> InvariantCheck error OrderPlanning.Model)
     -> Model
-    -> InvariantCheck error PlanningEdit
+    -> InvariantCheck error Model
 mapPlanning units transition model =
     case ( model.outcome, model.phase ) of
         ( Nothing, TurnLifecycle.Planning state ) ->
             let
-                withPlanning : OrderPlanning.Model -> PlanningEdit
+                withPlanning : OrderPlanning.Model -> Model
                 withPlanning unitPlanning =
-                    let
-                        edit : { phase : Phase, savedDeployment : Maybe TurnLifecycle.SavedDeployment }
-                        edit =
-                            TurnLifecycle.applyPlanningEdit units state unitPlanning
-                    in
-                    { currentTurn = setPhase edit.phase model
-                    , savedDeployment = edit.savedDeployment
-                    }
+                    setPhase
+                        (TurnLifecycle.applyPlanningEdit units state unitPlanning)
+                        model
             in
             transition state.unitPlanning
                 |> IC.map withPlanning
 
         _ ->
-            IC.happy { currentTurn = model, savedDeployment = Nothing }
+            IC.happy model
 
 
 setSelection : Maybe Selection -> Model -> Model

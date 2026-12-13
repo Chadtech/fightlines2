@@ -444,7 +444,7 @@ exitBlockerDetails blocker =
             reservationDetails reservation
 
         Factory.ExitImpassable terrain ->
-            "the unit cannot deploy on " ++ Terrain.label terrain
+            "the unit cannot deploy on " ++ Terrain.label { includeRoadShape = True } terrain
 
         Factory.ExitMovementRuleMissing ->
             "the unit kind has no movement rule"

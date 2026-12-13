@@ -82,15 +82,19 @@ directory is available. A fresh clone does not include that directory.
   Artwork stays within each water cell. Built-in imagegen created the variants
   from the original cliff references; masters and exact prompts are saved in
   `artwork/terrain/illustrated/coast-v2/`. The terrain exporter copies all five.
+
+Intact map buildings fill a 216px square frame with a 20px transparent margin
+on all four sides of each 256px tile. Ruins share the foundation width and
+bottom margin of intact buildings.
+
 - `supply-depot-illustrated-v1.png`: neutral concrete building with a rounded
-  barrel-vault roof, in a transparent 256px square cell with a 232px footprint.
+  barrel-vault roof.
 - `destroyed-depot-illustrated-v1.png`: shared wreckage for destroyed supply and
   fuel depots: a dark blast crater ringed by shattered concrete and twisted steel,
   with no recognizable original building. Built-in imagegen matched the depots'
   elevated front view and painted anime style. The revised wreckage follows four
   broken sides and corners of a square foundation instead of an oval rim.
-  Exported in a transparent 256px square cell with 232px bounds, anchored to the
-  bottom so its front edge rests on the intact depots' foundation line. Map,
+  Its front edge rests on the intact depots' foundation line. Map,
   inspector, and depot strike scenes use the same sprite. The local master and
   exact edit prompt are `artwork/buildings/illustrated/destroyed-depot-v2.png`
   and `destroyed-depot-v2-prompt.txt`; the v1 runtime filename remains stable.
@@ -105,15 +109,20 @@ directory is available. A fresh clone does not include that directory.
 - `factory-flat-pitched-roof.png` and its `-red` and `-blue` variants: a
   sloped-roof factory with dark charcoal windows and a loading door. All three
   sprites share the same glass. The team variants carry their wall color onto
-  the smokestack. The transparent 256px sprites come from the factory study in
-  `output/`. Destroyed factories use the shared building wreckage, and factory
+  the smokestack. The revised masters are in `artwork/buildings/illustrated/`.
+  Destroyed factories use the shared building wreckage, and factory
   impacts use the depot's industrial yard backdrop.
+- `refinery-left-flare.png` and its `-red` and `-blue` variants: a group of
+  process columns, exposed pipes, and a left-side flare tower. The painted
+  columns, front pipe, and tank identify the owner. Destroyed refineries use
+  the shared building wreckage. The ImageGen masters and prompts are in
+  [the refinery design files](../../design/buildings/refinery/PROMPTS.md).
 - `fortress-illustrated-v2.png`: neutral reinforced-concrete fortress with thick
   solid sloping walls and an open roof fighting deck, protected by angular
   concrete battlements with open-topped firing gaps. Built-in imagegen
   matched the depots' slightly elevated front view and painted anime style.
-  Used on the battlefield, in inspection and combat, and by the editor in a transparent 256px square cell
-  with artwork fitted within 232px bounds. The local master and exact prompt are
+  Used on the battlefield, in inspection and combat, and by the editor. The
+  local master and exact prompt are
   `artwork/buildings/illustrated/fortress-front-v2.png` and
   `fortress-front-v2-prompt.txt`. The earlier export with enclosed firing slits is
   archived locally at
@@ -237,8 +246,10 @@ October 12, 2026. Its construction uses ordinary planks and wooden braces,
 with small nail heads as the only metal.
 Its local master and exact prompt are in `artwork/supplies/illustrated/`.
 `node tools/build-building-sprites.cjs` (also included in `make sprites`)
-exports intact depots, shared destroyed-depot wreckage, and freight, preserving
-transparency and aspect ratio.
+exports the depots, fortress, shared wreckage, and freight. The
+`exportBuilding` function also supports manual exports for the city and factory.
+Set `ruined: true` for wreckage to preserve its aspect ratio at the shared
+foundation width.
 
 ## Illustrated order icons
 
@@ -327,7 +338,7 @@ retains the ready/final drawings while the theater holds, and plays the middle
 signal-through-recovery sequence once in 840ms. Its muzzle flash starts at 320ms.
 Static team portraits remain in nonfiring scenes and under reduced motion.
 
-`combat-backdrops-anime-v1/` contains fourteen opaque 1536 x 1024 painted 1980s
+`combat-backdrops-anime-v1/` contains opaque 1536 x 1024 painted 1980s
 anime backdrops. Forest, hills, mountains, and plains each have green, snow, and desert
 variants. Snow plains use `tundra-plains.png`. Forest clearings are enclosed by
 nearby trees; hill firing ledges sit among local ground contours. All provide
@@ -366,7 +377,26 @@ using `snowy-road.png` as a winter palette reference. Its local master and exact
 edit prompt are `artwork/combat/backdrops/anime-v1/snowy-depot.png` and
 `snowy-depot-prompt.txt`.
 
-`Game.View.CombatTheater` selects scenery using each participant's occupied depot
+`refinery.png` shows the refinery's left flare tower, silver process columns
+and yellow pipes across an open concrete yard on grass and desert maps.
+`snowy-refinery.png` keeps the same layout under snow. Units and empty
+indirect-fire impacts on refinery tiles use these scenes. The separate
+building strike and sabotage scenes show the building over its terrain.
+Built-in imagegen used the depot yard and neutral refinery sprite for the
+first painting, then widened the view to keep the flame visible in the theater.
+The local prompts are `refinery-prompt.txt`, `refinery-reframe-prompt.txt`,
+and `snowy-refinery-prompt.txt` alongside the masters.
+
+`city.png` shows contemporary shops, apartments and a pedestrian lane
+on grass and desert maps. `snowy-city.png` adds snow on the sidewalk
+and glass balconies. Both 1536 x 1024 paintings put the asphalt road
+in the bottom third of the frame and share the same formation settings.
+Built-in imagegen adapted the earlier cobblestone street, reframed the
+buildings, then made the winter version. The local prompts are
+`city-modern-prompt.txt`, `city-modern-framing-prompt.txt` and
+`snowy-city-modern-prompt.txt` alongside the masters.
+
+`Game.View.CombatTheater` selects scenery using each participant's occupied building
 or terrain and the map theme. Local masters and generation/edit prompts are under
 `artwork/combat/backdrops/anime-v1/`. Export them with
 `node tools/build-combat-backdrops.cjs`, also included in `make sprites`.

@@ -149,6 +149,14 @@ type ExhaustedUnitLoss
     = ExhaustedUnitLoss
 
 
+type FactoryCargo
+    = FactoryCargo
+
+
+type FactoryCrateStock
+    = FactoryCrateStock
+
+
 type FactoryDeployment
     = FactoryDeployment
 
@@ -295,6 +303,10 @@ type NamedMap
 
 type OnMap
     = OnMap
+
+
+type OpeningResources
+    = OpeningResources
 
 
 type PlanningErrorPage

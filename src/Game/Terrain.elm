@@ -158,8 +158,8 @@ isRoad terrain =
             False
 
 
-label : Terrain -> String
-label terrain =
+label : { includeRoadShape : Bool } -> Terrain -> String
+label args terrain =
     case terrain of
         Plain ->
             "plain"
@@ -180,4 +180,8 @@ label terrain =
             "beach"
 
         Road shape ->
-            "road · " ++ Road.label shape
+            if args.includeRoadShape then
+                "road · " ++ Road.label shape
+
+            else
+                "road"

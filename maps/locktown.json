@@ -1,5 +1,5 @@
 {
-  "description": "two causeways cross the river. each army has five cities along its bank and one factory farther inland. shell the bridge towns or cross the river to raid the factory.",
+  "description": "two causeways cross the river. each army has five cities along its bank, a factory inland, and two refineries at the back of its base. shell the bridge towns or cross the river to raid the factory.",
   "releaseStatus": "Draft",
   "matchMaking": false,
   "width": 21,
@@ -400,6 +400,20 @@
     },
     {
       "position": {
+        "x": 2,
+        "y": 4
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 3,
+        "y": 4
+      },
+      "terrain": "RoadSouthWest"
+    },
+    {
+      "position": {
         "x": 5,
         "y": 4
       },
@@ -463,6 +477,27 @@
     },
     {
       "position": {
+        "x": 17,
+        "y": 4
+      },
+      "terrain": "RoadSouthEast"
+    },
+    {
+      "position": {
+        "x": 18,
+        "y": 4
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 3,
+        "y": 5
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
         "x": 5,
         "y": 5
       },
@@ -526,6 +561,20 @@
     },
     {
       "position": {
+        "x": 17,
+        "y": 5
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 3,
+        "y": 6
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
         "x": 5,
         "y": 6
       },
@@ -583,6 +632,13 @@
     {
       "position": {
         "x": 15,
+        "y": 6
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 17,
         "y": 6
       },
       "terrain": "RoadNorthSouth"
@@ -613,7 +669,7 @@
         "x": 3,
         "y": 7
       },
-      "terrain": "RoadEastWest"
+      "terrain": "RoadCrossroads"
     },
     {
       "position": {
@@ -683,7 +739,7 @@
         "x": 17,
         "y": 7
       },
-      "terrain": "RoadEastWest"
+      "terrain": "RoadCrossroads"
     },
     {
       "position": {
@@ -719,6 +775,13 @@
         "y": 8
       },
       "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 3,
+        "y": 8
+      },
+      "terrain": "RoadNorthSouth"
     },
     {
       "position": {
@@ -771,6 +834,13 @@
     },
     {
       "position": {
+        "x": 17,
+        "y": 8
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
         "x": 19,
         "y": 8
       },
@@ -782,6 +852,13 @@
         "y": 8
       },
       "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 3,
+        "y": 9
+      },
+      "terrain": "RoadNorthSouth"
     },
     {
       "position": {
@@ -848,6 +925,27 @@
     },
     {
       "position": {
+        "x": 17,
+        "y": 9
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 2,
+        "y": 10
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 3,
+        "y": 10
+      },
+      "terrain": "RoadNorthWest"
+    },
+    {
+      "position": {
         "x": 4,
         "y": 10
       },
@@ -908,6 +1006,20 @@
         "y": 10
       },
       "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 17,
+        "y": 10
+      },
+      "terrain": "RoadNorthEast"
+    },
+    {
+      "position": {
+        "x": 18,
+        "y": 10
+      },
+      "terrain": "RoadEastWest"
     },
     {
       "position": {
@@ -1339,17 +1451,19 @@
     },
     {
       "position": {
-        "x": 4,
-        "y": 8
+        "x": 1,
+        "y": 4
       },
-      "kind": "Supply"
+      "kind": "Refinery",
+      "owner": "Player1"
     },
     {
       "position": {
-        "x": 4,
-        "y": 6
+        "x": 1,
+        "y": 10
       },
-      "kind": "Fuel"
+      "kind": "Refinery",
+      "owner": "Player1"
     },
     {
       "position": {
@@ -1401,17 +1515,19 @@
     },
     {
       "position": {
-        "x": 16,
-        "y": 8
+        "x": 19,
+        "y": 4
       },
-      "kind": "Supply"
+      "kind": "Refinery",
+      "owner": "Player2"
     },
     {
       "position": {
-        "x": 16,
-        "y": 6
+        "x": 19,
+        "y": 10
       },
-      "kind": "Fuel"
+      "kind": "Refinery",
+      "owner": "Player2"
     }
   ],
   "units": [

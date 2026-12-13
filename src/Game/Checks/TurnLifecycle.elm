@@ -1,11 +1,12 @@
 port module Game.Checks.TurnLifecycle exposing (main)
 
 import Api.Enum.BuildingKind as BuildingKind
+import Api.Enum.FactoryProduct as FactoryProduct
 import Api.Enum.InactivityRenewalReason exposing (InactivityRenewalReason)
 import Api.Enum.PlayerNumber as PlayerNumber
 import Api.Enum.UnitKind as UnitKind
 import Game.Building exposing (Building)
-import Game.Coordinate as Coordinate
+import Game.Coordinate as Coordinate exposing (Coordinate)
 import Game.CurrentTurn as CurrentTurn
 import Game.DestinationFeedback exposing (DestinationFeedback(..))
 import Game.Factory.Plan as Plan exposing (Plan)
@@ -308,7 +309,7 @@ checks =
                 acceptedPlan : TurnLifecycle.AcceptedPlan
                 acceptedPlan =
                     { orders = [ { unitId = unitId, action = PlannedOrder.DigIn { x = 1, y = 1 } } ]
-                    , factoryPlan = Plan.addPurchase { factory = { x = 3, y = 1 }, kind = UnitKind.Truck } Plan.empty
+                    , factoryPlan = Plan.addPurchase { factory = { x = 3, y = 1 }, product = Plan.UnitProduct UnitKind.Truck } Plan.empty
                     }
 
                 confirmed : Phase
@@ -365,7 +366,8 @@ checks =
                     TurnLifecycle.startTurn (Just acceptedPlan) frames
             in
             List.concat
-                [ factoryDraftChecks readyUnitId drafts frames
+                [ factoryPurchaseChecks
+                , factoryDraftChecks readyUnitId drafts frames
                 , expect "playback camera survives inspection changes and intermediate frames"
                     (case TurnLifecycle.tick 1 (TurnLifecycle.setSelection (Just inspectedTile) framedPlayback) of
                         Just { phase } ->
@@ -554,6 +556,62 @@ checks =
             [ "could not construct lifecycle fixture IDs" ]
 
 
+factoryPurchaseChecks : List String
+factoryPurchaseChecks =
+    let
+        submitted : String
+        submitted =
+            """
+            {"data":{"deployments":[],"purchases":[
+                {"factory":{"x":1,"y":1},"product":"SUPPLY_CRATE"},
+                {"factory":{"x":3,"y":1},"product":"TRUCK"},
+                {"factory":{"x":1,"y":1},"product":"SUPPLY_CRATE"}
+            ]}}
+            """
+
+        west : Coordinate
+        west =
+            { x = 1
+            , y = 1
+            }
+
+        east : Coordinate
+        east =
+            { x = 3
+            , y = 1
+            }
+
+        decoder : JD.Decoder Plan
+        decoder =
+            Graphql.Document.decoder Plan.selection
+    in
+    case JD.decodeString decoder submitted of
+        Err error ->
+            [ JD.errorToString error ]
+
+        Ok plan ->
+            expect "the waiting plan preserves mixed purchases across factories"
+                (Plan.purchases plan
+                    == [ Plan.Purchase west Plan.SupplyCrate
+                       , Plan.Purchase east (Plan.UnitProduct UnitKind.Truck)
+                       , Plan.Purchase west Plan.SupplyCrate
+                       ]
+                )
+                ++ expect "submitting a plan keeps duplicate crates in purchase order"
+                    ((Plan.toInput plan).purchases
+                        == [ { factory = west
+                             , product = FactoryProduct.SupplyCrate
+                             }
+                           , { factory = east
+                             , product = FactoryProduct.Truck
+                             }
+                           , { factory = west
+                             , product = FactoryProduct.SupplyCrate
+                             }
+                           ]
+                    )
+
+
 factoryDraftChecks :
     UnitId.UnitId
     -> List PlannedOrder.PlannedOrder
@@ -564,7 +622,7 @@ factoryDraftChecks readyUnitId orders frames =
         factoryPlan : Plan
         factoryPlan =
             Plan.empty
-                |> Plan.addPurchase { factory = { x = 3, y = 1 }, kind = UnitKind.Truck }
+                |> Plan.addPurchase { factory = { x = 3, y = 1 }, product = Plan.UnitProduct UnitKind.Truck }
                 |> Plan.addDeployment
                     { unitId = readyUnitId
                     , destination = { x = 3, y = 2 }

@@ -2,7 +2,6 @@ module Game.TurnLifecycle exposing
     ( AcceptedPlan
     , Phase(..)
     , PlaybackCamera
-    , SavedDeployment
     , Submission
     , WaitingState
     , acknowledgeLoss
@@ -36,7 +35,6 @@ module Game.TurnLifecycle exposing
     , toLabel
     )
 
-import Game.Coordinate exposing (Coordinate)
 import Game.Factory.Plan as Plan exposing (Plan)
 import Game.Inspection as Inspection exposing (Inspection(..))
 import Game.OrderDependencies as OrderDependencies
@@ -59,12 +57,6 @@ type Phase
 type alias PlanningState =
     { unitPlanning : OrderPlanning.Model
     , factoryPlan : Plan
-    }
-
-
-type alias SavedDeployment =
-    { factory : Coordinate
-    , unitId : UnitId
     }
 
 
@@ -257,7 +249,7 @@ applyPlanningEdit :
     List Unit
     -> PlanningState
     -> OrderPlanning.Model
-    -> { phase : Phase, savedDeployment : Maybe SavedDeployment }
+    -> Phase
 applyPlanningEdit units state updated =
     let
         retained : Plan
@@ -270,23 +262,17 @@ applyPlanningEdit units state updated =
                 state.factoryPlan
     in
     case OrderPlanning.completedFactoryDeployment updated of
-        Just { factory, deployment } ->
-            { phase =
-                Planning
-                    { unitPlanning = OrderPlanning.setSelection Nothing updated
-                    , factoryPlan = Plan.addDeployment deployment retained
-                    }
-            , savedDeployment = Just { factory = factory, unitId = deployment.unitId }
-            }
+        Just deployment ->
+            Planning
+                { unitPlanning = OrderPlanning.setSelection Nothing updated
+                , factoryPlan = Plan.addDeployment deployment retained
+                }
 
         Nothing ->
-            { phase =
-                Planning
-                    { unitPlanning = OrderPlanning.reservePlanDestinations retained updated
-                    , factoryPlan = retained
-                    }
-            , savedDeployment = Nothing
-            }
+            Planning
+                { unitPlanning = OrderPlanning.reservePlanDestinations retained updated
+                , factoryPlan = retained
+                }
 
 
 planning : Phase -> Maybe OrderPlanning.Model

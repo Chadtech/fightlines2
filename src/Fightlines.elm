@@ -20,7 +20,6 @@ import Fightlines.GameOrigin
     exposing
         ( GameOrigin
         )
-import Fightlines.MatchMaking.VisitId exposing (VisitId)
 import Fightlines.Page.GameLoadFailed as GameLoadFailed
 import Fightlines.Page.GamePage as GamePage
 import Fightlines.Page.Home as Home
@@ -36,6 +35,7 @@ import Fightlines.Route as Route
 import Fightlines.View.MobileBattlefield as MobileBattlefield
 import Fightlines.View.TurnIntroduction as TurnIntroduction
 import Fightlines.View.WelcomeBriefing as WelcomeBriefing
+import Fightlines.VisitId as VisitId exposing (VisitId)
 import Html.Styled as H
     exposing
         ( Html
@@ -49,6 +49,7 @@ import LobbyId
         )
 import LocalStorage exposing (LocalStorage)
 import Ports.Js.From as FromJs
+import Random
 import SessionId
 import Shared
 import Subscriptions
@@ -76,7 +77,7 @@ import View.Dialog as Dialog exposing (Dialog)
 type Page
     = AppInitError Navigation.Key Decode.Error
     | Home Home.Model
-    | NewLobby NewLobby.Model
+    | NewLobby VisitId NewLobby.Model
     | LoadingMatchMaking Shared.Model VisitId
     | MatchMakingLoadFailed Shared.Model MatchMaking.Error
     | MatchMaking MatchMaking.Model
@@ -93,7 +94,7 @@ type Page
 type Msg
     = LinkClicked Browser.UrlRequest
     | RouteReceived (Maybe Route)
-    | NewLobbyMsg NewLobby.Msg
+    | NewLobbyMsg VisitId NewLobby.Msg
     | MatchMakingMsg VisitId MatchMaking.Msg
     | MatchMakingResponseReceived VisitId (Response MatchMaking.Flags)
     | MatchMakingRetryButtonClicked
@@ -187,7 +188,7 @@ getKey page =
         Home model ->
             model.shared.key
 
-        NewLobby model ->
+        NewLobby _ model ->
             model.shared.key
 
         LoadingMatchMaking shared _ ->
@@ -233,7 +234,7 @@ getShared page =
         Home model ->
             Just model.shared
 
-        NewLobby model ->
+        NewLobby _ model ->
             Just model.shared
 
         LoadingMatchMaking shared _ ->
@@ -279,8 +280,8 @@ setShared shared page =
         Home model ->
             Home (Home.setShared shared model)
 
-        NewLobby model ->
-            NewLobby (NewLobby.setShared shared model)
+        NewLobby id model ->
+            NewLobby id (NewLobby.setShared shared model)
 
         LoadingMatchMaking _ id ->
             LoadingMatchMaking shared id
@@ -350,6 +351,17 @@ loadGame shared id origin =
 ----------------------------------------------------------------
 
 
+prepareVisit : Shared.Model -> ( VisitId, Shared.Model )
+prepareVisit shared =
+    let
+        ( id, seed ) =
+            Random.step VisitId.generator shared.seed
+    in
+    ( id
+    , Shared.setSeed seed shared
+    )
+
+
 handleRoute : Shared.Model -> Maybe Route -> ( Page, Eff Msg )
 handleRoute shared route =
     case route of
@@ -358,12 +370,18 @@ handleRoute shared route =
                 |> Tuple.mapBoth Home (E.map HomeMsg)
 
         Just Route.NewLobby ->
-            ( NewLobby (NewLobby.init shared), E.none )
+            let
+                ( id, nextShared ) =
+                    prepareVisit shared
+            in
+            ( NewLobby id (NewLobby.init nextShared)
+            , E.none
+            )
 
         Just Route.MatchMaking ->
             let
                 ( id, nextShared ) =
-                    MatchMaking.prepareVisit shared
+                    prepareVisit shared
             in
             ( LoadingMatchMaking nextShared id
             , E.request (MatchMakingResponseReceived id) MatchMaking.load
@@ -447,7 +465,7 @@ track msg =
         RouteReceived _ ->
             Analytics.noData "page viewed"
 
-        NewLobbyMsg pageMsg ->
+        NewLobbyMsg _ pageMsg ->
             NewLobby.track pageMsg
 
         MatchMakingMsg _ pageMsg ->
@@ -508,7 +526,7 @@ analyticsPage page =
         Home _ ->
             "home"
 
-        NewLobby _ ->
+        NewLobby _ _ ->
             "new lobby"
 
         LoadingMatchMaking _ _ ->
@@ -659,15 +677,20 @@ update msg page =
                     page
                         |> E.withOut
 
-        NewLobbyMsg pageMsg ->
+        NewLobbyMsg id pageMsg ->
             case page of
-                NewLobby model ->
-                    NewLobby.update pageMsg model
-                        |> Tuple.mapFirst NewLobby
-                        |> Tuple.mapSecond (E.map NewLobbyMsg)
+                NewLobby currentId model ->
+                    if id == currentId then
+                        NewLobby.update pageMsg model
+                            |> Tuple.mapBoth
+                                (NewLobby id)
+                                (E.map (NewLobbyMsg id))
+
+                    else
+                        E.withOut page
 
                 _ ->
-                    ( page, E.none )
+                    E.withOut page
 
         MatchMakingResponseReceived id result ->
             case page of
@@ -1001,8 +1024,10 @@ shell page =
                 Home model ->
                     List.map (H.map HomeMsg) (Home.view model)
 
-                NewLobby model ->
-                    List.map (H.map NewLobbyMsg) (NewLobby.view model)
+                NewLobby id model ->
+                    List.map
+                        (H.map (NewLobbyMsg id))
+                        (NewLobby.view model)
 
                 LoadingMatchMaking _ _ ->
                     MatchMaking.loadingView

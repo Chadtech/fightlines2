@@ -274,7 +274,8 @@ pub fn observed_scenario(
 ) -> Scenario {
     let mut observed = scenario.clone();
     observed.conceal_opponent_purse(player_number);
-    observed.conceal_opponent_factory_units(player_number);
+    observed.conceal_opponent_fuel_reserve(player_number);
+    observed.conceal_opponent_factory_inventory(player_number);
     observed.units.retain(|unit| {
         unit.player_number() == player_number || unit_observable(&scenario.map, visible, unit)
     });
@@ -374,13 +375,17 @@ pub fn observed_resolution(
     observed
 }
 
+fn is_volley(frame: &TurnFrame) -> bool {
+    // Shells that miss units still land and can destroy an observing city.
+    !frame.shots.is_empty() || !frame.indirect_impacts.is_empty()
+}
+
 fn quiet_on_same_board(before: &TurnFrame, after: &TurnFrame) -> bool {
     after.losses.is_empty()
         && after.sabotages.is_empty()
         && after.departures.is_empty()
         && after.collisions.is_empty()
-        && after.indirect_impacts.is_empty()
-        && after.shots.is_empty()
+        && !is_volley(after)
         && before.buildings == after.buildings
         && before.supply_crates == after.supply_crates
         && before.visible_tiles == after.visible_tiles
@@ -410,8 +415,9 @@ fn observed_frames(
     player_number: PlayerNumber,
     resolution: &TurnResolution,
 ) -> Vec<TurnFrame> {
-    let mut previous_visible = BTreeSet::new();
-    let mut previous_shots = false;
+    let mut board_sight = BTreeSet::new();
+    let mut volley_sight = None;
+    let mut previous_volley = false;
     let mut previous_source = None;
     let mut casualties = BTreeSet::new();
     let mut concealed_casualties = BTreeSet::new();
@@ -428,28 +434,31 @@ fn observed_frames(
             board.units = frame.units.clone();
             board.buildings = frame.buildings.clone();
             board.supply_crates = frame.supply_crates.clone();
-            let visible = if facing_only {
-                // A marker between arrivals must preserve the current sight window.
-                previous_visible.clone()
-            } else {
-                let mut visible = visible_tiles(&board, player_number);
-                // Keep the observed exchange visible when the volley kills an observer.
-                if !frame.shots.is_empty() || previous_shots {
-                    visible.extend(&previous_visible);
+            // Facing markers do not advance the volley or its feedback pause.
+            if !facing_only {
+                let volley = is_volley(frame);
+                if volley {
+                    // Keep pre-impact sight, but never inherit a prior volley's extra sight.
+                    volley_sight = Some(std::mem::take(&mut board_sight));
+                } else if !previous_volley {
+                    volley_sight = None;
                 }
-                previous_visible = visible.clone();
-                previous_shots = !frame.shots.is_empty();
-                visible
-            };
+                board_sight = visible_tiles(&board, player_number);
+                if let Some(held) = &mut volley_sight {
+                    held.extend(&board_sight);
+                }
+                previous_volley = volley;
+            }
+            let visible = volley_sight.as_ref().unwrap_or(&board_sight);
             let known_endpoint = |position| {
-                observable(&board.map, &visible, position)
+                observable(&board.map, visible, position)
                     || board.units.iter().any(|unit| {
                         unit.board_position() == Some(position)
                             && (unit.player_number() == player_number
-                                || unit_observable(&board.map, &visible, unit))
+                                || unit_observable(&board.map, visible, unit))
                     })
             };
-            let mut observed = observed_scenario(&board, player_number, &visible);
+            let mut observed = observed_scenario(&board, player_number, visible);
             // Corpses persist until cleanup. Later sight or a firing reveal
             // must not disclose a casualty that was hidden when it happened.
             for loss in &frame.losses {
@@ -558,7 +567,7 @@ fn observed_frames(
                     .collect(),
                 duration_ms: frame.duration_ms,
                 units: observed.units,
-                visible_tiles: visible.into_iter().collect(),
+                visible_tiles: visible.iter().copied().collect(),
             };
             (projected, facing_only)
         })
@@ -769,6 +778,7 @@ mod tests {
             BuildingKind::Fortress,
             BuildingKind::City,
             BuildingKind::Factory,
+            BuildingKind::Refinery,
         ] {
             check_building_destruction_memory(kind)?;
         }

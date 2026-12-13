@@ -5,7 +5,10 @@ module Game.OrderPlanning exposing
     , FactoryDraft
     , FactoryStage(..)
     , InvariantViolation(..)
+    , LoadingTarget(..)
     , Model(..)
+    , PickupSource(..)
+    , RefineryStock
     , SubmissionContext
     , applyOrder
     , canRevokeOrder
@@ -16,8 +19,7 @@ module Game.OrderPlanning exposing
     , choosingIndirectFire
     , clearTargetPreview
     , completedFactoryDeployment
-    , confirmDepotLoading
-    , confirmGroundPickup
+    , confirmCargoPickup
     , confirmPassengers
     , confirmPath
     , confirmUnloadPassengers
@@ -50,6 +52,7 @@ module Game.OrderPlanning exposing
     , promptDismountedOrders
     , reservePlanDestinations
     , restoreOrderMenu
+    , revokeOrders
     , revokeSelectedOrder
     , saveDirection
     , saveUnloadDestination
@@ -60,6 +63,7 @@ module Game.OrderPlanning exposing
     , selectedUnitFromSelection
     , selection
     , setOrders
+    , setPickupChoices
     , setSelection
     , showSubmissionWarning
     , skipUnloading
@@ -76,15 +80,17 @@ module Game.OrderPlanning exposing
     , unloadPlanning
     )
 
+import Api.Enum.BuildingKind as BuildingKind
 import Api.Enum.Direction exposing (Direction)
 import Api.Enum.PlayerNumber exposing (PlayerNumber)
-import Api.Enum.ResourceKind as ResourceKind
+import Api.Enum.ResourceKind as ResourceKind exposing (ResourceKind)
 import Api.Enum.UnitKind as Kind
 import Game.Building as Building
     exposing
         ( Building
         , LoadingSource
         )
+import Game.CargoChoice as CargoChoice exposing (CargoChoice(..))
 import Game.Coordinate as Coordinate exposing (Coordinate)
 import Game.DestinationFeedback exposing (DestinationFeedback(..))
 import Game.DirectionPlanning as DirectionPlanning
@@ -136,13 +142,35 @@ only other units' orders; dialogs and board inspection are derived from the stag
 type Model
     = OrdinaryPlanning Drafts
     | ConfirmingSubmission Drafts
-    | ChoosingCrates UnitId LoadingSource Drafts
-    | ChoosingGroundFreight UnitId Supply.GroundCrate Drafts
+    | ChoosingCargo UnitId PickupSource PickupDraft
     | ChoosingPassengers UnloadChoice
     | ChoosingExits UnloadPlanning
     | ChoosingDismountedInfantry UnitId (List PlannedOrder)
     | ChoosingFactoryDeployment FactoryDraft
-    | FactoryDeploymentOrdered CompletedFactoryDeployment (List PlannedOrder)
+    | FactoryDeploymentOrdered Plan.Deployment (List PlannedOrder)
+
+
+type PickupSource
+    = GroundOnly Supply.GroundCrate
+    | AtBuilding LoadingTarget (Maybe Supply.GroundCrate)
+
+
+type LoadingTarget
+    = DepotLoading LoadingSource
+    | RefineryLoading
+    | FactoryLoading Coordinate
+
+
+type alias PickupDraft =
+    { drafts : Drafts
+    , choices : List CargoChoice
+    }
+
+
+type alias RefineryStock =
+    { available : Int
+    , drumCapacity : Int
+    }
 
 
 type alias FactoryDraft =
@@ -157,12 +185,6 @@ type alias FactoryDraft =
 type FactoryStage
     = ChoosingDeploymentSquare (List Coordinate)
     | OrderingDeployment UnitInteraction
-
-
-type alias CompletedFactoryDeployment =
-    { factory : Coordinate
-    , deployment : Plan.Deployment
-    }
 
 
 type alias Drafts =
@@ -233,11 +255,8 @@ orders model =
         ConfirmingSubmission drafts ->
             drafts.orders
 
-        ChoosingCrates _ _ drafts ->
-            drafts.orders
-
-        ChoosingGroundFreight _ _ drafts ->
-            drafts.orders
+        ChoosingCargo _ _ pickup ->
+            pickup.drafts.orders
 
         ChoosingPassengers choice ->
             UnloadingTruck.toOrder choice.truck :: choice.otherOrders
@@ -277,10 +296,7 @@ selection model =
         ConfirmingSubmission drafts ->
             drafts.selection
 
-        ChoosingCrates id _ _ ->
-            Just (Inspecting (UnitInspection id))
-
-        ChoosingGroundFreight id _ _ ->
+        ChoosingCargo id _ _ ->
             Just (Inspecting (UnitInspection id))
 
         ChoosingPassengers choice ->
@@ -400,10 +416,7 @@ activeTruckSequence units model =
         ChoosingDismountedInfantry truckId _ ->
             IC.happy (Just truckId)
 
-        ChoosingCrates id _ _ ->
-            IC.happy (unloadingTruck id)
-
-        ChoosingGroundFreight id _ _ ->
+        ChoosingCargo id _ _ ->
             IC.happy (unloadingTruck id)
 
         OrdinaryPlanning _ ->
@@ -445,32 +458,51 @@ submissionDrafts model =
 
 
 startFactoryDeployment :
-    Factory.ExitContext
+    Map
+    -> List Unit
+    -> List Movement.Rule
+    -> Plan
     -> QueuedUnit
     -> Unit
     -> Model
     -> Maybe Model
-startFactoryDeployment context queued preview model =
-    let
-        availableSquares : List Coordinate
-        availableSquares =
-            if List.any (\deployment -> deployment.unitId == queued.id) context.deployments then
-                []
+startFactoryDeployment map units rules plan queued preview model =
+    case ( model, Plan.deploymentFor queued.id plan ) of
+        ( OrdinaryPlanning drafts, Nothing ) ->
+            let
+                reserved : Factory.Reservations
+                reserved =
+                    Factory.reservations
+                        preview.playerNumber
+                        units
+                        drafts.orders
+                        (Plan.deployments plan)
 
-            else
-                Factory.deploymentSquares context queued
-    in
-    case ( model, availableSquares ) of
-        ( OrdinaryPlanning drafts, _ :: _ ) ->
-            Just
-                (ChoosingFactoryDeployment
-                    { factory = queued.factory
-                    , unit = preview
-                    , reserved = Factory.reservedDestinations context
-                    , stage = ChoosingDeploymentSquare availableSquares
-                    , orders = drafts.orders
-                    }
-                )
+                squares : List Coordinate
+                squares =
+                    Factory.deploymentSquares
+                        map
+                        rules
+                        reserved.exits
+                        queued
+            in
+            case squares of
+                [] ->
+                    Nothing
+
+                _ ->
+                    Just
+                        (ChoosingFactoryDeployment
+                            { factory = queued.factory
+                            , unit = preview
+                            , reserved =
+                                Factory.reservedDestinations
+                                    reserved.routes
+                                    queued
+                            , stage = ChoosingDeploymentSquare squares
+                            , orders = drafts.orders
+                            }
+                        )
 
         _ ->
             Nothing
@@ -511,7 +543,7 @@ factoryOrderUnit model =
             Nothing
 
 
-completedFactoryDeployment : Model -> Maybe CompletedFactoryDeployment
+completedFactoryDeployment : Model -> Maybe Plan.Deployment
 completedFactoryDeployment model =
     case model of
         FactoryDeploymentOrdered completed _ ->
@@ -725,11 +757,8 @@ dismissDialog model =
         ConfirmingSubmission drafts ->
             OrdinaryPlanning drafts
 
-        ChoosingCrates _ _ drafts ->
-            OrdinaryPlanning drafts
-
-        ChoosingGroundFreight _ _ drafts ->
-            OrdinaryPlanning drafts
+        ChoosingCargo _ _ pickup ->
+            OrdinaryPlanning pickup.drafts
 
         ChoosingPassengers _ ->
             setSelection (selection model) model
@@ -748,99 +777,179 @@ dismissDialog model =
                     model
 
 
-confirmDepotLoading :
-    UnitId
-    -> Int
+setPickupChoices : List CargoChoice -> Model -> Model
+setPickupChoices choices model =
+    case model of
+        ChoosingCargo id source pickup ->
+            ChoosingCargo id source { pickup | choices = choices }
+
+        _ ->
+            model
+
+
+confirmCargoPickup :
+    RefineryStock
     -> Model
     -> InvariantCheck InvariantViolation Model
-confirmDepotLoading id count model =
+confirmCargoPickup stock model =
     case model of
-        ChoosingCrates truckId _ drafts ->
-            if id /= truckId then
-                IC.happy model
+        ChoosingCargo id source pickup ->
+            let
+                drafts : Drafts
+                drafts =
+                    pickup.drafts
 
-            else if count == 0 then
-                IC.happy
-                    (OrdinaryPlanning
-                        { drafts | selection = Just (Inspecting (UnitInspection id)) }
+                truckOrder : Maybe PlannedOrder
+                truckOrder =
+                    ListUtil.find (\order -> order.unitId == id) drafts.orders
+            in
+            case truckOrder of
+                Just order ->
+                    savePickup stock order source pickup |> IC.happy
+
+                Nothing ->
+                    IC.violated (LoadingOrderNotFound id) (OrdinaryPlanning drafts)
+
+        _ ->
+            IC.happy model
+
+
+savePickup :
+    RefineryStock
+    -> PlannedOrder
+    -> PickupSource
+    -> PickupDraft
+    -> Model
+savePickup stock order source pickup =
+    let
+        drafts : Drafts
+        drafts =
+            pickup.drafts
+
+        building : Maybe PlannedOrder.BuildingLoad
+        building =
+            case source of
+                GroundOnly _ ->
+                    Nothing
+
+                AtBuilding target _ ->
+                    selectedBuildingLoad stock target pickup.choices
+
+        ground : Maybe ResourceKind
+        ground =
+            if List.member GroundLoad pickup.choices then
+                case source of
+                    GroundOnly freight ->
+                        Just freight.stock.kind
+
+                    AtBuilding _ freight ->
+                        Maybe.map (.stock >> .kind) freight
+
+            else
+                Nothing
+
+        selected : Maybe Selection
+        selected =
+            case building of
+                Just (PlannedOrder.LoadingFactoryCargo _) ->
+                    drafts.selection
+
+                Nothing ->
+                    drafts.selection
+
+                Just _ ->
+                    Just (Inspecting (UnitInspection order.unitId))
+
+        save : PlannedOrder.SupplyHandling -> Model
+        save handling =
+            let
+                transfer : PlannedOrder
+                transfer =
+                    { unitId = order.unitId
+                    , action =
+                        PlannedOrder.SupplyTransfer
+                            { route = PlannedOrder.path order
+                            , destination = PlannedOrder.destination order
+                            , passengers = PlannedOrder.unloads order
+                            , handling = handling
+                            }
+                    }
+
+                others : List PlannedOrder
+                others =
+                    List.filter
+                        (\other -> other.unitId /= order.unitId)
+                        drafts.orders
+            in
+            OrdinaryPlanning
+                { orders = transfer :: others
+                , selection = selected
+                }
+    in
+    PlannedOrder.supplyHandling
+        ground
+        (PlannedOrder.crateUnloads order)
+        building
+        |> Maybe.map save
+        |> Maybe.withDefault (OrdinaryPlanning drafts)
+
+
+selectedBuildingLoad :
+    RefineryStock
+    -> LoadingTarget
+    -> List CargoChoice
+    -> Maybe PlannedOrder.BuildingLoad
+selectedBuildingLoad stock target choices =
+    let
+        count : Int
+        count =
+            List.length (CargoChoice.stockIndices choices)
+
+        passenger : CargoChoice -> Maybe UnitId
+        passenger choice =
+            case choice of
+                FactoryPassenger id ->
+                    Just id
+
+                _ ->
+                    Nothing
+    in
+    case target of
+        FactoryLoading _ ->
+            let
+                passengers : List UnitId
+                passengers =
+                    List.filterMap passenger choices
+            in
+            if (count == 0) && List.isEmpty passengers then
+                Nothing
+
+            else
+                Just
+                    (PlannedOrder.LoadingFactoryCargo
+                        { crates = count
+                        , passengers = passengers
+                        }
+                    )
+
+        RefineryLoading ->
+            if count > 0 then
+                Just
+                    (PlannedOrder.LoadingRefineryFuel
+                        { drums = count
+                        , fuel = min stock.available (count * stock.drumCapacity)
+                        }
                     )
 
             else
-                case ListUtil.find (\order -> order.unitId == id) drafts.orders of
-                    Just order ->
-                        let
-                            handling : PlannedOrder.SupplyHandling
-                            handling =
-                                case PlannedOrder.crateUnloads order of
-                                    [] ->
-                                        PlannedOrder.LoadingCrates count
+                Nothing
 
-                                    exits ->
-                                        PlannedOrder.LoadingCratesAfterFuelUnload count exits
+        DepotLoading _ ->
+            if count > 0 then
+                Just (PlannedOrder.LoadingCrates count)
 
-                            loading : PlannedOrder
-                            loading =
-                                { unitId = id
-                                , action =
-                                    PlannedOrder.SupplyTransfer
-                                        { route = PlannedOrder.path order
-                                        , destination = PlannedOrder.destination order
-                                        , passengers = PlannedOrder.unloads order
-                                        , handling = handling
-                                        }
-                                }
-                        in
-                        IC.happy
-                            (OrdinaryPlanning
-                                { orders =
-                                    loading
-                                        :: List.filter (\other -> other.unitId /= id) drafts.orders
-                                , selection = Just (Inspecting (UnitInspection id))
-                                }
-                            )
-
-                    Nothing ->
-                        IC.violated (LoadingOrderNotFound id) model
-
-        _ ->
-            IC.happy model
-
-
-confirmGroundPickup : Model -> InvariantCheck InvariantViolation Model
-confirmGroundPickup model =
-    case model of
-        ChoosingGroundFreight id freight drafts ->
-            case ListUtil.find (\order -> order.unitId == id) drafts.orders of
-                Just order ->
-                    let
-                        pickup : PlannedOrder
-                        pickup =
-                            { unitId = id
-                            , action =
-                                PlannedOrder.SupplyTransfer
-                                    { route = PlannedOrder.path order
-                                    , destination = PlannedOrder.destination order
-                                    , passengers = PlannedOrder.unloads order
-                                    , handling = PlannedOrder.PickingUpGroundFreight freight.stock.kind
-                                    }
-                            }
-                    in
-                    OrdinaryPlanning
-                        (drafts
-                            |> setDraftOrders
-                                (pickup
-                                    :: List.filter
-                                        (\other -> other.unitId /= id)
-                                        drafts.orders
-                                )
-                        )
-                        |> IC.happy
-
-                Nothing ->
-                    IC.violated (LoadingOrderNotFound id) model
-
-        _ ->
-            IC.happy model
+            else
+                Nothing
 
 
 chooseUnloadSquare :
@@ -881,6 +990,16 @@ promptDismountedOrders map units model =
             missingSelectedUnit (selection model) model
 
 
+withoutStalePickupHolds : Map -> List Unit -> PickupDraft -> PickupDraft
+withoutStalePickupHolds map units pickup =
+    let
+        freshOrders : List PlannedOrder
+        freshOrders =
+            PlannedTransport.withoutStalePassengerHolds map units pickup.drafts.orders
+    in
+    { pickup | drafts = setDraftOrders freshOrders pickup.drafts }
+
+
 {-| Open the infantry picker once the truck finishes its cargo choices.
 Loading dialogs keep precedence when both workflows are available.
 -}
@@ -896,21 +1015,11 @@ promptTruckDismountedOrders map units truckId original =
                             |> setDraftOrders (PlannedTransport.withoutStalePassengerHolds map units drafts.orders)
                         )
 
-                ChoosingCrates id depot drafts ->
-                    ChoosingCrates
+                ChoosingCargo id source pickup ->
+                    ChoosingCargo
                         id
-                        depot
-                        (drafts
-                            |> setDraftOrders (PlannedTransport.withoutStalePassengerHolds map units drafts.orders)
-                        )
-
-                ChoosingGroundFreight id freight drafts ->
-                    ChoosingGroundFreight
-                        id
-                        freight
-                        (drafts
-                            |> setDraftOrders (PlannedTransport.withoutStalePassengerHolds map units drafts.orders)
-                        )
+                        source
+                        (withoutStalePickupHolds map units pickup)
 
                 _ ->
                     original
@@ -1254,6 +1363,17 @@ canRevokeOrder map units ownPlayer unitId model =
             False
 
 
+revokeOrders :
+    List Unit
+    -> List UnitId
+    -> Model
+    -> InvariantCheck InvariantViolation Model
+revokeOrders units ids model =
+    OrderDependencies.revoke units ids (orders model)
+        |> IC.mapError OrderDependenciesInvariantViolated
+        |> IC.map (\retained -> setOrders retained model)
+
+
 revokeSelectedOrder :
     Map
     -> List Unit
@@ -1264,14 +1384,7 @@ revokeSelectedOrder map units ownPlayer model =
     case selectedUnit map units model of
         Just unit ->
             if canRevokeOrder map units ownPlayer unit.id model then
-                let
-                    saveOrders : List PlannedOrder -> Model
-                    saveOrders retained =
-                        setOrders retained model
-                in
-                OrderDependencies.revoke units [ unit.id ] (orders model)
-                    |> IC.mapError OrderDependenciesInvariantViolated
-                    |> IC.map saveOrders
+                revokeOrders units [ unit.id ] model
                     |> IC.andThen (inspectSelectedUnit map units)
 
             else
@@ -1821,12 +1934,23 @@ submissionOrders context drafts factoryPlan =
             -> Result InvariantViolation (List PlannedOrder)
         collectHold unit =
             Result.andThen (addHold unit)
+
+        validate :
+            List PlannedOrder
+            -> Result InvariantViolation (List PlannedOrder)
+        validate =
+            case Plan.deployments factoryPlan of
+                [] ->
+                    Ok
+
+                deployments ->
+                    validateFactoryDeployments context deployments
     in
     context.units
         |> List.filter missing
         |> List.foldl collectHold (Ok [])
         |> Result.map (List.reverse >> (++) drafts)
-        |> Result.andThen (validateFactoryDeployments context (Plan.deployments factoryPlan))
+        |> Result.andThen validate
 
 
 confirmPassengers :
@@ -1900,32 +2024,42 @@ validateFactoryDeployments :
     -> Result InvariantViolation (List PlannedOrder)
 validateFactoryDeployments context deployments prepared =
     let
-        blockedSquare : Plan.Deployment -> QueuedUnit -> Maybe BlockedDeploymentSquare
+        reserved : Factory.Reservations
+        reserved =
+            Factory.reservations
+                context.ownPlayer
+                context.units
+                prepared
+                deployments
+
+        blockedSquare :
+            Plan.Deployment
+            -> QueuedUnit
+            -> Maybe BlockedDeploymentSquare
         blockedSquare deployment unit =
             let
-                available : Factory.ExitContext
-                available =
-                    { map = context.map
-                    , rules = context.movementRules
-                    , ownPlayer = context.ownPlayer
-                    , units = context.units
-                    , orders = prepared
-                    , deployments =
-                        List.filter
-                            (\other -> other.unitId /= deployment.unitId)
-                            deployments
-                    }
+                blocker : Maybe Factory.ExitBlocker
+                blocker =
+                    Factory.deploymentExitBlocker
+                        context.map
+                        context.movementRules
+                        reserved.exits
+                        unit
+                        deployment.destination
 
                 destination : Coordinate
                 destination =
                     Plan.finalPosition deployment
             in
-            case Factory.deploymentExitBlocker available unit deployment.destination of
+            case blocker of
                 Just reason ->
                     Just (DeploymentExit deployment.destination reason)
 
                 Nothing ->
-                    Factory.destinationReservationAt available destination
+                    Factory.destinationReservationAt
+                        reserved.routes
+                        unit
+                        destination
                         |> Maybe.map (DeploymentDestination destination)
 
         validate : List Plan.Deployment -> Result InvariantViolation (List PlannedOrder)
@@ -2079,7 +2213,8 @@ saveIndirectFire map units target model =
             missingSelectedUnit (selection model) model
 
 
-{-| A saved truck order offers the ground load or depot at its own destination.
+{-| A truck can pick up visible ground freight alongside building cargo.
+Unloading freight rules out ground pickup, but allows factory loading.
 The truck must have a free berth after planned boarding and exits.
 A fuel drum drop can free a berth for loading at a supply depot.
 -}
@@ -2123,39 +2258,64 @@ offerCrateLoading units supplyCrates depots order drafts =
                 |> Maybe.map .kind
                 |> (==) (Just ResourceKind.Fuel)
 
-        destinationDepot : Maybe LoadingSource
-        destinationDepot =
-            ListUtil.find atDestination depots
-                |> Maybe.andThen Building.loadingSource
+        destinationSource : Maybe LoadingTarget
+        destinationSource =
+            truck
+                |> Maybe.andThen
+                    (\unit ->
+                        ListUtil.find atDestination depots
+                            |> Maybe.andThen (loadingTarget unit.playerNumber)
+                    )
 
         atGroundDestination : Supply.GroundCrate -> Bool
         atGroundDestination freight =
             freight.position == PlannedOrder.destination order
 
-        offerGroundOrDepot : Maybe LoadingSource -> Model
-        offerGroundOrDepot depot =
-            case ListUtil.find atGroundDestination supplyCrates of
-                Just freight ->
-                    ChoosingGroundFreight order.unitId freight drafts
-
-                Nothing ->
-                    case depot of
-                        Just source ->
-                            ChoosingCrates order.unitId source drafts
-
-                        Nothing ->
-                            OrdinaryPlanning drafts
+        offer : PickupSource -> Model
+        offer source =
+            ChoosingCargo order.unitId
+                source
+                { drafts = drafts
+                , choices = []
+                }
     in
     if not hasCargoRoom then
         OrdinaryPlanning drafts
 
     else
-        case order.action of
-            PlannedOrder.SupplyTransfer { handling } ->
-                case ( handling, destinationDepot ) of
-                    ( PlannedOrder.UnloadingCrates exits, Just source ) ->
-                        if (source.kind == ResourceKind.Supply) && List.all unloadsFuel exits then
-                            ChoosingCrates order.unitId source drafts
+        case PlannedOrder.crateUnloads order of
+            [] ->
+                let
+                    ground : Maybe Supply.GroundCrate
+                    ground =
+                        ListUtil.find atGroundDestination supplyCrates
+                in
+                case destinationSource of
+                    Just target ->
+                        offer (AtBuilding target ground)
+
+                    Nothing ->
+                        case ground of
+                            Just freight ->
+                                offer (GroundOnly freight)
+
+                            Nothing ->
+                                OrdinaryPlanning drafts
+
+            exits ->
+                case destinationSource of
+                    Just ((FactoryLoading _) as target) ->
+                        offer (AtBuilding target Nothing)
+
+                    Just ((DepotLoading depot) as target) ->
+                        let
+                            fuelForSupplies : Bool
+                            fuelForSupplies =
+                                (depot.kind == ResourceKind.Supply)
+                                    && List.all unloadsFuel exits
+                        in
+                        if fuelForSupplies then
+                            offer (AtBuilding target Nothing)
 
                         else
                             OrdinaryPlanning drafts
@@ -2163,8 +2323,31 @@ offerCrateLoading units supplyCrates depots order drafts =
                     _ ->
                         OrdinaryPlanning drafts
 
-            _ ->
-                offerGroundOrDepot destinationDepot
+
+loadingTarget : PlayerNumber -> Building -> Maybe LoadingTarget
+loadingTarget player building =
+    let
+        ownedAndIntact : Bool
+        ownedAndIntact =
+            (building.owner == Just player) && not (Building.isDestroyed building)
+    in
+    case building.kind of
+        BuildingKind.Factory ->
+            if ownedAndIntact then
+                Just (FactoryLoading building.position)
+
+            else
+                Nothing
+
+        BuildingKind.Refinery ->
+            if ownedAndIntact then
+                Just RefineryLoading
+
+            else
+                Nothing
+
+        _ ->
+            Building.loadingSource building |> Maybe.map DepotLoading
 
 
 offerTruckLoading :
@@ -2545,25 +2728,25 @@ selectMovementTile map units ownPlayer movementRules supplyCrates depots positio
                 of
                     Just move ->
                         let
-                            offerReceiverLoading : Model -> InvariantCheck InvariantViolation Model
-                            offerReceiverLoading state =
-                                let
-                                    offerToReceiver : Maybe Unit -> InvariantCheck InvariantViolation Model
-                                    offerToReceiver receiver =
-                                        case receiver of
-                                            Just target ->
-                                                offerTruckLoading units supplyCrates depots target state
-
-                                            Nothing ->
-                                                IC.happy state
-                                in
-                                PlannedTransport.moveReceiver units unit move (orders model)
-                                    |> IC.mapError TransportInvariantViolated
-                                    |> IC.andThen offerToReceiver
-
-                            saveOrders : List PlannedOrder -> Model
+                            saveOrders :
+                                List PlannedOrder
+                                -> InvariantCheck InvariantViolation Model
                             saveOrders drafts =
-                                setOrders drafts model
+                                case model of
+                                    ChoosingFactoryDeployment draft ->
+                                        saveDeploymentMove draft drafts
+
+                                    _ ->
+                                        setOrders drafts model
+                                            |> finishUnitOrder map units
+                                            |> IC.andThen
+                                                (openUnloadPrompt units
+                                                    movementRules
+                                                    supplyCrates
+                                                    depots
+                                                    unit
+                                                    move
+                                                )
                         in
                         if planning.purpose == AttackMove then
                             setUnitInteraction unit.id
@@ -2572,27 +2755,13 @@ selectMovementTile map units ownPlayer movementRules supplyCrates depots positio
                                 |> IC.happy
 
                         else
-                            case model of
-                                ChoosingFactoryDeployment draft ->
-                                    finishFactoryDeployment draft
-                                        { unitId = unit.id
-                                        , action = PlannedOrder.Move { move = move, unloads = [] }
-                                        }
-
-                                _ ->
-                                    PlannedTransport.moveOrders units unit move (orders model)
-                                        |> IC.mapError TransportInvariantViolated
-                                        |> IC.map saveOrders
-                                        |> IC.andThen (finishUnitOrder map units)
-                                        |> IC.andThen
-                                            (openUnloadPrompt units
-                                                movementRules
-                                                supplyCrates
-                                                depots
-                                                unit
-                                                move
-                                            )
-                                        |> IC.andThen offerReceiverLoading
+                            PlannedTransport.moveOrders
+                                units
+                                unit
+                                move
+                                (orders model)
+                                |> IC.mapError TransportInvariantViolated
+                                |> IC.andThen saveOrders
 
                     Nothing ->
                         IC.happy (setMoveDestinationFeedback DestinationUnavailable model)
@@ -2605,6 +2774,30 @@ selectMovementTile map units ownPlayer movementRules supplyCrates depots positio
 
         ( Nothing, _ ) ->
             missingSelectedUnit (selection model) (notOwnUnit ())
+
+
+{-| Keep the passenger's hold or route with the battlefield orders.
+Only the reinforcement's move belongs in the factory plan.
+-}
+saveDeploymentMove :
+    FactoryDraft
+    -> List PlannedOrder
+    -> InvariantCheck InvariantViolation Model
+saveDeploymentMove draft drafts =
+    let
+        deploying : PlannedOrder -> Bool
+        deploying order =
+            order.unitId == draft.unit.id
+    in
+    case List.partition deploying drafts of
+        ( [ move ], others ) ->
+            finishFactoryDeployment
+                { draft | orders = others }
+                move
+
+        _ ->
+            -- A failed transport check retained the original orders.
+            IC.happy (ChoosingFactoryDeployment draft)
 
 
 finishFactoryDeployment : FactoryDraft -> PlannedOrder -> InvariantCheck InvariantViolation Model
@@ -2631,13 +2824,10 @@ finishFactoryDeployment draft order =
             in
             IC.happy
                 (FactoryDeploymentOrdered
-                    { factory = draft.factory
-                    , deployment =
-                        { unitId = order.unitId
-                        , destination = square
-                        , path = path
-                        , attackDirection = attackDirection
-                        }
+                    { unitId = order.unitId
+                    , destination = square
+                    , path = path
+                    , attackDirection = attackDirection
                     }
                     draft.orders
                 )
@@ -2679,10 +2869,7 @@ setMoveDestinationFeedback feedback model =
 hasDialog : Model -> Bool
 hasDialog model =
     case model of
-        ChoosingCrates _ _ _ ->
-            True
-
-        ChoosingGroundFreight _ _ _ ->
+        ChoosingCargo _ _ _ ->
             True
 
         ChoosingDismountedInfantry _ _ ->

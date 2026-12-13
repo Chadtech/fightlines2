@@ -130,7 +130,10 @@ toOrder (UnloadingTruck truck) =
             PlannedOrder.SupplyTransfer
                 { route = PlannedOrder.path order
                 , destination = PlannedOrder.destination order
-                , handling = PlannedOrder.UnloadingCrates truck.crateUnloads
+                , handling =
+                    PlannedOrder.UnloadingCrates
+                        truck.crateUnloads
+                        Nothing
                 , passengers = PlannedOrder.unloads order
                 }
         }

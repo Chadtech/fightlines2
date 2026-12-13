@@ -2158,7 +2158,7 @@ idleStatus : Model -> String
 idleStatus model =
     case model.current.saved of
         Nothing ->
-            "new map draft · give each player a combat unit or both a factory and a city"
+            "new map draft · give each player a combat unit or a factory that can deploy infantry"
 
         Just saved ->
             if model.current.draft /= saved then
@@ -2239,7 +2239,7 @@ brushLabel brush =
             "road"
 
         PaintTerrain terrain ->
-            Terrain.label terrain
+            Terrain.label { includeRoadShape = True } terrain
 
         PlaceUnit kind ->
             Game.UnitKind.label kind
@@ -2596,7 +2596,7 @@ tile draft map position =
                 ++ ", "
                 ++ String.fromInt position.y
                 ++ " · "
-                ++ Terrain.label terrain
+                ++ Terrain.label { includeRoadShape = True } terrain
 
         unitLabels : List String
         unitLabels =

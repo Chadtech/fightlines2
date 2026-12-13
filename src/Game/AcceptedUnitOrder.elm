@@ -6,6 +6,7 @@ import Api.Enum.UnitOrderKind as Kind exposing (UnitOrderKind)
 import Api.Object
 import Api.Object.AcceptedUnitOrder as OrderApi
 import Api.Object.CrateUnload as CrateApi
+import Api.Object.FactoryCargo as CargoApi
 import Api.Object.UnloadOrder as UnloadApi
 import Game.Coordinate as Coordinate exposing (Coordinate)
 import Game.Direction as Direction
@@ -25,7 +26,9 @@ type alias AcceptedOrder =
     , unloads : List Order.UnloadOrder
     , crateUnloads : List Order.CrateUnload
     , loadCrates : Int
+    , refineryFuel : Maybe Int
     , pickupGroundFreight : Maybe ResourceKind
+    , factoryCargo : Maybe Order.FactoryCargo
     }
 
 
@@ -43,6 +46,12 @@ selection =
             SS.succeed Order.CrateUnload
                 |> SS.with CrateApi.cargoIndex
                 |> SS.with (CrateApi.destination Coordinate.selection)
+
+        factoryCargo : SelectionSet Order.FactoryCargo Api.Object.FactoryCargo
+        factoryCargo =
+            SS.succeed Order.FactoryCargo
+                |> SS.with CargoApi.crates
+                |> SS.with (SS.mapOrFail (List.map UnitId.parse >> sequenceUnitIds) CargoApi.passengers)
     in
     SS.succeed AcceptedOrder
         |> SS.with (SS.mapOrFail UnitId.parse OrderApi.unitId)
@@ -54,8 +63,15 @@ selection =
         |> SS.with (OrderApi.unloads unload)
         |> SS.with (OrderApi.crateUnloads crate)
         |> SS.with OrderApi.loadCrates
+        |> SS.with OrderApi.refineryFuel
         |> SS.with OrderApi.pickupGroundFreight
+        |> SS.with (OrderApi.factoryCargo factoryCargo)
         |> SS.mapOrFail toPlannedOrder
+
+
+sequenceUnitIds : List (Result String UnitId) -> Result String (List UnitId)
+sequenceUnitIds =
+    List.foldr (Result.map2 (::)) (Ok [])
 
 
 toPlannedOrder : AcceptedOrder -> Result String PlannedOrder
@@ -99,10 +115,10 @@ action :
 action origin move facing order =
     case order.kind of
         Kind.Hold ->
-            Ok (groundAction origin move order)
+            groundAction origin move order
 
         Kind.Move ->
-            Ok (groundAction origin move order)
+            groundAction origin move order
 
         Kind.AttackMove ->
             facing
@@ -140,41 +156,81 @@ groundAction :
     Coordinate
     -> Movement.Option
     -> AcceptedOrder
-    -> Order.Action
+    -> Result String Order.Action
 groundAction origin move order =
-    case ( supplyHandling order, order.kind, order.unloads ) of
-        ( Just handling, _, _ ) ->
+    let
+        handling :
+            Maybe Order.BuildingLoad
+            -> Maybe Order.SupplyHandling
+        handling =
+            Order.supplyHandling
+                order.pickupGroundFreight
+                order.crateUnloads
+    in
+    case Result.map handling (buildingLoad order) of
+        Err reason ->
+            Err reason
+
+        Ok (Just transfer) ->
             Order.SupplyTransfer
                 { route = move.path
                 , destination = move.destination
-                , handling = handling
+                , handling = transfer
                 , passengers = order.unloads
                 }
+                |> Ok
 
-        ( Nothing, Kind.Move, unloads ) ->
-            Order.Move { move = move, unloads = unloads }
+        Ok Nothing ->
+            if order.pickupGroundFreight /= Nothing then
+                Err "an accepted order both picks up and unloads freight."
 
-        ( Nothing, _, [] ) ->
-            Order.Hold origin
+            else if order.kind == Kind.Move then
+                Order.Move
+                    { move = move
+                    , unloads = order.unloads
+                    }
+                    |> Ok
 
-        ( Nothing, _, unloads ) ->
-            Order.Unload { position = origin, unloads = unloads }
+            else if List.isEmpty order.unloads then
+                Ok (Order.Hold origin)
+
+            else
+                Order.Unload
+                    { position = origin
+                    , unloads = order.unloads
+                    }
+                    |> Ok
 
 
-supplyHandling : AcceptedOrder -> Maybe Order.SupplyHandling
-supplyHandling order =
-    case ( order.pickupGroundFreight, order.loadCrates > 0, order.crateUnloads ) of
-        ( Just kind, _, _ ) ->
-            Just (Order.PickingUpGroundFreight kind)
+buildingLoad :
+    AcceptedOrder
+    -> Result String (Maybe Order.BuildingLoad)
+buildingLoad order =
+    case ( order.factoryCargo, order.refineryFuel ) of
+        ( Just _, Just _ ) ->
+            Err "an accepted order loads both factory cargo and refinery fuel."
 
-        ( Nothing, True, [] ) ->
-            Just (Order.LoadingCrates order.loadCrates)
+        ( Just cargo, Nothing ) ->
+            Ok (Just (Order.LoadingFactoryCargo cargo))
 
-        ( Nothing, True, unloads ) ->
-            Just (Order.LoadingCratesAfterFuelUnload order.loadCrates unloads)
+        ( Nothing, Just fuel ) ->
+            if order.loadCrates <= 0 then
+                Err "an accepted refinery load has no drums."
 
-        ( Nothing, False, [] ) ->
-            Nothing
+            else if fuel <= 0 then
+                Err "an accepted refinery load has no fuel."
 
-        ( Nothing, False, unloads ) ->
-            Just (Order.UnloadingCrates unloads)
+            else
+                Order.LoadingRefineryFuel
+                    { drums = order.loadCrates
+                    , fuel = fuel
+                    }
+                    |> Just
+                    |> Ok
+
+        ( Nothing, Nothing ) ->
+            if order.loadCrates > 0 then
+                Ok (Just (Order.LoadingCrates order.loadCrates))
+
+            else
+                Ok Nothing

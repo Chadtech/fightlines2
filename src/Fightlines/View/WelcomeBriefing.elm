@@ -478,7 +478,6 @@ dialog events =
             ]
         ]
         |> Dialog.article
-        |> Dialog.withCloseButton
 
 
 styles : Html msg

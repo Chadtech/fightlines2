@@ -19,6 +19,7 @@ import Browser
 import Browser.Navigation as Navigation
 import Effect as E exposing (Eff)
 import Game.LogId exposing (GameLogId)
+import Game.PlaybackAudio as PlaybackAudio exposing (PlaybackAudio)
 import Game.Replay as Replay
 import Html.Styled as H exposing (Html)
 import Html.Styled.Attributes as A
@@ -324,53 +325,22 @@ replayNeedsLogin msg =
 playbackAudio : Page -> Page -> Eff Msg
 playbackAudio before after =
     let
-        moving : Page -> List Audio.MovingUnit
-        moving page =
+        sound : Page -> PlaybackAudio
+        sound page =
             case page of
                 Replay model ->
-                    Replay.movingUnits model
+                    { movement = Replay.movingUnits model
+                    , ambience = Replay.ambience model
+                    , infantryFire = Replay.firingInfantry model
+                    }
 
                 _ ->
-                    []
-
-        ambient : Page -> List Audio.AmbientScene
-        ambient page =
-            case page of
-                Replay model ->
-                    Replay.ambience model
-
-                _ ->
-                    []
-
-        firing : Page -> List Audio.FiringInfantry
-        firing page =
-            case page of
-                Replay model ->
-                    Replay.firingInfantry model
-
-                _ ->
-                    []
+                    PlaybackAudio.silent
     in
-    E.batch
-        [ E.audio
-            (Audio.syncMovement
-                { before = moving before
-                , after = moving after
-                }
-            )
-        , E.audio
-            (Audio.syncAmbience
-                { before = ambient before
-                , after = ambient after
-                }
-            )
-        , E.audio
-            (Audio.syncInfantryFire
-                { before = firing before
-                , after = firing after
-                }
-            )
-        ]
+    PlaybackAudio.sync
+        { before = sound before
+        , after = sound after
+        }
 
 
 requiresCurrentDeployment : Msg -> Bool

@@ -1,7 +1,9 @@
 module Game.PlannedOrder exposing
     ( Action(..)
     , AttackPlan
+    , BuildingLoad(..)
     , CrateUnload
+    , FactoryCargo
     , MovePlan
     , PlannedOrder
     , Rotation
@@ -9,14 +11,18 @@ module Game.PlannedOrder exposing
     , SupplyHandling(..)
     , SupplyPlan
     , UnloadOrder
+    , buildingBerths
     , crateUnloads
     , destination
+    , factoryPassengers
     , hold
     , isAttackMove
     , isMoving
     , loadingBerths
     , loadingCrates
     , path
+    , refineryFuel
+    , supplyHandling
     , toInput
     , unloadingCrates
     , unloads
@@ -71,11 +77,28 @@ type alias SupplyPlan =
     }
 
 
+{-| A truck can combine a building load with either picking up
+ground freight or dropping freight, but cannot do both at once.
+-}
 type SupplyHandling
+    = Loading BuildingLoad
+    | PickingUpGroundFreight ResourceKind (Maybe BuildingLoad)
+    | UnloadingCrates (List CrateUnload) (Maybe BuildingLoad)
+
+
+type BuildingLoad
     = LoadingCrates Int
-    | LoadingCratesAfterFuelUnload Int (List CrateUnload)
-    | UnloadingCrates (List CrateUnload)
-    | PickingUpGroundFreight ResourceKind
+    | LoadingRefineryFuel
+        { drums : Int
+        , fuel : Int
+        }
+    | LoadingFactoryCargo FactoryCargo
+
+
+type alias FactoryCargo =
+    { crates : Int
+    , passengers : List UnitId
+    }
 
 
 type alias CrateUnload =
@@ -333,10 +356,24 @@ toInput order =
                             |> Maybe.map loadingCrates
                             |> Maybe.withDefault 0
                         )
+                , refineryFuel =
+                    OptionalArgument.fromMaybe (refineryFuel order)
                 , pickupGroundFreight =
                     case supplyPlan order |> Maybe.map .handling of
-                        Just (PickingUpGroundFreight kind) ->
+                        Just (PickingUpGroundFreight kind _) ->
                             OptionalArgument.Present kind
+
+                        _ ->
+                            OptionalArgument.Absent
+                , factoryCargo =
+                    case factoryCargo order of
+                        Just cargo ->
+                            OptionalArgument.Present
+                                (Api.InputObject.buildFactoryCargoInput
+                                    { crates = cargo.crates
+                                    , passengers = List.map UnitId.toString cargo.passengers
+                                    }
+                                )
 
                         _ ->
                             OptionalArgument.Absent
@@ -387,48 +424,124 @@ crateUnloads order =
         |> Maybe.withDefault []
 
 
+{-| A building load may accompany either ground pickup or freight
+exits. No transfer and conflicting ground actions return Nothing.
+-}
+supplyHandling :
+    Maybe ResourceKind
+    -> List CrateUnload
+    -> Maybe BuildingLoad
+    -> Maybe SupplyHandling
+supplyHandling ground exits load =
+    case ( ground, exits ) of
+        ( Just kind, [] ) ->
+            Just (PickingUpGroundFreight kind load)
+
+        ( Just _, _ :: _ ) ->
+            Nothing
+
+        ( Nothing, [] ) ->
+            Maybe.map Loading load
+
+        ( Nothing, _ :: _ ) ->
+            Just (UnloadingCrates exits load)
+
+
+buildingLoad : SupplyPlan -> Maybe BuildingLoad
+buildingLoad plan =
+    case plan.handling of
+        Loading load ->
+            Just load
+
+        PickingUpGroundFreight _ load ->
+            load
+
+        UnloadingCrates _ load ->
+            load
+
+
 loadingCrates : SupplyPlan -> Int
 loadingCrates plan =
-    case plan.handling of
+    case buildingLoad plan of
+        Just (LoadingCrates count) ->
+            count
+
+        Just (LoadingRefineryFuel load) ->
+            load.drums
+
+        _ ->
+            0
+
+
+{-| The exact amount reserved when the truck order was saved,
+including any partial drum. Ground freight and depots draw nothing
+from the shared reserve.
+-}
+refineryFuel : PlannedOrder -> Maybe Int
+refineryFuel order =
+    case supplyPlan order |> Maybe.andThen buildingLoad of
+        Just (LoadingRefineryFuel load) ->
+            Just load.fuel
+
+        _ ->
+            Nothing
+
+
+buildingBerths : BuildingLoad -> Int
+buildingBerths load =
+    case load of
         LoadingCrates count ->
             count
 
-        LoadingCratesAfterFuelUnload count _ ->
-            count
+        LoadingRefineryFuel reservation ->
+            reservation.drums
 
-        UnloadingCrates _ ->
-            0
-
-        PickingUpGroundFreight _ ->
-            0
+        LoadingFactoryCargo cargo ->
+            cargo.crates + List.length cargo.passengers
 
 
-{-| Ground pickup reserves one berth just like a depot load.
--}
 loadingBerths : SupplyPlan -> Int
 loadingBerths plan =
+    let
+        fromBuilding : Int
+        fromBuilding =
+            buildingLoad plan
+                |> Maybe.map buildingBerths
+                |> Maybe.withDefault 0
+    in
     case plan.handling of
-        PickingUpGroundFreight _ ->
-            1
+        PickingUpGroundFreight _ _ ->
+            fromBuilding + 1
 
         _ ->
-            loadingCrates plan
+            fromBuilding
 
 
 unloadingCrates : SupplyPlan -> List CrateUnload
 unloadingCrates plan =
     case plan.handling of
-        UnloadingCrates exits ->
+        UnloadingCrates exits _ ->
             exits
 
-        LoadingCratesAfterFuelUnload _ exits ->
-            exits
-
-        LoadingCrates _ ->
+        _ ->
             []
 
-        PickingUpGroundFreight _ ->
-            []
+
+factoryCargo : PlannedOrder -> Maybe FactoryCargo
+factoryCargo order =
+    case supplyPlan order |> Maybe.andThen buildingLoad of
+        Just (LoadingFactoryCargo cargo) ->
+            Just cargo
+
+        _ ->
+            Nothing
+
+
+factoryPassengers : PlannedOrder -> List UnitId
+factoryPassengers order =
+    factoryCargo order
+        |> Maybe.map .passengers
+        |> Maybe.withDefault []
 
 
 isStandingGround : PlannedOrder -> Bool

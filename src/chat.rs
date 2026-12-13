@@ -269,16 +269,9 @@ pub fn send(context: &Context, input: SendChatInput) -> FieldResult<ChatMessage>
         .store
         .entry(&id)?
         .ok_or_else(conversation_not_found)?;
-    let session = match context.identity() {
-        Some(session) => session,
-        None => {
-            let session = SessionToken::from_token(context.store.next_token()?);
-            // Persist the visitor's identity even on rejection, so retries remain
-            // scoped to the same browser without granting game membership.
-            context.set_identity(session.clone());
-            session
-        }
-    };
+    // Persist the visitor's identity even on rejection, so retries remain
+    // scoped to the same browser without granting game membership.
+    let session = context.ensure_identity()?;
     let mut entry = entry.lock().map_err(|_| unavailable())?;
     match &mut *entry {
         GameRegistry::Closed => Err(conversation_not_found()),
@@ -376,13 +369,14 @@ mod tests {
         );
         assert!(first.get("errors").is_none(), "{first}");
         assert_eq!(first["data"]["sendChat"]["turnNumber"], 0);
-        let (joined, guest) = execute!(
+        let (_, guest) = execute!(&app, format!("{{ lobby(id: {id:?}) {{ id }} }}"), None);
+        let guest = guest.fixture()?;
+        let (joined, _) = execute!(
             &app,
             format!("mutation {{ joinLobby(id: {id:?}, name: \"Bob\") {{ id }} }}"),
-            None
+            Some(guest.clone())
         );
         assert!(joined.get("errors").is_none(), "{joined}");
-        let guest = guest.fixture()?;
         let (second, _) = execute!(
             &app,
             send_query(id, "guest-lobby", "ready"),
@@ -606,10 +600,11 @@ mod tests {
             }
             _ => return Err("expected a lobby".into()),
         }
+        let (_, guest) = execute!(&app, format!("{{ lobby(id: {id:?}) {{ id }} }}"), None);
         let (joined, _) = execute!(
             &app,
             format!("mutation {{ joinLobby(id: {id:?}, name: \"Guest\") {{ id }} }}"),
-            None
+            guest
         );
         assert!(joined.get("errors").is_none(), "{joined}");
         let (started, _) = execute!(

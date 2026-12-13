@@ -111,8 +111,13 @@ reloads and synchronize across tabs.
   turn/chat header, bottom-left controls, and right inspector. Opening the
   inspector keeps the map at the same size and position.
 - On phones, landscape uses the thin header and right selection rail. Put
-  **surrender** at the left and gold **submit turn** at the right, with the
-  central controls centered. Editable friendly units get **orders** and
+  **menu** at the left, **surrender** inside it, and **chat** and gold
+  **submit turn** at the right. Keep the names together, viewer first, with
+  team squares at the outer edges. Follow them with separate shallow insets
+  for the turn number and any cash and fuel balances. Center the row vertically
+  and leave the logo off the phone header. Below 640px, stack the balances.
+  Below 560px, also stack the names with both team squares on the left.
+  Editable friendly units get **orders** and
   **details** tabs with a separate order-guide button. Keep the tabs fixed,
   scroll their content, and put **close** in the rail footer. Hide the rail
   when nothing is selected. Preserve orders while switching tabs or closing.

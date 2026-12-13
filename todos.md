@@ -1,16 +1,21 @@
 # Todo
 
 ## doing now
-- Factories
 
 ## Bugs
-- explore keeping match making connection when you tab away
+- Its confusing to see how much cash I have, maybe the income per turn should not be so visible
+- Invalid click noise (such as clicking a tile you cannot move to)
 
 
 ## Immediately
-- Improve LLM use
-- Refactor
-- Darken factory windows
+- Check how ambushes work on units coming out of a factory into an ambush area
+- Game start is slow with no units, maybe maps should start with some units?
+- What happens if I make a field gun do an ambush, and then I make a truck drive onto it? Does it go into the truck or does it stay there and ambush?
+- After deploying a unit from a factory it should just finish and not re-open the factory dialog
+- City backdrop
+- Refinery backdrop
+- Factory build sounds
+- Factory indicator
 - Review decision to have separate `checks` modules.
 
 - Frontend AI engine
@@ -18,6 +23,12 @@
 - Key commands section in settings
 
 ## Soon
+- Style cities and city backdrops by army style
+- (i) icon for factory dialog
+- Highlighting factories to indicate they should be interacted with
+- Building animations? Building outlines to make them "pop"?
+- Randomized maps
+- explore keeping match making connection when you tab away
 - multiple forest, hill, and mountain tiles so that they can blend into each other when side by side
 - Blemishes on the ground after strikes
 - Shadows under units in combat theater

@@ -4,7 +4,7 @@ const { checkUnloadedInfantry } = require('./unloaded-infantry.cjs');
 const interaction = { tag: '@mobile-interaction' };
 const gameSession = { tag: '@mobile-game-session' };
 
-test('the header identifies each player’s opponent on desktop and mobile', interaction, async ({ page, browser, baseURL }) => {
+test('the header identifies each player’s opponent and fits mobile resources', interaction, async ({ page, browser, baseURL }) => {
   const hostName = 's'.repeat(40);
   const guestName = 'scout';
   const { createLobby } = await graphql(page,
@@ -26,28 +26,85 @@ test('the header identifies each player’s opponent on desktop and mobile', int
         skipTurnIntroduction: true,
       }));
     });
+    await graphql(guestPage, `{ lobby(id: ${id}) { id } }`);
     await graphql(guestPage, `mutation { joinLobby(id: ${id}, name: ${JSON.stringify(guestName)}) { id } }`);
     await graphql(page, `mutation { startGame(id: ${id}) { id } }`);
+
+    // The visual fixture has no income buildings. Supply both optional readouts for the phone.
+    await guestPage.route('**/graphql', async route => {
+      if (!/\bgameEntry\s*\(/.test(route.request().postDataJSON()?.query ?? '')) return route.continue();
+      const response = await route.fetch();
+      const json = await response.json();
+      Object.assign(json.data.gameEntry.snapshot, {
+        purse: 12288, cityIncomeEstimate: 1536, fuelReserve: 2048, refineryIncomeEstimate: 256,
+      });
+      await route.fulfill({ response, json });
+    });
 
     await page.setViewportSize({ width: 1440, height: 900 });
     for (const [viewer, ownName, opponent] of [[page, hostName, guestName], [guestPage, guestName, hostName]]) {
       await viewer.goto(`/game/${createLobby.id}`);
       const header = viewer.getByRole('region', { name: 'game header' });
+      const logo = header.getByAltText('fightlines', { exact: true });
       const menu = header.getByRole('button', { name: 'menu', exact: true });
       const yourName = header.getByText(ownName, { exact: true });
       const opponentName = header.getByText(opponent, { exact: true });
       await expect(yourName).toBeVisible();
       await expect(opponentName).toBeVisible();
-      const menuBounds = await menu.boundingBox();
-      expect((await yourName.boundingBox()).x).toBeLessThan(menuBounds.x);
-      expect((await opponentName.boundingBox()).x).toBeGreaterThan(menuBounds.x);
       if (viewer === guestPage) {
-        await viewer.setViewportSize({ width: 600, height: 260 });
-        await expect(opponentName).toBeHidden();
+        const turn = header.getByRole('status');
+        const cash = header.getByText('$12,288', { exact: true });
+        const fuel = header.getByText('2048', { exact: true });
+        const centerY = box => box.y + box.height / 2;
+        const actions = viewer.getByLabel('turn actions', { exact: true });
+        for (const width of [852, 772, 667, 640, 639, 560, 559, 480]) {
+          await viewer.setViewportSize({ width, height: 260 });
+          await expect(logo).toHaveCount(0);
+          await expect(actions).toHaveCSS('height', '54px');
+          await expect(turn).toBeInViewport({ ratio: 1 });
+          await expect(yourName).toBeInViewport({ ratio: 1 });
+          await expect(opponentName).toBeInViewport({ ratio: 1 });
+          const you = await yourName.boundingBox();
+          const other = await opponentName.boundingBox();
+          const turnBox = await turn.boundingBox();
+          if (width >= 560) {
+            expect(centerY(you)).toBe(centerY(turnBox));
+            expect(centerY(other)).toBe(centerY(turnBox));
+            expect(you.x + you.width).toBeLessThan(other.x);
+          } else {
+            expect(you.x).toBe(other.x);
+            expect(you.y + you.height).toBeLessThanOrEqual(other.y);
+          }
+          expect(other.x + other.width).toBeLessThanOrEqual(turnBox.x);
+          await expect(cash).toBeInViewport({ ratio: 1 });
+          await expect(fuel).toBeInViewport({ ratio: 1 });
+          const cashBox = await cash.boundingBox();
+          const fuelBox = await fuel.boundingBox();
+          if (width >= 640) {
+            expect(centerY(cashBox)).toBe(centerY(turnBox));
+            expect(centerY(fuelBox)).toBe(centerY(turnBox));
+            expect(cashBox.x + cashBox.width).toBeLessThan(fuelBox.x);
+          } else {
+            expect(cashBox.y + cashBox.height).toBeLessThanOrEqual(fuelBox.y);
+            expect(cashBox.x + cashBox.width).toBe(fuelBox.x + fuelBox.width);
+          }
+          await expect(viewer.getByRole('button', { name: 'submit turn' })).toBeInViewport({ ratio: 1 });
+        }
+      } else {
+        await expect(logo).toBeVisible();
+        const menuBounds = await menu.boundingBox();
+        expect((await yourName.boundingBox()).x).toBeLessThan(menuBounds.x);
+        expect((await opponentName.boundingBox()).x).toBeGreaterThan(menuBounds.x);
       }
       await menu.click();
       const dialog = viewer.getByRole('dialog', { name: 'menu', exact: true });
       await expect(dialog).toBeVisible();
+      const surrender = dialog.getByRole('button', { name: 'surrender', exact: true });
+      if (viewer === guestPage) {
+        await expect(surrender).toBeInViewport({ ratio: 1 });
+      } else {
+        await expect(surrender).toHaveCount(0);
+      }
       await expect(dialog.getByText(`opponent · ${opponent}`, { exact: true })).toHaveCount(0);
       await dialog.getByRole('button', { name: 'close', exact: true }).click();
       await expect(menu).toBeFocused();
@@ -221,6 +278,7 @@ test('short landscape chat marks incoming messages until opened', interaction, a
   const peer = await browser.newContext({ baseURL });
   try {
     const peerPage = await peer.newPage();
+    await graphql(peerPage, `{ lobby(id: ${id}) { id } }`);
     await graphql(peerPage, `mutation { joinLobby(id: ${id}, name: "scout") { id } }`);
     await graphql(peerPage, `mutation {
       sendChat(input: { id: ${id}, messageId: "landscape-chat-1", text: "ready to play" }) { sequence }
@@ -290,6 +348,8 @@ for (const order of ['move', 'attack move']) {
       await expect.poll(svgWidth).toBeGreaterThan(initialWidth * 1.9);
       const bounds = await battlefield.boundingBox();
       const origin = await tile(4, 8);
+      expect(Math.abs(origin.x - pinchAnchor.x)).toBeLessThan(1);
+      expect(Math.abs(origin.y - pinchAnchor.y)).toBeLessThan(1);
 
       await touch('touchStart', [origin]);
       await touch('touchMove', [await tile(4, 9)]);
@@ -328,7 +388,10 @@ for (const order of ['move', 'attack move']) {
       await expect(diagonalFacing).toHaveCSS('fill', 'none');
     }
     await expect(dimmedSprite).toHaveCount(1);
+    const summary = page.getByRole('heading', { name: order, exact: true });
+    await expect(summary).toBeVisible();
     await page.getByRole('button', { name: 'revoke order', exact: true }).tap();
+    await expect(summary).toHaveCount(0);
     await expect(saved).toHaveCount(0);
     await expect(dimmedSprite).toHaveCount(0);
     if (order === 'move') {
@@ -622,6 +685,35 @@ test('game over opens with the result, report, and actions visible in landscape'
   await expect(dialog).toHaveCount(0);
 });
 
+test('canceling surrender and closing help restore focus to their opening controls', gameSession, async ({ page }) => {
+  await openGame(page);
+  const button = name => page.getByRole('button', { name, exact: true });
+  await expect(button('surrender')).toHaveCount(0);
+  await button('menu').tap();
+  const surrender = page.getByRole('dialog', { name: 'menu', exact: true })
+    .getByRole('button', { name: 'surrender', exact: true });
+  const keepFighting = button('keep fighting');
+  await surrender.tap();
+  await expect(keepFighting).toBeFocused();
+  await keepFighting.tap();
+  await expect(surrender).toBeFocused();
+
+  await button('home').tap();
+  await expect(keepFighting).toBeFocused();
+  await page.keyboard.press('Escape');
+  const closeMenu = page.getByRole('dialog', { name: 'menu', exact: true })
+    .getByRole('button', { name: 'close', exact: true });
+  await expect(closeMenu).toBeFocused();
+  await closeMenu.tap();
+  await expect(button('menu')).toBeFocused();
+
+  await page.getByRole('button', { name: /tank 11$/ }).tap();
+  await button('about orders').tap();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(button('about orders')).toBeFocused();
+});
+
 test('home from a finished game leaves without checking status or surrendering', gameSession, async ({ page }) => {
   await openGame(page);
   const id = JSON.stringify(page.url().split('/').pop());
@@ -636,6 +728,7 @@ test('home from a finished game leaves without checking status or surrendering',
     }
   });
   await page.getByRole('button', { name: 'menu', exact: true }).tap();
+  await expect(page.getByRole('button', { name: 'surrender', exact: true })).toBeDisabled();
   await page.getByRole('button', { name: 'home', exact: true }).tap();
   await expect(page.getByRole('button', { name: 'create a lobby' })).toBeVisible();
   expect(requests.some(query => /\b(game|resignGame)\s*\(/.test(query))).toBe(false);
@@ -776,6 +869,7 @@ test('game over offers another match after entering through matchmaking', intera
     await expect(chatError).toHaveText('this matchmaking visit is no longer waiting.');
 
     checkingClosure = true;
+    await graphql(opponent, '{ matchMaking { __typename } }');
     const { joinMatchMaking } = await graphql(opponent,
       'mutation { joinMatchMaking(name: "scout") { ... on MatchMakingMatched { gameId } } }');
     const { gameId } = joinMatchMaking;

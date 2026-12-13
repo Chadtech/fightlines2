@@ -47,8 +47,17 @@ suppliesConsumed =
     Object.selectionForField "Int" "suppliesConsumed" [] Decode.int
 
 
-{-| Cash credited at settlement when the battlefield has cities. Older reports omit it.
+{-| Cash credited at settlement. Older reports omit it.
 -}
 incomeEarned : SelectionSet (Maybe Int) Api.Object.TurnReport
 incomeEarned =
     Object.selectionForField "(Maybe Int)" "incomeEarned" [] (Decode.int |> Decode.nullable)
+
+
+{-| Live playback only. Archives already contain the preceding board.
+-}
+openingResources :
+    SelectionSet decodesTo Api.Object.OpeningResources
+    -> SelectionSet (Maybe decodesTo) Api.Object.TurnReport
+openingResources object____ =
+    Object.selectionForCompositeField "openingResources" [] object____ (Basics.identity >> Decode.nullable)

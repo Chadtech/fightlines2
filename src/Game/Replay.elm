@@ -48,7 +48,7 @@ import Game.Unit as Unit exposing (Unit)
 import Game.UnitId as UnitId exposing (UnitId)
 import Game.View.Battlefield as Battlefield
 import Game.View.BattlefieldInspection as BattlefieldInspection
-import Game.View.BattlefieldWorkspace as BattlefieldWorkspace
+import Game.View.BattlefieldWorkspace as BattlefieldWorkspace exposing (BattlefieldViewport)
 import Game.View.Chat as ChatView
 import Game.View.CombatTheater as CombatTheater
 import Game.View.InspectionHelp as InspectionHelp
@@ -119,7 +119,7 @@ type alias Model =
     , inspection : Maybe Inspection
     , inspectionHelp : Maybe InspectionHelp.Help
     , navigation : BattlefieldNavigation.Model
-    , viewport : Maybe Camera.Viewport
+    , viewport : Maybe BattlefieldViewport
     , frame : AnimationFrame.Frame
     , skipUnitLossDialogs : Bool
     , automaticallyCloseCombatTheater : Bool
@@ -287,7 +287,7 @@ setTimeline timeline model =
     { model | timeline = timeline }
 
 
-setViewport : Maybe Camera.Viewport -> Model -> Model
+setViewport : Maybe BattlefieldViewport -> Model -> Model
 setViewport viewport model =
     { model | viewport = viewport }
 
@@ -521,7 +521,7 @@ recordedTurnSelection =
     SS.succeed RecordedTurn
         |> SS.with BattlefieldSnapshot.selection
         |> SS.with (TurnPlayback.selection Unit.selection Coordinate.selection)
-        |> SS.with (SnapshotApi.lastResolution Turn.resolutionSelection)
+        |> SS.with Turn.archivedResolutionSelection
         |> SS.with (SnapshotApi.replayOrders RecordedOrder.selection)
 
 
@@ -889,7 +889,7 @@ updateCamera deltaMs model =
                                 |> setPlaybackCamera
                                     (Just
                                         (PlaybackPresentation.frameCamera
-                                            { viewport = viewport
+                                            { viewport = viewport.camera
                                             , map = model.battlefield.map
                                             , projection = Battlefield.projection
                                             , saved = BattlefieldNavigation.camera model.navigation
@@ -1135,7 +1135,7 @@ update msg model =
                     (model
                         |> setViewport
                             (Just
-                                (BattlefieldWorkspace.viewport
+                                (BattlefieldWorkspace.desktopViewport
                                     { battlefield = measured.battlefield
                                     , inspector = measured.inspector
                                     , controls = measuredControls
@@ -1458,6 +1458,7 @@ battlefieldView model =
             Battlefield.viewportAttributes
                 { dragging = BattlefieldNavigation.active model.navigation
                 , interaction = Battlefield.interaction presentation
+                , pageOrigin = Maybe.map .origin model.viewport
                 }
                 |> List.map (A.map BattlefieldMsg)
     in

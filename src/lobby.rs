@@ -129,14 +129,14 @@ impl Lobby {
         )
     }
 
-    fn join(&mut self, context: &Context, name: PlayerName) -> FieldResult<Snapshot> {
-        let identity = context.identity();
-        if self.players.iter().any(|player| {
-            player.controller.session().is_some()
-                && player.controller.session() == identity.as_ref()
-        }) {
+    fn join(&mut self, identity: &SessionToken, name: PlayerName) -> FieldResult<Snapshot> {
+        if self
+            .players
+            .iter()
+            .any(|player| player.controller.session() == Some(identity))
+        {
             self.last_activity = Instant::now();
-            return Ok(self.snapshot(identity.as_ref()));
+            return Ok(self.snapshot(Some(identity)));
         }
         if self.players.iter().any(|player| player.name.matches(&name)) {
             return error("That name is already in this lobby. Choose another name.");
@@ -147,10 +147,6 @@ impl Lobby {
                 "this map supports {player_count} players. the lobby is full."
             ));
         }
-        let identity = match identity {
-            Some(identity) => identity,
-            None => SessionToken::from_token(context.store.next_token()?),
-        };
         let player_number = vacant_side(&self.players)?;
         self.players.push(Player {
             player_number,
@@ -158,9 +154,7 @@ impl Lobby {
             name,
         });
         self.last_activity = Instant::now();
-        let result = self.snapshot(Some(&identity));
-        context.set_identity(identity);
-        Ok(result)
+        Ok(self.snapshot(Some(identity)))
     }
 
     fn kick_player(
@@ -344,7 +338,7 @@ pub fn create(context: &Context, input: &str, lobby_input: &str) -> FieldResult<
     };
     let result = lobby.snapshot(Some(&identity));
     context.store.insert_lobby(lobby)?;
-    context.set_identity(identity);
+    context.confirm_player(identity);
     Ok(result)
 }
 
@@ -370,6 +364,7 @@ pub fn get(context: &Context, id: LobbyId) -> FieldResult<Snapshot> {
 }
 
 pub fn join(context: &Context, id: LobbyId, input: &str) -> FieldResult<Snapshot> {
+    let identity = context.join_identity()?;
     let Some(name) = PlayerName::parse(input) else {
         return error("Enter a name between 1 and 40 characters.");
     };
@@ -384,20 +379,19 @@ pub fn join(context: &Context, id: LobbyId, input: &str) -> FieldResult<Snapshot
         );
         server_log::internal_error("The server state is unavailable.")
     })?;
-    let identity = context.identity();
-    let lobby = match &mut *entry {
+    let snapshot = match &mut *entry {
         GameRegistry::Game(game) => {
-            let result = game.lobby_snapshot(identity.as_ref());
-            return if result.is_member() {
-                Ok(result)
-            } else {
-                error("The game has already started.")
-            };
+            let result = game.lobby_snapshot(Some(&identity));
+            if !result.is_member() {
+                return error("The game has already started.");
+            }
+            result
         }
         GameRegistry::Closed => return error("this lobby no longer exists."),
-        GameRegistry::Lobby(lobby) => lobby,
+        GameRegistry::Lobby(lobby) => lobby.join(&identity, name)?,
     };
-    lobby.join(context, name)
+    context.confirm_player(identity);
+    Ok(snapshot)
 }
 
 /// Names are unique within a lobby and remain stable when players swap sides.
@@ -565,13 +559,14 @@ mod tests {
         );
         let host = host.fixture()?;
         let id = created["data"]["createLobby"]["id"].as_str().fixture()?;
-        let (joined, guest) = execute!(
+        let (_, guest) = execute!(&app, format!("{{ lobby(id: {id:?}) {{ id }} }}"), None);
+        let guest = guest.fixture()?;
+        let (joined, _) = execute!(
             &app,
             format!("mutation {{ joinLobby(id: {id:?}, name: \"Guest\") {{ id }} }}"),
-            None
+            Some(guest.clone())
         );
         assert!(joined.get("errors").is_none(), "{joined}");
-        let guest = guest.fixture()?;
         let kick = format!(
             "mutation {{ kickLobbyPlayer(id: {id:?}, name: \"Guest\") {{ players {{ name playerNumber isHost }} }} }}"
         );
@@ -716,13 +711,15 @@ mod tests {
         let host = host.fixture()?;
         let id = created["data"]["createLobby"]["id"].as_str().fixture()?;
         let lobby_id = LobbyId::from_token(id.into());
-        let (joined, guest) = execute!(
+        let (_, guest) = execute!(&app, format!("{{ lobby(id: {id:?}) {{ id }} }}"), None);
+        let guest = guest.fixture()?;
+        let (joined, _) = execute!(
             &app,
             format!("mutation {{ joinLobby(id: {id:?}, name: \"Guest\") {{ id }} }}"),
-            None
+            Some(guest.clone())
         );
         assert!(joined.get("errors").is_none(), "{joined}");
-        for cookie in [None, guest] {
+        for cookie in [None, Some(guest)] {
             let (denied, _) = execute!(
                 &app,
                 format!("mutation {{ closeLobby(id: {id:?}) }}"),
@@ -863,11 +860,12 @@ mod tests {
                 _ => return Err("expected an unstarted lobby".into()),
             }
         }
+        let (_, guest) = execute!(&app, format!("{{ lobby(id: {id:?}) {{ id }} }}"), None);
         let joining_at = Instant::now();
         let (joined, _) = execute!(
             &app,
             format!("mutation {{ joinLobby(id: {id:?}, name: \"Guest\") {{ id }} }}"),
-            None
+            guest
         );
         assert!(joined.get("errors").is_none(), "{joined}");
         {
@@ -887,24 +885,19 @@ mod tests {
             // Busy entries are skipped; the next sweep retries them.
             assert_eq!(store.remove_expired_entries(Instant::now()).fixture()?, 0);
         }
-        for (query, succeeds) in [
-            (
-                format!("{{ lobby(id: {id:?}) {{ id }} chat(id: {id:?}) {{ sequence }} }}"),
-                true,
-            ),
-            (
-                format!(
-                    "mutation {{ setLobbyController(id: {id:?}, controller: HUMAN) {{ id }} }}"
-                ),
-                false,
-            ),
-            (
-                format!("mutation {{ joinLobby(id: {id:?}, name: \"Guest\") {{ id }} }}"),
-                false,
-            ),
+        let (polled, visitor) = execute!(
+            &app,
+            format!("{{ lobby(id: {id:?}) {{ id }} chat(id: {id:?}) {{ sequence }} }}"),
+            None
+        );
+        assert!(polled.get("errors").is_none(), "{polled}");
+        let visitor = visitor.fixture()?;
+        for query in [
+            format!("mutation {{ setLobbyController(id: {id:?}, controller: HUMAN) {{ id }} }}"),
+            format!("mutation {{ joinLobby(id: {id:?}, name: \"Guest\") {{ id }} }}"),
         ] {
-            let (result, _) = execute!(&app, query, None);
-            assert_eq!(result.get("errors").is_none(), succeeds, "{result}");
+            let (result, _) = execute!(&app, query, Some(visitor.clone()));
+            assert!(result.get("errors").is_some(), "{result}");
         }
         assert_eq!(
             store

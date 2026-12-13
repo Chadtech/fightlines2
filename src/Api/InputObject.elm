@@ -9,6 +9,7 @@ import Api.Enum.BuildingKind
 import Api.Enum.CombatKind
 import Api.Enum.CombatReadyOrder
 import Api.Enum.Direction
+import Api.Enum.FactoryProduct
 import Api.Enum.MapReleaseStatus
 import Api.Enum.MapTheme
 import Api.Enum.PlayerNumber
@@ -235,6 +236,35 @@ encodeCrateUnloadInput input____ =
         [ ( "cargoIndex", Encode.int input____.cargoIndex |> Just ), ( "destination", encodeCoordinateInput input____.destination |> Just ) ]
 
 
+buildFactoryCargoInput :
+    FactoryCargoInputRequiredFields
+    -> FactoryCargoInput
+buildFactoryCargoInput required____ =
+    { crates = required____.crates, passengers = required____.passengers }
+
+
+type alias FactoryCargoInputRequiredFields =
+    { crates : Int
+    , passengers : List String
+    }
+
+
+{-| Type for the FactoryCargoInput input object.
+-}
+type alias FactoryCargoInput =
+    { crates : Int
+    , passengers : List String
+    }
+
+
+{-| Encode a FactoryCargoInput into a value that can be used as an argument.
+-}
+encodeFactoryCargoInput : FactoryCargoInput -> Value
+encodeFactoryCargoInput input____ =
+    Encode.maybeObject
+        [ ( "crates", Encode.int input____.crates |> Just ), ( "passengers", (Encode.string |> Encode.list) input____.passengers |> Just ) ]
+
+
 buildFactoryDeploymentInput :
     FactoryDeploymentInputRequiredFields
     -> (FactoryDeploymentInputOptionalFields -> FactoryDeploymentInputOptionalFields)
@@ -311,12 +341,12 @@ buildFactoryPurchaseInput :
     FactoryPurchaseInputRequiredFields
     -> FactoryPurchaseInput
 buildFactoryPurchaseInput required____ =
-    { factory = required____.factory, kind = required____.kind }
+    { factory = required____.factory, product = required____.product }
 
 
 type alias FactoryPurchaseInputRequiredFields =
     { factory : CoordinateInput
-    , kind : Api.Enum.UnitKind.UnitKind
+    , product : Api.Enum.FactoryProduct.FactoryProduct
     }
 
 
@@ -324,7 +354,7 @@ type alias FactoryPurchaseInputRequiredFields =
 -}
 type alias FactoryPurchaseInput =
     { factory : CoordinateInput
-    , kind : Api.Enum.UnitKind.UnitKind
+    , product : Api.Enum.FactoryProduct.FactoryProduct
     }
 
 
@@ -333,7 +363,7 @@ type alias FactoryPurchaseInput =
 encodeFactoryPurchaseInput : FactoryPurchaseInput -> Value
 encodeFactoryPurchaseInput input____ =
     Encode.maybeObject
-        [ ( "factory", encodeCoordinateInput input____.factory |> Just ), ( "kind", Encode.enum Api.Enum.UnitKind.toString input____.kind |> Just ) ]
+        [ ( "factory", encodeCoordinateInput input____.factory |> Just ), ( "product", Encode.enum Api.Enum.FactoryProduct.toString input____.product |> Just ) ]
 
 
 buildMapDefinitionInput :
@@ -576,9 +606,9 @@ buildUnitOrderInput required____ fillOptionals____ =
     let
         optionals____ =
             fillOptionals____
-                { direction = Absent, ambush = Absent, standGround = Absent, digIn = Absent, sabotage = Absent, indirectFire = Absent, attackMove = Absent, unloads = Absent, loadCrates = Absent, pickupGroundFreight = Absent, crateUnloads = Absent }
+                { direction = Absent, ambush = Absent, standGround = Absent, digIn = Absent, sabotage = Absent, indirectFire = Absent, attackMove = Absent, unloads = Absent, loadCrates = Absent, refineryFuel = Absent, pickupGroundFreight = Absent, factoryCargo = Absent, crateUnloads = Absent }
     in
-    { unitId = required____.unitId, path = required____.path, direction = optionals____.direction, ambush = optionals____.ambush, standGround = optionals____.standGround, digIn = optionals____.digIn, sabotage = optionals____.sabotage, indirectFire = optionals____.indirectFire, attackMove = optionals____.attackMove, unloads = optionals____.unloads, loadCrates = optionals____.loadCrates, pickupGroundFreight = optionals____.pickupGroundFreight, crateUnloads = optionals____.crateUnloads }
+    { unitId = required____.unitId, path = required____.path, direction = optionals____.direction, ambush = optionals____.ambush, standGround = optionals____.standGround, digIn = optionals____.digIn, sabotage = optionals____.sabotage, indirectFire = optionals____.indirectFire, attackMove = optionals____.attackMove, unloads = optionals____.unloads, loadCrates = optionals____.loadCrates, refineryFuel = optionals____.refineryFuel, pickupGroundFreight = optionals____.pickupGroundFreight, factoryCargo = optionals____.factoryCargo, crateUnloads = optionals____.crateUnloads }
 
 
 type alias UnitOrderInputRequiredFields =
@@ -597,7 +627,9 @@ type alias UnitOrderInputOptionalFields =
     , attackMove : OptionalArgument Bool
     , unloads : OptionalArgument (List UnloadOrderInput)
     , loadCrates : OptionalArgument Int
+    , refineryFuel : OptionalArgument Int
     , pickupGroundFreight : OptionalArgument Api.Enum.ResourceKind.ResourceKind
+    , factoryCargo : OptionalArgument FactoryCargoInput
     , crateUnloads : OptionalArgument (List CrateUnloadInput)
     }
 
@@ -616,7 +648,9 @@ type alias UnitOrderInput =
     , attackMove : OptionalArgument Bool
     , unloads : OptionalArgument (List UnloadOrderInput)
     , loadCrates : OptionalArgument Int
+    , refineryFuel : OptionalArgument Int
     , pickupGroundFreight : OptionalArgument Api.Enum.ResourceKind.ResourceKind
+    , factoryCargo : OptionalArgument FactoryCargoInput
     , crateUnloads : OptionalArgument (List CrateUnloadInput)
     }
 
@@ -626,7 +660,7 @@ type alias UnitOrderInput =
 encodeUnitOrderInput : UnitOrderInput -> Value
 encodeUnitOrderInput input____ =
     Encode.maybeObject
-        [ ( "unitId", Encode.string input____.unitId |> Just ), ( "path", (encodeCoordinateInput |> Encode.list) input____.path |> Just ), ( "direction", Encode.enum Api.Enum.Direction.toString |> Encode.optional input____.direction ), ( "ambush", Encode.bool |> Encode.optional input____.ambush ), ( "standGround", Encode.bool |> Encode.optional input____.standGround ), ( "digIn", Encode.bool |> Encode.optional input____.digIn ), ( "sabotage", Encode.bool |> Encode.optional input____.sabotage ), ( "indirectFire", encodeCoordinateInput |> Encode.optional input____.indirectFire ), ( "attackMove", Encode.bool |> Encode.optional input____.attackMove ), ( "unloads", (encodeUnloadOrderInput |> Encode.list) |> Encode.optional input____.unloads ), ( "loadCrates", Encode.int |> Encode.optional input____.loadCrates ), ( "pickupGroundFreight", Encode.enum Api.Enum.ResourceKind.toString |> Encode.optional input____.pickupGroundFreight ), ( "crateUnloads", (encodeCrateUnloadInput |> Encode.list) |> Encode.optional input____.crateUnloads ) ]
+        [ ( "unitId", Encode.string input____.unitId |> Just ), ( "path", (encodeCoordinateInput |> Encode.list) input____.path |> Just ), ( "direction", Encode.enum Api.Enum.Direction.toString |> Encode.optional input____.direction ), ( "ambush", Encode.bool |> Encode.optional input____.ambush ), ( "standGround", Encode.bool |> Encode.optional input____.standGround ), ( "digIn", Encode.bool |> Encode.optional input____.digIn ), ( "sabotage", Encode.bool |> Encode.optional input____.sabotage ), ( "indirectFire", encodeCoordinateInput |> Encode.optional input____.indirectFire ), ( "attackMove", Encode.bool |> Encode.optional input____.attackMove ), ( "unloads", (encodeUnloadOrderInput |> Encode.list) |> Encode.optional input____.unloads ), ( "loadCrates", Encode.int |> Encode.optional input____.loadCrates ), ( "refineryFuel", Encode.int |> Encode.optional input____.refineryFuel ), ( "pickupGroundFreight", Encode.enum Api.Enum.ResourceKind.toString |> Encode.optional input____.pickupGroundFreight ), ( "factoryCargo", encodeFactoryCargoInput |> Encode.optional input____.factoryCargo ), ( "crateUnloads", (encodeCrateUnloadInput |> Encode.list) |> Encode.optional input____.crateUnloads ) ]
 
 
 buildUnitPlacementInput :

@@ -23,6 +23,7 @@ import Effect as E
         )
 import Game.Assets as Assets
 import Game.LogId exposing (GameLogId)
+import Game.PlaybackAudio as PlaybackAudio exposing (PlaybackAudio)
 import Game.Replay as GameReplay
 import Html.Styled as H
     exposing
@@ -421,39 +422,23 @@ handleRoute shared route =
 withPlaybackAudio : Page -> Page -> ( Page, Eff Msg )
 withPlaybackAudio before after =
     let
-        moving : Page -> List Audio.MovingUnit
-        moving page =
+        sound : Page -> PlaybackAudio
+        sound page =
             case page of
                 Replay _ model ->
-                    GameReplay.movingUnits model
+                    { movement = GameReplay.movingUnits model
+                    , ambience = GameReplay.ambience model
+                    , infantryFire = GameReplay.firingInfantry model
+                    }
 
                 _ ->
-                    []
-
-        ambient : Page -> List Audio.AmbientScene
-        ambient page =
-            case page of
-                Replay _ model ->
-                    GameReplay.ambience model
-
-                _ ->
-                    []
-
-        firing : Page -> List Audio.FiringInfantry
-        firing page =
-            case page of
-                Replay _ model ->
-                    GameReplay.firingInfantry model
-
-                _ ->
-                    []
+                    PlaybackAudio.silent
     in
     ( after
-    , E.batch
-        [ E.audio (Audio.syncMovement { before = moving before, after = moving after })
-        , E.audio (Audio.syncAmbience { before = ambient before, after = ambient after })
-        , E.audio (Audio.syncInfantryFire { before = firing before, after = firing after })
-        ]
+    , PlaybackAudio.sync
+        { before = sound before
+        , after = sound after
+        }
     )
 
 

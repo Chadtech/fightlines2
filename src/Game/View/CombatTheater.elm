@@ -2582,8 +2582,17 @@ buildingBackdropPath theme kind =
         ( _, BuildingKind.Fortress ) ->
             "assets/combat-backdrops-anime-v1/fortress.png"
 
+        ( MapTheme.Snow, BuildingKind.Refinery ) ->
+            "assets/combat-backdrops-anime-v1/snowy-refinery.png"
+
+        ( _, BuildingKind.Refinery ) ->
+            "assets/combat-backdrops-anime-v1/refinery.png"
+
+        ( MapTheme.Snow, BuildingKind.City ) ->
+            "assets/combat-backdrops-anime-v1/snowy-city.png"
+
         ( _, BuildingKind.City ) ->
-            backdropPath theme Terrain.Plain
+            "assets/combat-backdrops-anime-v1/city.png"
 
         ( MapTheme.Snow, _ ) ->
             "assets/combat-backdrops-anime-v1/snowy-depot.png"
@@ -2605,4 +2614,6 @@ imagePaths theme =
         ]
         ++ [ buildingBackdropPath theme BuildingKind.Supply
            , buildingBackdropPath theme BuildingKind.Fortress
+           , buildingBackdropPath theme BuildingKind.Refinery
+           , buildingBackdropPath theme BuildingKind.City
            ]

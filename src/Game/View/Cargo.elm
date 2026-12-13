@@ -1,7 +1,4 @@
-module Game.View.Cargo exposing
-    ( pickupPreview
-    , toHtml
-    )
+module Game.View.Cargo exposing (toHtml)
 
 import Css
 import Css.Global
@@ -14,23 +11,6 @@ import Html.Styled as H exposing (Html)
 import Html.Styled.Attributes as A
 import Style as S
 import View.Aria as Aria
-
-
-{-| Show the available ground load using the same inset freight row as carried cargo.
--}
-pickupPreview : Supply.CargoStock -> Html msg
-pickupPreview stock =
-    H.ul
-        [ Aria.label "freight available for pickup"
-        , A.css
-            [ S.bgNightwood3
-            , S.indentStrong
-            , S.listStyleNone
-            , Css.margin Css.zero
-            , Css.padding Css.zero
-            ]
-        ]
-        [ freightToHtml 1 stock ]
 
 
 toHtml :

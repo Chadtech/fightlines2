@@ -3,8 +3,8 @@ module Game.View.TurnControls exposing
     , Msg(..)
     , SurrenderState(..)
     , headerSubmit
-    , headerSurrender
     , htmlId
+    , menuSurrender
     , panel
     , replayPanel
     , submit
@@ -131,13 +131,14 @@ headerSubmit : Activity -> String -> Html Msg
 headerSubmit activity label =
     submitButton activity label
         |> Button.small
+        |> Button.fullWidth
         |> Button.toHtml
 
 
-headerSurrender : SurrenderState -> Html Msg
-headerSurrender state =
-    surrenderButton Button.danger state
-        |> Button.small
+menuSurrender : msg -> SurrenderState -> Html msg
+menuSurrender onClick state =
+    surrenderButton Button.danger onClick state
+        |> Button.fullWidth
         |> Button.toHtml
 
 
@@ -162,16 +163,17 @@ submit activity label =
 
 
 surrenderButton :
-    (String -> Msg -> Button Msg)
+    (String -> msg -> Button msg)
+    -> msg
     -> SurrenderState
-    -> Button Msg
-surrenderButton availableButton state =
+    -> Button msg
+surrenderButton availableButton onClick state =
     let
-        button : Button Msg
+        button : Button msg
         button =
             case state of
                 SurrenderAvailable ->
-                    availableButton "surrender" SurrenderClicked
+                    availableButton "surrender" onClick
 
                 SurrenderUnavailable ->
                     Button.disabled "surrender"
@@ -186,5 +188,5 @@ surrenderButton availableButton state =
 
 surrender : SurrenderState -> Html Msg
 surrender state =
-    surrenderButton Button.secondary state
+    surrenderButton Button.secondary SurrenderClicked state
         |> Button.toHtml

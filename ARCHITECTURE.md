@@ -32,6 +32,11 @@ for UI decisions, the [map guide](docs/MAPS.md) for map authoring, and the
   URL resolves the started game for existing members. Roster order, map side,
   host permission, and the HTTP-only browser session credential are distinct.
   Authorization and fog follow the viewer's assigned side.
+- The initial `lobby` and `matchMaking` queries can issue an HTTP-only visitor
+  cookie. Both joins require an incoming credential so a retry can recover
+  the same seat, queue visit, or match if the response is lost. Creating or
+  joining confirms the same token in the player cookie, which always wins over
+  a visitor cookie from a delayed anonymous response in another tab.
 - Active state is in memory. The server owns expiration and inactivity.
   Polling leaves activity clocks alone. Matchmaking owns its queue separately,
   with visit tickets, presence leases, and a shared ready deadline. A committed
@@ -55,6 +60,20 @@ for UI decisions, the [map guide](docs/MAPS.md) for map authoring, and the
   positions. Transport follows initial movement. Dismounted infantry act in a
   second movement phase that shares the turn's combat readiness and spent shots.
   Indirect fire follows that phase. Replenishment precedes upkeep and exhaustion.
+- A refinery map has a separate shared fuel reserve for each side. Planning
+  reserves vehicle starting fuel and the exact amount in each refinery load.
+  Validate their combined cost against the opening reserve, including
+  deployments that could be blocked by hidden units. Successful vehicle
+  deployments debit it before movement, refinery truck orders draw
+  from it after combat, and surviving refineries add fuel before automatic
+  replenishment. Nearby friendly vehicles draw from that reserve after depots
+  and freight have refilled them. Expose only the viewer's reserve.
+- If an accepted deployment or factory pickup loses a reserved unit, or a
+  fuel debit fails, skip the affected action and keep resolving the turn.
+  Return typed issues alongside the successful transition. Only live games
+  publish these issues to the server log and private Admin reports, after
+  committing the turn and releasing the game lock. Simulations and archive
+  verification must not publish reports.
 - Game creation and submissions prepare their changes before publishing a
   private archive record. Publish the record before committing live state.
   Failed writes preserve the prior state. Retrying a locked submission

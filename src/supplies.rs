@@ -1,8 +1,10 @@
 //! Finite stock, explicit crate cargo, and automatic end-of-turn replenishment.
 use crate::{
+    factory::{self, FactoryCargo},
     map::Coordinate,
     player_number::PlayerNumber,
-    scenario::{ResourceKind, Scenario, Unit, UnitId, UnitKind},
+    scenario::{Building, BuildingKind, ResourceKind, Scenario, Unit, UnitId, UnitKind},
+    turns::ResolutionIssue,
 };
 use juniper::GraphQLObject;
 use serde::{Deserialize, Serialize};
@@ -92,14 +94,45 @@ pub(crate) enum GroundFreightChange {
     PickedUp(Coordinate),
 }
 
+#[derive(Clone, Debug)]
+pub enum BuildingLoad {
+    Depot(usize),
+    /// The exact reservation survives changes in the order of settlement.
+    Refinery {
+        fuel: i32,
+    },
+    Factory(FactoryCargo),
+}
+
+impl BuildingLoad {
+    fn berths(&self) -> usize {
+        match self {
+            Self::Depot(count) => *count,
+            Self::Refinery { fuel } => {
+                (*fuel as usize).div_ceil(rules().fuel_drum_capacity as usize)
+            }
+            Self::Factory(cargo) => cargo.berths(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub enum SupplyOrder {
     #[default]
     None,
-    LoadCrates(usize),
+    LoadBuilding {
+        position: Coordinate,
+        source: BuildingLoad,
+    },
+    UnloadAndLoadFactory {
+        position: Coordinate,
+        unloads: Vec<CrateUnload>,
+        cargo: FactoryCargo,
+    },
     PickUpGroundFreight {
         position: Coordinate,
         kind: ResourceKind,
+        building: Option<BuildingLoad>,
     },
     UnloadCrates(Vec<CrateUnload>),
     UnloadFuelAndLoadSupplies {
@@ -110,12 +143,70 @@ pub enum SupplyOrder {
 }
 
 impl SupplyOrder {
+    fn required_destination(&self) -> Option<Coordinate> {
+        match self {
+            // A standalone depot order can load from a depot on a shortened route.
+            Self::LoadBuilding {
+                source: BuildingLoad::Depot(_),
+                ..
+            }
+            | Self::None
+            | Self::UnloadCrates(_) => None,
+            Self::LoadBuilding { position, .. }
+            | Self::PickUpGroundFreight { position, .. }
+            | Self::UnloadAndLoadFactory { position, .. }
+            | Self::UnloadFuelAndLoadSupplies { position, .. } => Some(*position),
+        }
+    }
+
+    fn building_load(&self) -> Option<&BuildingLoad> {
+        match self {
+            Self::LoadBuilding { source, .. } => Some(source),
+            Self::PickUpGroundFreight { building, .. } => building.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn load_count(&self) -> usize {
+        if let Self::UnloadFuelAndLoadSupplies { load_crates, .. } = self {
+            return *load_crates;
+        }
+        match self.building_load() {
+            Some(source @ (BuildingLoad::Depot(_) | BuildingLoad::Refinery { .. })) => {
+                source.berths()
+            }
+            _ => 0,
+        }
+    }
+
+    pub(crate) fn refinery_fuel(&self) -> Option<i32> {
+        match self.building_load() {
+            Some(BuildingLoad::Refinery { fuel }) => Some(*fuel),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn factory_cargo(&self) -> Option<&FactoryCargo> {
+        if let Self::UnloadAndLoadFactory { cargo, .. } = self {
+            return Some(cargo);
+        }
+        match self.building_load() {
+            Some(BuildingLoad::Factory(cargo)) => Some(cargo),
+            _ => None,
+        }
+    }
+
     pub fn occupied_berths_after(&self, occupied: usize) -> usize {
         match self {
             Self::None => occupied,
-            Self::LoadCrates(count) => occupied + count,
-            Self::PickUpGroundFreight { .. } => occupied + 1,
+            Self::LoadBuilding { source, .. } => occupied + source.berths(),
+            Self::PickUpGroundFreight { building, .. } => {
+                occupied + 1 + building.as_ref().map_or(0, BuildingLoad::berths)
+            }
             Self::UnloadCrates(unloads) => occupied - unloads.len(),
+            Self::UnloadAndLoadFactory { unloads, cargo, .. } => {
+                occupied - unloads.len() + cargo.berths()
+            }
             Self::UnloadFuelAndLoadSupplies {
                 unloads,
                 load_crates,
@@ -164,12 +255,43 @@ pub fn legal_crate_exit(
             .any(|supply_crate| supply_crate.position == exit)
 }
 
+fn friendly_refinery(building: &Building, player: PlayerNumber) -> bool {
+    building.kind == BuildingKind::Refinery
+        && building.owner == Some(player)
+        && !building.is_destroyed()
+}
+
+pub(crate) fn refinery_fuel_available(
+    scenario: &Scenario,
+    building: &Building,
+    player: PlayerNumber,
+) -> Option<i32> {
+    if friendly_refinery(building, player) {
+        scenario.fuel_reserve(player)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn refinery_fuel_at(
+    scenario: &Scenario,
+    position: Coordinate,
+    player: PlayerNumber,
+) -> Option<i32> {
+    let building = scenario
+        .buildings
+        .iter()
+        .find(|building| building.position == position)?;
+    refinery_fuel_available(scenario, building, player)
+}
+
 /// Competing orders alternate their player priority each turn. Actual positions
 /// and stock decide success; blocked deliveries leave the cargo aboard.
 pub(crate) fn resolve_orders(
     scenario: &mut Scenario,
     orders: &[(UnitId, SupplyOrder)],
     turn_number: i32,
+    issues: &mut Vec<ResolutionIssue>,
 ) -> [Vec<GroundFreightChange>; 2] {
     let mut freight_changes = [Vec::new(), Vec::new()];
     let mut scheduled = orders.to_vec();
@@ -195,23 +317,21 @@ pub(crate) fn resolve_orders(
         let Some(origin) = scenario.units[index].board_position() else {
             continue;
         };
-        let required_depot_resource = match order {
-            SupplyOrder::UnloadFuelAndLoadSupplies { position, .. } => {
-                if origin != position {
-                    continue;
-                }
-                Some(ResourceKind::Supply)
-            }
-            _ => None,
-        };
+        if order
+            .required_destination()
+            .is_some_and(|position| position != origin)
+        {
+            continue;
+        }
         let player = scenario.units[index].player_number();
         let changes = &mut freight_changes[player.index()];
         // Remove from the highest slot first so input slots keep their identity.
         let unloads = match &mut order {
             SupplyOrder::UnloadCrates(unloads)
+            | SupplyOrder::UnloadAndLoadFactory { unloads, .. }
             | SupplyOrder::UnloadFuelAndLoadSupplies { unloads, .. } => unloads.as_mut_slice(),
             SupplyOrder::None
-            | SupplyOrder::LoadCrates(_)
+            | SupplyOrder::LoadBuilding { .. }
             | SupplyOrder::PickUpGroundFreight { .. } => &mut [],
         };
         unloads.sort_by_key(|unload| std::cmp::Reverse(unload.cargo_index));
@@ -234,30 +354,80 @@ pub(crate) fn resolve_orders(
                 });
             }
         }
-        // Only successful passenger and freight exits open berths for loading.
-        let room = (scenario.units[index].cargo_capacity() as usize)
-            .saturating_sub(occupied_berths(scenario, &scenario.units[index]));
+        // A blocked exit can leave fewer berths than planned. Board factory
+        // passengers first, then collect ground freight, then draw building stock.
+        let occupied = occupied_berths(scenario, &scenario.units[index]);
+        let truck = &mut scenario.units[index];
+        let mut room = (truck.cargo_capacity() as usize).saturating_sub(occupied);
+        let factory_cargo = order.factory_cargo();
+        let boarded = if let Some(cargo) = factory_cargo {
+            factory::load_passengers(
+                truck,
+                &scenario.buildings,
+                &mut scenario.factory_units,
+                origin,
+                cargo,
+                room,
+                issues,
+            )
+        } else {
+            Vec::new()
+        };
+        room -= boarded.len();
         // Only collect the requested resource at the actual arrival square.
         // Either player can collect ground freight, and the stock is preserved.
         if room > 0
-            && let SupplyOrder::PickUpGroundFreight { position, kind } = order
-            && origin == position
+            && let SupplyOrder::PickUpGroundFreight { kind, .. } = order
             && let Some(crate_index) = scenario.supply_crates.iter().position(|supply_crate| {
                 supply_crate.position == origin && supply_crate.stock.kind == kind
             })
         {
             let supply_crate = scenario.supply_crates.remove(crate_index);
-            scenario.units[index].supply_cargo.push(supply_crate.stock);
+            truck.supply_cargo.push(supply_crate.stock);
             changes.push(GroundFreightChange::PickedUp(origin));
+            room -= 1;
         }
-        let depot_loads = match order {
-            SupplyOrder::LoadCrates(count)
-            | SupplyOrder::UnloadFuelAndLoadSupplies {
-                load_crates: count, ..
-            } => count,
-            SupplyOrder::None
-            | SupplyOrder::PickUpGroundFreight { .. }
-            | SupplyOrder::UnloadCrates(_) => 0,
+        if let Some(cargo) = factory_cargo {
+            factory::load_crates(
+                truck,
+                &scenario.buildings,
+                &mut scenario.factory_crates,
+                origin,
+                cargo.crates.min(room),
+            );
+            scenario.units.extend(boarded);
+            continue;
+        }
+        if let Some(reserved) = order.refinery_fuel() {
+            if let Some(available) = refinery_fuel_at(scenario, origin, player) {
+                let mut remaining = available.min(reserved);
+                let capacity = rules().fuel_drum_capacity;
+                for _ in 0..room {
+                    let amount = remaining.min(capacity);
+                    if amount <= 0 {
+                        break;
+                    }
+                    if let Err(reason) = scenario.debit_fuel_reserve(player, amount) {
+                        issues.push(ResolutionIssue::RefineryLoadFuel {
+                            unit_id: id,
+                            reason,
+                        });
+                        break;
+                    }
+                    remaining -= amount;
+                    scenario.units[index]
+                        .supply_cargo
+                        .push(CargoStock::new(ResourceKind::Fuel, amount));
+                }
+            }
+            continue;
+        }
+        let (depot_loads, required_depot_resource) = match (&order, order.building_load()) {
+            (SupplyOrder::UnloadFuelAndLoadSupplies { load_crates, .. }, _) => {
+                (*load_crates, Some(ResourceKind::Supply))
+            }
+            (_, Some(BuildingLoad::Depot(count))) => (*count, None),
+            _ => continue,
         };
         for _ in 0..depot_loads.min(room) {
             let Some(depot) = scenario.buildings.iter_mut().find(|depot| {
@@ -282,107 +452,145 @@ pub(crate) fn resolve_orders(
     freight_changes
 }
 
-/// Depots and ground freight serve both players; truck cargo serves its own side.
+/// Depots and ground freight serve both players. Truck cargo and refineries
+/// serve their own side.
 /// Each source delivers directly to units up to their individual capacity.
 pub fn replenish(scenario: &mut Scenario, turn_number: i32) {
-    for index in 0..scenario.buildings.len() {
-        if scenario.buildings[index].is_destroyed() {
+    // Replenishment changes resources only. Resolve passengers' positions
+    // before borrowing the fixed unit slice for all sources.
+    let positions: Vec<_> = scenario
+        .units
+        .iter()
+        .map(|unit| {
+            let carrier_alive = unit.carrier_id().is_none_or(|id| {
+                scenario
+                    .units
+                    .iter()
+                    .any(|carrier| carrier.unit_id() == id && carrier.is_alive())
+            });
+            if !unit.is_alive() || !carrier_alive {
+                return None;
+            }
+            scenario.physical_position(unit)
+        })
+        .collect();
+    let units = scenario.units.as_mut_slice();
+    for building in &mut scenario.buildings {
+        if building.is_destroyed() {
             continue;
         }
-        let Some(kind) = scenario.buildings[index].kind.resource_kind() else {
+        let Some(kind) = building.kind.resource_kind() else {
             continue;
         };
-        let origin = scenario.buildings[index].position;
-        let mut stock = scenario.buildings[index].stock.clone();
         distribute(
-            scenario,
-            origin,
-            &mut stock.current,
+            units,
+            &positions,
+            &[building.position],
+            &mut building.stock.current,
             turn_number,
             kind,
             None,
         );
-        scenario.buildings[index].stock = stock;
     }
-    for index in 0..scenario.supply_crates.len() {
-        let origin = scenario.supply_crates[index].position;
-        let mut stock = scenario.supply_crates[index].stock.clone();
+    for freight in &mut scenario.supply_crates {
         distribute(
-            scenario,
-            origin,
-            &mut stock.current,
+            units,
+            &positions,
+            &[freight.position],
+            &mut freight.stock.current,
             turn_number,
-            stock.kind,
+            freight.stock.kind,
             None,
         );
-        scenario.supply_crates[index].stock = stock;
     }
-    let trucks: Vec<_> = scenario
-        .units
-        .iter()
-        .filter(|unit| unit.is_alive() && unit.kind() == UnitKind::Truck)
-        .map(Unit::unit_id)
-        .collect();
-    for id in trucks {
-        let Some(index) = scenario.units.iter().position(|unit| unit.unit_id() == id) else {
+    for index in 0..units.len() {
+        let truck = &mut units[index];
+        if !truck.is_alive() || truck.kind() != UnitKind::Truck {
+            continue;
+        }
+        let Some(origin) = truck.board_position() else {
             continue;
         };
-        let Some(origin) = scenario.units[index].board_position() else {
-            continue;
-        };
-        let player = scenario.units[index].player_number();
-        for slot in 0..scenario.units[index].supply_cargo.len() {
-            let mut stock = scenario.units[index].supply_cargo[slot].clone();
+        let player = truck.player_number();
+        // The truck can also receive resources from its own cargo.
+        let mut cargo = std::mem::take(&mut truck.supply_cargo);
+        for stock in &mut cargo {
             distribute(
-                scenario,
-                origin,
+                units,
+                &positions,
+                &[origin],
                 &mut stock.current,
                 turn_number,
                 stock.kind,
                 Some(player),
             );
-            scenario.units[index].supply_cargo[slot] = stock;
         }
-        scenario.units[index]
-            .supply_cargo
-            .retain(|stock| stock.current > 0);
+        cargo.retain(|stock| stock.current > 0);
+        units[index].supply_cargo = cargo;
     }
     scenario
         .supply_crates
         .retain(|supply_crate| supply_crate.stock.current > 0);
+    replenish_from_refineries(scenario, &positions, turn_number);
+}
+
+fn replenish_from_refineries(
+    scenario: &mut Scenario,
+    positions: &[Option<Coordinate>],
+    turn_number: i32,
+) {
+    for player in PlayerNumber::ALL {
+        let origins: Vec<_> = scenario
+            .buildings
+            .iter()
+            .filter(|building| friendly_refinery(building, player))
+            .map(|building| building.position)
+            .collect();
+        let Some((units, reserve)) = scenario.refueling_parts(player) else {
+            return;
+        };
+        if origins.is_empty() || *reserve <= 0 {
+            continue;
+        }
+
+        // Rotate priority among all vehicles drawing from the same reserve.
+        distribute(
+            units,
+            positions,
+            &origins,
+            reserve,
+            turn_number,
+            ResourceKind::Fuel,
+            Some(player),
+        );
+    }
 }
 
 fn distribute(
-    scenario: &mut Scenario,
-    origin: Coordinate,
+    units: &mut [Unit],
+    positions: &[Option<Coordinate>],
+    origins: &[Coordinate],
     stock: &mut i32,
     turn_number: i32,
     kind: ResourceKind,
     recipient_player: Option<PlayerNumber>,
 ) {
-    let mut recipients: Vec<_> = scenario
-        .units
-        .iter()
-        .filter(|unit| {
-            unit.is_alive()
-                && recipient_player.is_none_or(|player| unit.player_number() == player)
+    let mut recipients: Vec<_> = units
+        .iter_mut()
+        .zip(positions)
+        .filter(|(unit, position)| {
+            recipient_player.is_none_or(|player| unit.player_number() == player)
                 && match kind {
                     ResourceKind::Supply => true,
                     ResourceKind::Fuel => unit.fuel().is_some(),
                 }
-                && unit.carrier_id().is_none_or(|id| {
-                    scenario
-                        .units
-                        .iter()
-                        .any(|carrier| carrier.unit_id() == id && carrier.is_alive())
+                && position.is_some_and(|location| {
+                    origins.iter().any(|origin| adjacent(*origin, location))
                 })
-                && scenario
-                    .physical_position(unit)
-                    .is_some_and(|position| adjacent(origin, position))
         })
-        .map(Unit::unit_id)
+        .map(|(unit, _)| unit)
         .collect();
-    recipients.sort();
+    recipients.sort_by_key(|unit| unit.unit_id());
     if !recipients.is_empty() {
         let offset = (turn_number.max(1) as usize - 1) % recipients.len();
         // Deterministic fairness: rotate first access to scarce stock each turn.
@@ -390,13 +598,10 @@ fn distribute(
     }
     while *stock > 0 {
         let mut delivered = false;
-        for id in &recipients {
+        for unit in &mut recipients {
             if *stock == 0 {
                 break;
             }
-            let Some(unit) = scenario.units.iter_mut().find(|unit| unit.unit_id() == *id) else {
-                continue;
-            };
             let needs_resource = match kind {
                 ResourceKind::Supply => unit.supplies().current() < unit.supplies().maximum(),
                 ResourceKind::Fuel => unit.fuel().is_some_and(|fuel| fuel.current < fuel.maximum),
@@ -417,6 +622,18 @@ fn distribute(
 }
 
 #[cfg(test)]
+pub(crate) fn resolve_without_issues(
+    scenario: &mut Scenario,
+    orders: &[(UnitId, SupplyOrder)],
+    turn_number: i32,
+) -> [Vec<GroundFreightChange>; 2] {
+    let mut issues = Vec::new();
+    let changes = resolve_orders(scenario, orders, turn_number, &mut issues);
+    assert!(issues.is_empty(), "{issues:?}");
+    changes
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
@@ -425,6 +642,137 @@ mod tests {
         scenario::{Building, BuildingKind, ResourceKind},
         test_support::{FixtureValue, TestResult},
     };
+
+    #[test]
+    fn refinery_loads_share_fuel_only_at_the_planned_intact_friendly_square() -> TestResult<()> {
+        let definition = MapDefinition::parse(
+            r#"{
+                "width": 4, "height": 3, "theme": "GreenForest", "features": [],
+                "depots": [
+                    {"position": {"x": 0, "y": 1}, "kind": "Refinery", "owner": "Player1"},
+                    {"position": {"x": 1, "y": 1}, "kind": "Refinery", "owner": "Player1"},
+                    {"position": {"x": 2, "y": 1}, "kind": "Refinery", "owner": "Player2"}
+                ],
+                "units": [
+                    {"id": 1, "position": {"x": 0, "y": 1}, "playerNumber": "Player1", "kind": "Truck"},
+                    {"id": 2, "position": {"x": 1, "y": 1}, "playerNumber": "Player1", "kind": "Truck"},
+                    {"id": 3, "position": {"x": 2, "y": 1}, "playerNumber": "Player1", "kind": "Truck"}
+                ]
+            }"#,
+        )
+        .fixture()?;
+        let mut board = definition.scenario().fixture()?;
+        let first_refinery = Coordinate::new(0, 1);
+        let second_refinery = Coordinate::new(1, 1);
+        let enemy_refinery = Coordinate::new(2, 1);
+        let red = PlayerNumber::Player1;
+        let blue = PlayerNumber::Player2;
+        let load = |position| SupplyOrder::LoadBuilding {
+            position,
+            source: BuildingLoad::Refinery { fuel: 1024 },
+        };
+        let first = UnitId::parse("1").fixture()?;
+        let second = UnitId::parse("2").fixture()?;
+        let third = UnitId::parse("3").fixture()?;
+
+        resolve_without_issues(
+            &mut board,
+            &[
+                (first, load(second_refinery)),
+                (third, load(enemy_refinery)),
+            ],
+            1,
+        );
+        assert!(
+            board
+                .units
+                .iter()
+                .all(|truck| truck.supply_cargo.is_empty())
+        );
+        assert_eq!(board.fuel_reserve(red), Some(1024));
+        assert_eq!(board.fuel_reserve(blue), Some(512));
+
+        resolve_without_issues(
+            &mut board,
+            &[
+                (second, load(second_refinery)),
+                (first, load(first_refinery)),
+            ],
+            1,
+        );
+        assert_eq!(
+            board.units.first().fixture()?.supply_cargo,
+            vec![CargoStock::new(ResourceKind::Fuel, 1024)]
+        );
+        assert!(board.units.get(1).fixture()?.supply_cargo.is_empty());
+        assert_eq!(board.fuel_reserve(red), Some(0));
+
+        board.buildings.get_mut(1).fixture()?.sabotage();
+        board.collect_refinery_income();
+        assert_eq!(board.fuel_reserve(red), Some(256));
+        assert_eq!(board.fuel_reserve(blue), Some(768));
+        resolve_without_issues(&mut board, &[(second, load(second_refinery))], 2);
+        assert_eq!(board.fuel_reserve(red), Some(256));
+        assert!(board.units.get(1).fixture()?.supply_cargo.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn nearby_vehicles_share_only_their_own_intact_refineries() -> TestResult<()> {
+        let definition = MapDefinition::parse(
+            r#"{
+                "width": 7, "height": 4, "theme": "GreenForest", "features": [],
+                "depots": [
+                    {"position": {"x": 1, "y": 1}, "kind": "Refinery", "owner": "Player1"},
+                    {"position": {"x": 2, "y": 2}, "kind": "Refinery", "owner": "Player1"},
+                    {"position": {"x": 6, "y": 0}, "kind": "Refinery", "owner": "Player2"},
+                    {"position": {"x": 6, "y": 3}, "kind": "Refinery", "owner": "Player1"}
+                ],
+                "units": [
+                    {"id": 1, "position": {"x": 1, "y": 1}, "playerNumber": "Player1", "kind": "Truck"},
+                    {"id": 2, "position": {"x": 2, "y": 1}, "playerNumber": "Player1", "kind": "Tank", "direction": "East"},
+                    {"id": 3, "position": {"x": 3, "y": 2}, "playerNumber": "Player1", "kind": "Tank", "direction": "East"},
+                    {"id": 4, "position": {"x": 0, "y": 0}, "playerNumber": "Player1", "kind": "Truck"},
+                    {"id": 5, "position": {"x": 6, "y": 2}, "playerNumber": "Player1", "kind": "Truck"},
+                    {"id": 6, "position": {"x": 1, "y": 0}, "playerNumber": "Player2", "kind": "Truck"},
+                    {"id": 7, "position": {"x": 6, "y": 1}, "playerNumber": "Player2", "kind": "Truck"}
+                ]
+            }"#,
+        )
+        .fixture()?;
+        let mut board = definition.scenario().fixture()?;
+        let red = PlayerNumber::Player1;
+        let blue = PlayerNumber::Player2;
+        board.buildings.last_mut().fixture()?.sabotage();
+        let reserve = board.fuel_reserve(red).fixture()?;
+        board.debit_fuel_reserve(red, reserve - 4)?;
+        for unit in &mut board.units {
+            unit.set_fuel_for_test(0);
+        }
+        let blue_truck = board.units.last_mut().fixture()?;
+        blue_truck.set_fuel_for_test(500);
+        blue_truck
+            .supply_cargo
+            .push(CargoStock::new(ResourceKind::Fuel, 5));
+
+        // Distribution priority depends on unit IDs even on an unsorted board.
+        board.units.rotate_left(1);
+        replenish(&mut board, 2);
+        board.units.rotate_right(1);
+
+        // Unit 2 is in range of both red refineries and comes first on turn 2.
+        let fuel_levels = board
+            .units
+            .iter()
+            .map(|unit| Ok(unit.fuel().fixture()?.current))
+            .collect::<TestResult<Vec<_>>>()?;
+        assert_eq!(fuel_levels, [1, 2, 1, 0, 0, 0, 512]);
+        assert_eq!(board.fuel_reserve(red), Some(0));
+        // The truck drew five fuel from its own drum and seven from the reserve.
+        assert!(board.units.last().fixture()?.supply_cargo.is_empty());
+        assert_eq!(board.fuel_reserve(blue), Some(505));
+        Ok(())
+    }
 
     #[test]
     fn fortresses_do_not_replenish_either_side_or_vehicle_resource() -> TestResult<()> {
@@ -494,7 +842,11 @@ mod tests {
             stock_visible: true,
             damage: 0,
         });
-        resolve_orders(&mut board, &[(truck_id, SupplyOrder::LoadCrates(2))], 1);
+        let load = SupplyOrder::LoadBuilding {
+            position: Coordinate::new(2, 1),
+            source: BuildingLoad::Depot(2),
+        };
+        resolve_without_issues(&mut board, &[(truck_id, load)], 1);
         assert_eq!(board.buildings.first().fixture()?.stock.current, 0);
         assert_eq!(
             board.units.first().fixture()?.supply_cargo,
@@ -503,7 +855,7 @@ mod tests {
                 CargoStock::new(ResourceKind::Fuel, 24)
             ]
         );
-        resolve_orders(
+        resolve_without_issues(
             &mut board,
             &[(
                 truck_id,
@@ -523,11 +875,12 @@ mod tests {
             .first_mut()
             .fixture()?
             .move_to(Coordinate::new(3, 1));
-        resolve_orders(
+        resolve_without_issues(
             &mut board,
             &[(
                 truck_id,
                 SupplyOrder::PickUpGroundFreight {
+                    building: None,
                     position: Coordinate::new(3, 1),
                     kind: ResourceKind::Fuel,
                 },
@@ -578,7 +931,7 @@ mod tests {
             position: Coordinate::new(2, 1),
             stock: CargoStock::new(ResourceKind::Fuel, 12),
         });
-        resolve_orders(&mut board, &[(truck_id, SupplyOrder::None)], 1);
+        resolve_without_issues(&mut board, &[(truck_id, SupplyOrder::None)], 1);
         assert_eq!(board.supply_crates.len(), 1);
         assert_eq!(
             occupied_berths(
@@ -995,12 +1348,16 @@ mod tests {
             stock_visible: true,
             damage: 0,
         });
-        resolve_orders(&mut board, &[(truck_id, SupplyOrder::LoadCrates(2))], 1);
+        let load = SupplyOrder::LoadBuilding {
+            position: Coordinate::new(2, 1),
+            source: BuildingLoad::Depot(2),
+        };
+        resolve_without_issues(&mut board, &[(truck_id, load)], 1);
         assert_eq!(board.buildings.get_mut(0).fixture()?.stock.current, 0);
         let truck = board.units.iter().find(|unit| unit.id() == "4").fixture()?;
         assert_eq!(occupied_berths(&board, truck), 2);
         assert_eq!(truck.supply_cargo.first().fixture()?.current, 20);
-        resolve_orders(
+        resolve_without_issues(
             &mut board,
             &[(
                 truck_id,
@@ -1040,11 +1397,12 @@ mod tests {
                 position,
                 stock: CargoStock::supply(23),
             });
-            let changes = resolve_orders(
+            let changes = resolve_without_issues(
                 &mut board,
                 &[(
                     id,
                     SupplyOrder::PickUpGroundFreight {
+                        building: None,
                         position,
                         kind: ResourceKind::Supply,
                     },
@@ -1078,10 +1436,12 @@ mod tests {
             for action in [
                 SupplyOrder::None,
                 SupplyOrder::PickUpGroundFreight {
+                    building: None,
                     position: Coordinate::new(3, 1),
                     kind,
                 },
                 SupplyOrder::PickUpGroundFreight {
+                    building: None,
                     position: Coordinate::new(2, 1),
                     kind: match kind {
                         ResourceKind::Supply => ResourceKind::Fuel,
@@ -1096,11 +1456,36 @@ mod tests {
                     position: Coordinate::new(2, 1),
                     stock: CargoStock::new(kind, 23),
                 });
-                resolve_orders(&mut board, &[(id, action)], 1);
+                resolve_without_issues(&mut board, &[(id, action)], 1);
                 assert_eq!(board.supply_crates.len(), 1);
                 assert!(board.units.first().fixture()?.supply_cargo.is_empty());
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn mixed_pickup_skips_both_sources_when_stopped_on_another_depot() -> TestResult {
+        let mut board = board()?;
+        board.units.retain(|unit| unit.id() == "4");
+        let truck = board.units.first().fixture()?;
+        let origin = truck.board_position().fixture()?;
+        let id = truck.unit_id();
+        board
+            .buildings
+            .push(Building::new(BuildingKind::Supply, origin, None));
+        board.supply_crates.push(GroundSupplyCrate {
+            position: origin,
+            stock: CargoStock::supply(23),
+        });
+        let pickup = SupplyOrder::PickUpGroundFreight {
+            position: Coordinate::new(4, 1),
+            kind: ResourceKind::Supply,
+            building: Some(BuildingLoad::Depot(1)),
+        };
+        let before = board.clone();
+        resolve_without_issues(&mut board, &[(id, pickup)], 1);
+        assert_eq!(board, before);
         Ok(())
     }
 
@@ -1121,7 +1506,7 @@ mod tests {
             stock_visible: true,
             damage: 0,
         });
-        resolve_orders(
+        resolve_without_issues(
             &mut board,
             &[(
                 id,
@@ -1157,11 +1542,12 @@ mod tests {
             position,
             stock: CargoStock::supply(23),
         });
-        resolve_orders(
+        resolve_without_issues(
             &mut board,
             &[(
                 id,
                 SupplyOrder::PickUpGroundFreight {
+                    building: None,
                     position,
                     kind: ResourceKind::Supply,
                 },
@@ -1185,7 +1571,11 @@ mod tests {
             stock_visible: true,
             damage: 0,
         });
-        resolve_orders(&mut board, &[(id, SupplyOrder::LoadCrates(1))], 1);
+        let load = SupplyOrder::LoadBuilding {
+            position,
+            source: BuildingLoad::Depot(1),
+        };
+        resolve_without_issues(&mut board, &[(id, load)], 1);
         assert!(
             board
                 .units
@@ -1222,7 +1612,7 @@ mod tests {
             .find(|unit| unit.id() == "9")
             .fixture()?
             .move_to(Coordinate::new(1, 1));
-        resolve_orders(
+        resolve_without_issues(
             &mut board,
             &[(
                 truck_id,

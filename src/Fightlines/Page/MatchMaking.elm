@@ -10,7 +10,6 @@ module Fightlines.Page.MatchMaking exposing
     , load
     , loadFailedView
     , loadingView
-    , prepareVisit
     , setShared
     , subscriptions
     , track
@@ -35,9 +34,9 @@ import EditableMap exposing (NamedMap)
 import Effect as E exposing (Eff)
 import Fightlines.GameOrigin as GameOrigin
 import Fightlines.MatchMaking.Room as Room
-import Fightlines.MatchMaking.VisitId as VisitId exposing (VisitId)
 import Fightlines.Route as Route
 import Fightlines.UserName as UserName
+import Fightlines.VisitId as VisitId exposing (VisitId)
 import Game.MapId as MapId
 import Game.View.MapPreview as MapPreview
 import Graphql.Http
@@ -157,15 +156,6 @@ type Msg
 ----------------------------------------------------------------
 -- INIT --
 ----------------------------------------------------------------
-
-
-prepareVisit : Shared.Model -> ( VisitId, Shared.Model )
-prepareVisit shared =
-    let
-        ( id, seed ) =
-            Random.step VisitId.generator shared.seed
-    in
-    ( id, Shared.setSeed seed shared )
 
 
 init : VisitId -> Shared.Model -> Flags -> ( Model, Eff Msg )

@@ -7,6 +7,7 @@ import Api.Enum.Entrenchment as Entrenchment
 import Api.Enum.InactivityRenewalReason as RenewalReason
 import Api.Enum.MapTheme as MapTheme
 import Api.Enum.PlayerNumber as PlayerNumber
+import Api.Enum.ResourceKind as ResourceKind
 import Api.Enum.SpriteFacing as SpriteFacing
 import Api.Enum.UnitKind as Kind
 import Api.Scalar exposing (MapId(..))
@@ -17,8 +18,11 @@ import Fightlines.GameChat as GameChat
 import Fightlines.GameOrigin as GameOrigin
 import Fightlines.Page.GamePage as GamePage
 import Fightlines.Route as Route
+import Fightlines.View.FactoryDialog as FactoryDialog
+import Fightlines.View.GameMenu as GameMenu
 import Fightlines.View.MobileBattlefield as MobileBattlefield
 import Fightlines.View.OrderMenu as OrderMenu
+import Fightlines.View.TurnIntroduction as TurnIntroduction
 import Game.BattlefieldNavigation as BattlefieldNavigation
 import Game.BattlefieldSnapshot
     exposing
@@ -26,13 +30,15 @@ import Game.BattlefieldSnapshot
         )
 import Game.Building exposing (Building)
 import Game.Camera as Camera
+import Game.CargoChoice as CargoChoice
 import Game.Coordinate exposing (Coordinate)
 import Game.CurrentTurn as CurrentTurn
 import Game.Dollars as Dollars
 import Game.Factory as Factory
 import Game.Factory.Plan as Plan
 import Game.Factory.QueuedUnit exposing (QueuedUnit)
-import Game.Finances as Finances
+import Game.Finances exposing (Finances)
+import Game.FuelReserve exposing (FuelReserve)
 import Game.Inactivity as Inactivity
 import Game.Map as Map
 import Game.Matchup as Matchup
@@ -40,6 +46,7 @@ import Game.Movement as Movement
 import Game.OrderPlanning as OrderPlanning
 import Game.Outcome as GameOutcome
 import Game.PlannedOrder as PlannedOrder exposing (PlannedOrder)
+import Game.PlaybackPresentation as PlaybackPresentation
 import Game.Purse as Purse
 import Game.Selection exposing (Selection(..), UnitInteraction(..))
 import Game.Terrain as Terrain
@@ -148,10 +155,18 @@ checks lobbyId friendlyId enemyId shared =
                 { inactivity = Inactivity.Disabled
                 , finances =
                     { balance = Purse.fromDollars (Dollars.fromInt 0)
-                    , incomePerCity = Dollars.fromInt 250
+                    , estimatedIncome = Nothing
                     }
+                , fuelReserve = { balance = 0, incomePerTurn = Nothing }
                 , factory =
-                    { stock = { buildTurns = 2, catalog = [], units = [] }
+                    { stock =
+                        { buildTurns = 2
+                        , productionSlots = 4
+                        , catalog = []
+                        , units = []
+                        , cratePrice = Dollars.fromInt 512
+                        , crateStock = []
+                        }
                     , submitted = Plan.empty
                     }
                 , battlefield =
@@ -477,7 +492,15 @@ checks lobbyId friendlyId enemyId shared =
 
         surrenderRequested : GamePage.Model
         surrenderRequested =
-            step (GamePage.TurnControlsMsg TurnControls.SurrenderClicked) ready
+            ready
+                |> step (GamePage.GameMenuMsg GameMenu.OpenClicked)
+                |> step (GamePage.GameMenuMsg GameMenu.SurrenderClicked)
+
+        surrenderCanceled : GamePage.Model
+        surrenderCanceled =
+            step
+                (GamePage.GameMenuMsg GameMenu.ResignationCanceled)
+                surrenderRequested
 
         saved : GamePage.Model
         saved =
@@ -490,6 +513,72 @@ checks lobbyId friendlyId enemyId shared =
         savedThenClosed : GamePage.Model
         savedThenClosed =
             step GamePage.InspectorCloseClicked saved
+
+        fullDrum : PlannedOrder.BuildingLoad
+        fullDrum =
+            PlannedOrder.LoadingRefineryFuel
+                { drums = 1
+                , fuel = ready.supplyRules.fuelDrumCapacity
+                }
+
+        refineryPickup :
+            Int
+            -> List Coordinate
+            -> Maybe PlannedOrder.SupplyHandling
+        refineryPickup balance visibleTiles =
+            let
+                truck : Unit
+                truck =
+                    unit friendlyId PlayerNumber.Player1 0
+
+                position : Coordinate
+                position =
+                    { x = 0, y = 0 }
+
+                refinery : Building
+                refinery =
+                    { position = position
+                    , kind = BuildingKind.Refinery
+                    , owner = Just PlayerNumber.Player1
+                    , hp = { current = 3, maximum = 3 }
+                    , stock = Nothing
+                    }
+
+                after : GamePage.Model
+                after =
+                    { ready
+                        | buildings = [ refinery ]
+                        , fuelReserve = { balance = balance, incomePerTurn = Just 10 }
+                        , visibleTiles = visibleTiles
+                        , supplyCrates =
+                            [ { position = position
+                              , stock =
+                                    { kind = ResourceKind.Supply
+                                    , current = 5
+                                    , maximum = 10
+                                    }
+                              }
+                            ]
+                    }
+                        |> GamePage.setUnits
+                            [ { truck | kind = Kind.Truck, cargoCapacity = 2 } ]
+                        |> select friendlyId
+                        |> step holdPositionPick
+                        |> step (GamePage.CargoChoiceToggled CargoChoice.GroundLoad True)
+                        |> step (GamePage.CargoChoiceToggled (CargoChoice.StockLoad 1) True)
+                        |> step GamePage.CargoPickupConfirmed
+            in
+            case TurnLifecycle.orders after.currentTurn.phase of
+                [ { action } ] ->
+                    case action of
+                        PlannedOrder.SupplyTransfer plan ->
+                            Just plan.handling
+
+                        _ ->
+                            Nothing
+
+                _ ->
+                    Nothing
 
         dismountShortcutCenters : Bool
         dismountShortcutCenters =
@@ -675,6 +764,129 @@ checks lobbyId friendlyId enemyId shared =
         advancedWithReports =
             step (GamePage.PollResponseReceived (Ok resolvedFlags.snapshot)) distinctFailure
 
+        playbackKeepsOpeningResources : Bool
+        playbackKeepsOpeningResources =
+            let
+                { snapshot } =
+                    resolvedFlags
+
+                opening : Turn.OpeningResources
+                opening =
+                    { finances =
+                        { balance = Purse.fromDollars (Dollars.fromInt 3072)
+                        , estimatedIncome = Just (Dollars.fromInt 1536)
+                        }
+                    , fuelReserve =
+                        { balance = 1024
+                        , incomePerTurn = Just 512
+                        }
+                    }
+
+                settledFinances : Finances
+                settledFinances =
+                    { balance = Purse.fromDollars (Dollars.fromInt 4096)
+                    , estimatedIncome = Just (Dollars.fromInt 1024)
+                    }
+
+                settledReserve : FuelReserve
+                settledReserve =
+                    { balance = 0
+                    , incomePerTurn = Just 0
+                    }
+
+                turn : Turn.Snapshot
+                turn =
+                    snapshot.turn
+
+                resolution : Turn.Resolution
+                resolution =
+                    { number = 1
+                    , events = []
+                    , report =
+                        Just
+                            { unitsLost = 0
+                            , enemyUnitsDestroyed = 0
+                            , damageInflicted = 0
+                            , suppliesConsumed = 0
+                            , incomeEarned = Just (Dollars.fromInt 1024)
+                            , openingResources = Just opening
+                            }
+                    }
+
+                resourceFlags : GamePage.Flags
+                resourceFlags =
+                    { resolvedFlags
+                        | snapshot =
+                            { snapshot
+                                | turn =
+                                    { turn | resolution = Just resolution }
+                                , finances = settledFinances
+                                , fuelReserve = settledReserve
+                                , playbackFrames = [ playbackFrame, playbackFrame ]
+                            }
+                    }
+
+                receiveTurn : GamePage.Model -> GamePage.Model
+                receiveTurn =
+                    resourceFlags.snapshot
+                        |> Ok
+                        |> GamePage.PollResponseReceived
+                        |> step
+
+                polledAgain : GamePage.Model
+                polledAgain =
+                    ready
+                        |> receiveTurn
+                        |> step (GamePage.PollResponseReceived (Ok flags.snapshot))
+                        |> receiveTurn
+
+                refreshed : GamePage.Model
+                refreshed =
+                    GamePage.init
+                        shared
+                        GameOrigin.DirectEntry
+                        resourceFlags
+                        |> Tuple.first
+                        |> step GamePage.WelcomeBriefingDismissed
+
+                replaying : GamePage.Model
+                replaying =
+                    step
+                        (GamePage.TurnIntroductionMsg
+                            TurnIntroduction.ReplayClicked
+                        )
+                        refreshed
+
+                finished : GamePage.Model
+                finished =
+                    replaying
+                        |> step
+                            (PlaybackPresentation.FrameElapsed 1000
+                                |> CurrentTurn.GotPlaybackPresentationMsg
+                                |> GamePage.CurrentTurnMsg
+                            )
+
+                keepsSettled : GamePage.Model -> Bool
+                keepsSettled model =
+                    (model.finances == settledFinances)
+                        && (model.fuelReserve == settledReserve)
+
+                duringPlayback : GamePage.Model -> Bool
+                duringPlayback model =
+                    keepsSettled model
+                        && (CurrentTurn.playbackResources model.currentTurn == Just opening)
+
+                onIntroduction : GamePage.Model -> Bool
+                onIntroduction model =
+                    keepsSettled model
+                        && CurrentTurn.introductionPending model.currentTurn
+                        && (CurrentTurn.playbackResources model.currentTurn == Nothing)
+            in
+            duringPlayback polledAgain
+                && onIntroduction refreshed
+                && duringPlayback replaying
+                && onIntroduction finished
+
         resigned : GamePage.Model
         resigned =
             let
@@ -747,10 +959,35 @@ checks lobbyId friendlyId enemyId shared =
                     False
     in
     List.concat
-        [ cityIncomeChecks initial.finances
+        [ factoryPurchaseChecks step ready
         , factoryRevocationChecks step savedThenClosed
-        , factoryRouteRetractionChecks step ready
+        , factoryDeploymentChecks step ready
         , factorySubmissionResponseChecks step savedThenClosed resolvedFlags
+        , expect "the refinery picker confirms both a visible ground crate and a reserve drum"
+            (refineryPickup 20 [ { x = 0, y = 0 } ]
+                == Just
+                    (PlannedOrder.PickingUpGroundFreight
+                        ResourceKind.Supply
+                        (Just fullDrum)
+                    )
+            )
+        , expect "a remembered crate cannot join a refinery load"
+            (refineryPickup 20 [] == Just (PlannedOrder.Loading fullDrum))
+        , expect "a partially filled drum reserves exactly the available fuel"
+            (refineryPickup 6 []
+                == Just
+                    (PlannedOrder.Loading
+                        (PlannedOrder.LoadingRefineryFuel
+                            { drums = 1
+                            , fuel = 6
+                            }
+                        )
+                    )
+            )
+        , expect "a truck can still collect visible freight when the reserve is empty"
+            (refineryPickup 0 [ { x = 0, y = 0 } ]
+                == Just (PlannedOrder.PickingUpGroundFreight ResourceKind.Supply Nothing)
+            )
         , expect "an order pick from the previous menu cannot order the newly selected unit"
             ((TurnLifecycle.planning differentUnitSelected.currentTurn.phase
                 |> Maybe.andThen OrderPlanning.orderMenuUnitId
@@ -879,9 +1116,13 @@ checks lobbyId friendlyId enemyId shared =
             )
         , expect "resignation needs no new playback frames"
             ((resigned.currentTurn.outcome /= Nothing) && List.isEmpty resigned.shared.errors.errors)
-        , expect "surrender opens confirmation without changing the turn"
-            ((GamePage.dialog surrenderRequested /= Nothing)
+        , expect "only playback uses opening balances and forecasts after polling or refreshing"
+            playbackKeepsOpeningResources
+        , expect "mobile surrender confirms and cancels back to the menu without changing the turn"
+            ((Maybe.map Dialog.htmlId (GamePage.dialog surrenderRequested) == Just GameMenu.resignationDialogHtmlId)
                 && (surrenderRequested.currentTurn == ready.currentTurn)
+                && (Maybe.map Dialog.htmlId (GamePage.dialog surrenderCanceled) == Just GameMenu.dialogHtmlId)
+                && (surrenderCanceled.currentTurn == ready.currentTurn)
             )
         , expect "closing the rail preserves saved orders"
             (not (List.isEmpty (TurnLifecycle.orders saved.currentTurn.phase))
@@ -935,7 +1176,7 @@ factorySubmissionResponseChecks step planningFirst ({ snapshot } as flags) =
         plan =
             Plan.addPurchase
                 { factory = { x = 2, y = 2 }
-                , kind = Kind.Truck
+                , product = Plan.UnitProduct Kind.Truck
                 }
                 Plan.empty
 
@@ -1029,6 +1270,99 @@ waitingPlan model =
             Nothing
 
 
+factoryPurchaseChecks :
+    (GamePage.Msg -> GamePage.Model -> GamePage.Model)
+    -> GamePage.Model
+    -> List String
+factoryPurchaseChecks step model =
+    let
+        factory : Coordinate
+        factory =
+            { x = 2, y = 2 }
+
+        building : Building
+        building =
+            { kind = BuildingKind.Factory
+            , owner = Just PlayerNumber.Player1
+            , position = factory
+            , stock = Nothing
+            , hp = { current = 3, maximum = 3 }
+            }
+
+        stock : Factory.Snapshot
+        stock =
+            model.factory
+
+        buy : Plan.Product -> GamePage.Model -> GamePage.Model
+        buy product =
+            step (GamePage.FactoryMsg (FactoryDialog.BuyClicked product))
+
+        infantry : Plan.Product
+        infantry =
+            Plan.UnitProduct Kind.Infantry
+
+        purchases : GamePage.Model -> List Plan.Product
+        purchases state =
+            TurnLifecycle.draftFactoryPlan state.currentTurn.phase
+                |> Plan.purchases
+                |> List.map .product
+    in
+    case ( UnitId.parse "building", UnitId.parse "ready" ) of
+        ( Ok buildingId, Ok readyId ) ->
+            let
+                queue : Factory.Snapshot
+                queue =
+                    { stock
+                        | productionSlots = 2
+                        , catalog =
+                            [ { kind = Kind.Infantry
+                              , cost = Dollars.fromInt 1024
+                              }
+                            ]
+                        , units =
+                            [ QueuedUnit buildingId factory Kind.Truck 1
+                            , QueuedUnit readyId factory Kind.Infantry 0
+                            ]
+                    }
+
+                full : GamePage.Model
+                full =
+                    { model
+                        | buildings = [ building ]
+                        , factory = queue
+                        , finances =
+                            { balance = Purse.fromDollars (Dollars.fromInt 8192)
+                            , estimatedIncome = Nothing
+                            }
+                    }
+                        |> step
+                            (GamePage.BattlefieldMsg
+                                (Battlefield.ClickedDepot factory { detail = 1 })
+                            )
+                        |> buy infantry
+                        |> buy infantry
+                        |> buy Plan.SupplyCrate
+
+                reordered : GamePage.Model
+                reordered =
+                    full
+                        |> step
+                            (GamePage.FactoryMsg
+                                (FactoryDialog.RevokePurchaseClicked 0)
+                            )
+                        |> buy infantry
+            in
+            List.concat
+                [ expect "only unfinished units and draft units use the server's slots"
+                    (purchases full == [ infantry, Plan.SupplyCrate ])
+                , expect "revoking a unit frees a slot immediately"
+                    (purchases reordered == [ Plan.SupplyCrate, infantry ])
+                ]
+
+        _ ->
+            [ "invalid factory purchase fixture identifiers" ]
+
+
 factoryRevocationChecks :
     (GamePage.Msg -> GamePage.Model -> GamePage.Model)
     -> GamePage.Model
@@ -1059,6 +1393,9 @@ factoryRevocationChecks step model =
                 queue : Factory.Snapshot
                 queue =
                     { buildTurns = 2
+                    , productionSlots = 4
+                    , cratePrice = Dollars.fromInt 512
+                    , crateStock = []
                     , catalog = []
                     , units =
                         [ { id = factoryUnitId
@@ -1126,11 +1463,11 @@ factoryRevocationChecks step model =
             [ "invalid factory unit fixture identifier" ]
 
 
-factoryRouteRetractionChecks :
+factoryDeploymentChecks :
     (GamePage.Msg -> GamePage.Model -> GamePage.Model)
     -> GamePage.Model
     -> List String
-factoryRouteRetractionChecks step model =
+factoryDeploymentChecks step model =
     case UnitId.parse "factory-route-unit" of
         Ok id ->
             let
@@ -1166,13 +1503,10 @@ factoryRouteRetractionChecks step model =
                 placement : Maybe OrderPlanning.Model
                 placement =
                     OrderPlanning.startFactoryDeployment
-                        { map = model.map
-                        , rules = model.movementRules
-                        , ownPlayer = PlayerNumber.Player1
-                        , units = model.units
-                        , orders = []
-                        , deployments = []
-                        }
+                        model.map
+                        model.units
+                        model.movementRules
+                        Plan.empty
                         queued
                         (unit id PlayerNumber.Player1 factory.x |> Unit.setOnMap factory)
                         OrderPlanning.init
@@ -1186,8 +1520,8 @@ factoryRouteRetractionChecks step model =
             case placement of
                 Just placing ->
                     let
-                        traced : GamePage.Model
-                        traced =
+                        placed : GamePage.Model
+                        placed =
                             { model
                                 | buildings = building :: model.buildings
                                 , factory = { stock | units = [ queued ] }
@@ -1197,8 +1531,63 @@ factoryRouteRetractionChecks step model =
                                         model.currentTurn
                             }
                                 |> step (GamePage.BattlefieldMsg (Battlefield.PressedEnterOnTile exit))
-                                |> step (GamePage.OrderMenuMsg (OrderMenu.OrderPicked id UnitOrder.Move))
+
+                        pickOrder : UnitOrder.Order -> GamePage.Model
+                        pickOrder order =
+                            step
+                                (GamePage.OrderMenuMsg
+                                    (OrderMenu.OrderPicked id order)
+                                )
+                                placed
+
+                        traced : GamePage.Model
+                        traced =
+                            pickOrder UnitOrder.Move
                                 |> step (GamePage.BattlefieldMsg (Battlefield.MouseOverTile destination))
+
+                        confirmRoute : GamePage.Model -> GamePage.Model
+                        confirmRoute =
+                            step
+                                (GamePage.BattlefieldMsg
+                                    (Battlefield.PressedEnterOnTile destination)
+                                )
+
+                        moved : GamePage.Model
+                        moved =
+                            confirmRoute traced
+
+                        attacked : GamePage.Model
+                        attacked =
+                            pickOrder UnitOrder.AttackMove
+                                |> confirmRoute
+                                |> step (GamePage.DirectionKeyPressed Direction.East)
+
+                        savedOnBoard :
+                            List Coordinate
+                            -> GamePage.Model
+                            -> Bool
+                        savedOnBoard route state =
+                            let
+                                phase : TurnLifecycle.Phase
+                                phase =
+                                    state.currentTurn.phase
+
+                                deployment : Maybe Plan.Deployment
+                                deployment =
+                                    TurnLifecycle.draftFactoryPlan phase
+                                        |> Plan.deploymentFor id
+                            in
+                            (GamePage.dialog state == Nothing)
+                                && (TurnLifecycle.selection phase == Nothing)
+                                && (Maybe.map .path deployment == Just route)
+
+                        reopened : GamePage.Model
+                        reopened =
+                            step
+                                (GamePage.BattlefieldMsg
+                                    (Battlefield.ClickedDepot factory { detail = 1 })
+                                )
+                                moved
 
                         retracted : GamePage.Model
                         retracted =
@@ -1213,7 +1602,19 @@ factoryRouteRetractionChecks step model =
                                 retracted
                     in
                     List.concat
-                        [ expect "hovering over the factory unit retracts its path to the chosen deployment square"
+                        [ expect "holding a new unit leaves the factory closed"
+                            (savedOnBoard [] (pickOrder UnitOrder.HoldPosition))
+                        , expect "moving a new unit leaves the factory closed"
+                            (savedOnBoard [ exit, destination ] moved)
+                        , expect "completing a new unit's attack move leaves the factory closed"
+                            (savedOnBoard [ exit, destination ] attacked)
+                        , expect "clicking the factory again opens the dialog with the saved deployment"
+                            ((Maybe.map Dialog.htmlId (GamePage.dialog reopened) == Just "factory-dialog")
+                                && (TurnLifecycle.draftFactoryPlan reopened.currentTurn.phase
+                                        == TurnLifecycle.draftFactoryPlan moved.currentTurn.phase
+                                   )
+                            )
+                        , expect "hovering over the factory unit retracts its path to the chosen deployment square"
                             ((path traced == Just [ exit, destination ])
                                 && (path retracted == Just [ exit ])
                             )
@@ -1229,41 +1630,6 @@ factoryRouteRetractionChecks step model =
 
         Err _ ->
             [ "invalid factory route fixture identifier" ]
-
-
-cityIncomeChecks : Finances.Finances -> List String
-cityIncomeChecks finances =
-    let
-        city : Building
-        city =
-            { kind = BuildingKind.City
-            , owner = Just PlayerNumber.Player1
-            , position = { x = 0, y = 0 }
-            , stock = Nothing
-            , hp = { current = 3, maximum = 3 }
-            }
-
-        enemyCity : Building
-        enemyCity =
-            { city | owner = Just PlayerNumber.Player2, position = { x = 1, y = 0 } }
-
-        ruins : Building
-        ruins =
-            { city | hp = { current = 0, maximum = 3 } }
-
-        estimate : List Building -> Maybe Int
-        estimate buildings =
-            Finances.estimatedCityIncome PlayerNumber.Player1 buildings finances
-                |> Maybe.map Dollars.toInt
-    in
-    List.concat
-        [ expect "the income estimate uses the server rate and counts only friendly cities"
-            (estimate [ city, enemyCity ] == Just 250)
-        , expect "the income estimate drops to zero when the last friendly city becomes ruins"
-            (estimate [ ruins, enemyCity ] == Just 0)
-        , expect "boards without cities have no income estimate"
-            (estimate [ { city | kind = BuildingKind.Factory } ] == Nothing)
-        ]
 
 
 expect : String -> Bool -> List String

@@ -1,4 +1,4 @@
-const { test, expect, openGame, createGame, snapshot } = require('./helpers.cjs');
+const { test, expect, openGame, createGame, graphql, snapshot } = require('./helpers.cjs');
 const { checkUnloadedInfantry } = require('./unloaded-infantry.cjs');
 
 test('home, about, and create-lobby form', async ({ page }) => {
@@ -15,13 +15,84 @@ test('home, about, and create-lobby form', async ({ page }) => {
   await snapshot(page, 'create-lobby');
 });
 
-test('create a real lobby, choose a map, and start a game', async ({ page }) => {
+for (const [outcome, json] of [
+  ['success', { data: { createLobby: { id: 'a'.repeat(32) } } }],
+  ['failure', { errors: [{ message: 'previous lobby failed' }] }],
+]) {
+  test(`late lobby creation ${outcome} leaves the new submission pending`, async ({ page }) => {
+    const pending = [];
+    await page.route('**/graphql', route => {
+      const query = route.request().postDataJSON()?.query ?? '';
+      if (!/\bcreateLobby\s*\(/.test(query)) return route.continue();
+      pending.push(route);
+    });
+
+    const create = page.getByRole('button', { name: 'create lobby', exact: true });
+    const lobbyName = page.getByLabel('lobby name');
+    const submit = async name => {
+      await page.getByRole('button', { name: 'create a lobby', exact: true }).click();
+      await page.getByLabel('user name').fill('commander');
+      await lobbyName.fill(name);
+      await create.click();
+      await expect(create).toBeDisabled();
+    };
+
+    await page.goto('/');
+    await submit('previous');
+    await page.goBack();
+    await submit('current');
+    await expect.poll(() => pending.length).toBe(2);
+
+    const [previous, current] = pending;
+    const finished = page.waitForEvent('requestfinished', request => request === previous.request());
+    await previous.fulfill({ json });
+    await finished;
+    // Give Elm a render frame after delivery before checking for stale changes.
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await expect(page).toHaveURL(/\/new$/);
+    await expect(create).toBeDisabled();
+    await expect(lobbyName).toHaveValue('current');
+    await expect(page.getByRole('status')).toHaveCount(0);
+
+    await current.fulfill({ json: { errors: [{ message: 'current lobby failed' }] } });
+    await expect(page.getByRole('status')).toHaveText('current lobby failed');
+    await expect(create).toBeEnabled();
+  });
+}
+
+test('create a real lobby, choose a map, and start a game', async ({ page, request }) => {
   await page.goto('/new');
+  const otherTab = await page.context().newPage();
+  // Fetch in the isolated request fixture so the browser receives Set-Cookie only on delivery.
+  let pending;
+  await otherTab.route('**/graphql', async route => {
+    const original = route.request();
+    if (!/\bmatchMaking\s*\{/.test(original.postDataJSON()?.query ?? '')) return route.continue();
+    const response = await request.fetch(original, { headers: await original.allHeaders() });
+    pending = { route, response };
+  });
+  await otherTab.goto('/match-making');
+  await expect.poll(() => pending?.response.status()).toBe(200);
+  expect(pending.response.headers()['set-cookie']).toBeTruthy();
+
   await page.getByLabel('user name').fill('commander');
   await page.getByLabel('lobby name').fill('visual patrol');
   await page.getByRole('button', { name: 'create lobby', exact: true }).click();
   await expect(page).toHaveURL(/\/lobby\/[0-9a-f]+$/);
   await snapshot(page, 'lobby');
+  await test.step('a late matchmaking response in another tab preserves host access', async () => {
+    const id = JSON.stringify(page.url().split('/').pop());
+    const membership = async () => (await graphql(page, `{ lobby(id: ${id}) { isHost isMember } }`)).lobby;
+    await expect(membership()).resolves.toEqual({ isHost: true, isMember: true });
+    const { route, response } = pending;
+    const delivered = otherTab.waitForEvent('requestfinished', finished => finished === route.request());
+    await route.fulfill({ response });
+    await delivered;
+    await expect(otherTab.getByRole('button', { name: 'find a game' })).toBeVisible();
+    await otherTab.close();
+    await page.reload();
+    await expect(membership()).resolves.toEqual({ isHost: true, isMember: true });
+  });
   await page.getByRole('button', { name: 'choose map', exact: true }).click();
   await expect(page.getByLabel('search maps')).toBeVisible();
   await snapshot(page, 'map-picker');
@@ -158,7 +229,7 @@ test('turn controls keep their size and position during playback', async ({ page
   expect(await controls.boundingBox()).toEqual(initialControls);
 });
 
-test('a depot stock bar selects its square during movement planning', async ({ page }) => {
+test('depot selection, cargo checkbox names, and saved order labels', async ({ page }) => {
   await openGame(page);
   const battlefield = page.getByRole('group', { name: 'battlefield', exact: true });
   const stock = battlefield.getByRole('button', { name: /^supply depot · / }).first();
@@ -183,6 +254,61 @@ test('a depot stock bar selects its square during movement planning', async ({ p
   await expect(battlefield.getByRole('button', { name: 'attack move to (2, 8)', exact: true })).toBeVisible();
   await stock.press('Enter');
   await expect(battlefield.getByLabel('choose attack move final direction')).toBeVisible();
+
+  await test.step('cargo names track partial loads and conceal unseen stock', async () => {
+    let depotStock = { current: 384, maximum: 768 };
+    await page.route('**/graphql', async route => {
+      const query = route.request().postDataJSON()?.query ?? '';
+      if (!/\bgameEntry\s*\(/.test(query)) return route.continue();
+      const response = await route.fetch();
+      const json = await response.json();
+      const { buildings } = json.data.gameEntry.snapshot.scenario;
+      buildings.find(({ position }) => position.x === 2 && position.y === 8).stock = depotStock;
+      await route.fulfill({ response, json });
+    });
+
+    const openPicker = async () => {
+      await page.reload();
+      await battlefield.getByRole('button', { name: /truck 4$/ }).click();
+      await page.keyboard.press('m');
+      await battlefield.getByRole('button', { name: 'move to (2, 8)', exact: true }).press('Enter');
+    };
+    const picker = page.getByRole('dialog', { name: 'load supply crates' });
+    const crates = picker.getByRole('checkbox');
+    const full = 'supply crate, 256 / 256 supplies';
+    const partial = 'supply crate, 128 / 256 supplies';
+    await openPicker();
+    await expect(crates.first()).toHaveAccessibleName(full);
+    await expect(crates.nth(1)).toHaveAccessibleName(partial);
+    await crates.nth(1).press('Space');
+    await expect(crates.nth(1)).toBeChecked();
+    await expect(crates.nth(1)).toBeFocused();
+    await expect(crates.nth(1)).toHaveAccessibleName(full);
+    await expect(crates.first()).toHaveAccessibleName(partial);
+    await picker.getByRole('button', { name: 'load cargo' }).click();
+    await expect(panel.getByRole('heading', { name: 'cargo run', exact: true })).toBeVisible();
+
+    depotStock = null;
+    await openPicker();
+    await expect(crates.first()).toHaveAccessibleName('supply crate, stock outside sight, cargo 1');
+    await expect(crates.nth(1)).toHaveAccessibleName('supply crate, stock outside sight, cargo 2');
+  });
+
+  await test.step('saved indirect fire shows just the action above revoke order', async () => {
+    await page.reload();
+    await battlefield.getByRole('button', { name: /field gun 12$/ }).click();
+    await page.keyboard.press('i');
+    await battlefield.getByRole('button', { name: /^fire indirectly at / }).first().press('Enter');
+    const summary = panel.getByRole('heading', { name: 'indirect fire', exact: true });
+    const revoke = panel.getByRole('button', { name: 'revoke order' });
+    await expect(summary).toBeVisible();
+    await expect(revoke).toBeVisible();
+    await expect(panel).not.toContainText('choose any tile in range');
+    const bounds = await summary.boundingBox();
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual((await revoke.boundingBox()).y);
+    await revoke.click();
+    await expect(summary).toHaveCount(0);
+  });
 });
 
 test('first-game briefing and turn introduction', async ({ page }) => {

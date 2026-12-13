@@ -1,12 +1,12 @@
 module Fightlines.View.Matchup exposing
     ( Side(..)
     , headerName
+    , mobileNames
     , opening
     )
 
 import Api.Enum.PlayerNumber as PlayerNumber
 import Css
-import Css.Media
 import Game.BattlefieldSnapshot
     exposing
         ( Player
@@ -25,17 +25,45 @@ type Side
     | Opposing
 
 
-headerName : Bool -> Side -> Player -> Html msg
-headerName mobile side player =
+type NameLayout
+    = Opening Side
+    | Header Side
+    | MobileHeader Side
+
+
+headerName : Side -> Player -> Html msg
+headerName side player =
+    H.div
+        [ A.css [ S.minW0 ] ]
+        [ playerName (Header side) player ]
+
+
+stackNames : List Css.Style -> Css.Style
+stackNames =
+    S.belowWidth 559
+
+
+mobileNames : Matchup -> Html msg
+mobileNames matchup =
     H.div
         [ A.css
-            [ S.minW0
-            , Css.Media.withMediaQuery
-                [ "(max-width: 659px)" ]
-                [ S.when mobile [ S.displayNone ] ]
+            [ S.grid
+            , S.gridColumns "repeat(2, minmax(0, max-content))"
+            , S.g4
+            , S.lineHeight1
+            , S.minW0
+            , S.justifySelfCenter
+            , S.maxWFull
+            , S.belowWidth 699 [ S.g2 ]
+            , stackNames
+                [ S.gridColumns "minmax(0, 1fr)"
+                , S.g1
+                ]
             ]
         ]
-        [ playerName True side player ]
+        [ playerName (MobileHeader Yours) matchup.you
+        , playerName (MobileHeader Opposing) matchup.opponent
+        ]
 
 
 opening : Matchup -> Html msg
@@ -49,14 +77,14 @@ opening matchup =
             , S.textGray5
             ]
         ]
-        [ playerName False Yours matchup.you
+        [ playerName (Opening Yours) matchup.you
         , H.span [] [ H.text "vs" ]
-        , playerName False Opposing matchup.opponent
+        , playerName (Opening Opposing) matchup.opponent
         ]
 
 
-playerName : Bool -> Side -> Player -> Html msg
-playerName compact side player =
+playerName : NameLayout -> Player -> Html msg
+playerName layout player =
     let
         color : Css.Style
         color =
@@ -67,32 +95,54 @@ playerName compact side player =
                 PlayerNumber.Player2 ->
                     S.bgBlue1
 
-        direction : Css.Style
-        direction =
+        alignment : Css.Style
+        alignment =
+            case layout of
+                MobileHeader side ->
+                    S.batch
+                        [ alignSide side
+                        , S.belowWidth 699 [ S.g1 ]
+                        , stackNames
+                            [ S.row
+                            , S.justifyStart
+                            ]
+                        ]
+
+                Opening side ->
+                    alignSide side
+
+                Header side ->
+                    alignSide side
+
+        alignSide : Side -> Css.Style
+        alignSide side =
             case side of
                 Yours ->
-                    S.row
+                    S.justifyCenter
 
                 Opposing ->
-                    Css.flexDirection Css.rowReverse
+                    S.batch
+                        [ S.justifyCenter
+                        , Css.flexDirection Css.rowReverse
+                        ]
 
         nameOverflow : Css.Style
         nameOverflow =
-            if compact then
-                S.textEllipsis
+            case layout of
+                Opening _ ->
+                    S.wrapAnywhere
 
-            else
-                S.wrapAnywhere
+                _ ->
+                    S.textEllipsis
     in
     H.span
         [ A.title player.name
         , A.css
             [ S.row
-            , direction
             , S.itemsCenter
-            , S.justifyCenter
             , S.minW0
             , S.g2
+            , alignment
             ]
         ]
         [ H.span

@@ -65,13 +65,15 @@ Choose **new map**, enter a unique name, and choose **create draft** to start a
 blank 17 × 17 map. Spaces in names become hyphens in filenames. Resize, choose a
 theme, and set up each side before choosing **save map**. A side can start with
 an infantry unit, tank, or field gun. To start without any of those units, give
-the side a city and a factory with a passable infantry deployment square.
+the side a factory with a passable infantry deployment square. The factory
+provides the cash to purchase infantry.
 The first save creates a new catalog file; existing maps are never replaced by
 new-map creation. New drafts stay available in the map selector until refresh.
 
 Choose a map and paint terrain by clicking or dragging. Place starting units for
 either player, choose their facing, and place supply depots, fuel depots,
-fortresses, cities, or factories. Pick a player when placing a city or factory.
+fortresses, cities, factories, or refineries. Pick a player when placing a city,
+factory, or refinery.
 Mirrored buildings with an owner belong to the opposite side. Larger brushes,
 horizontal mirroring, themes, tile sizes,
 resizing, and undo/redo speed up authoring. Mirroring units swaps players and reflects
@@ -195,8 +197,9 @@ places infantry on the forward flanks, a tank on the central approach, and its
 gun and trucks near the base. Depot squares stay clear.
 
 - **Foundry Road** mirrors two small armies across a straight highway. Each
-  player has two cities north of the road, for $2,000 per turn while both
-  survive. The city nearest the middle can be shelled from the northern ridge.
+  player has two cities north of the road and earns $1,536 per turn while both
+  cities and the factory survive. The city nearest the middle can be shelled from
+  the northern ridge.
   The second city sits farther back and keeps paying if the forward city falls.
   The highway gives tanks and trucks a quick route between the rear depots and
   the front, while the woods south of the road give infantry a concealed approach.
@@ -206,8 +209,10 @@ gun and trucks near the base. Depot squares stay clear.
   before it can shell an enemy city or factory.
 - **Locktown** has two road causeways across a river and five cities on each
   bank. One city sits beside each crossing, two sit near the road between them,
-  and the fifth is farther inland. Each side earns $5,000 per turn while all
-  five survive. Field guns can reach the bridge towns from their own bank.
+  and the fifth is farther inland. Each base has two refineries at the rear,
+  one north of the road and one south. With all five cities, the factory, and
+  both refineries intact, each side earns $4,096 and produces 512 fuel per turn.
+  Field guns can reach the bridge towns from their own bank.
   A single factory sits farther inland on each side, beside a road that feeds
   both crossings. To shell the enemy factory, a gun must advance onto a
   causeway or cross the river. An infantry raid can approach along the wooded

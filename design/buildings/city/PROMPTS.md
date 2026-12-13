@@ -36,8 +36,8 @@ Use case: precise-object-edit. Image 1 is the exact approved FightLines central-
 
 Edited with built-in ImageGen. The local master is
 `central-tower-destroyed-v1.png`. The runtime export is cropped to the visible
-ruin, resized to 232px wide, and placed on the intact city's foundation line
-in a transparent 256px cell.
+ruin, resized to the intact city's foundation width, and placed on the same
+foundation line in a transparent 256px cell.
 
 Use case: precise-object-edit. Make a single transparent RGBA destroyed city sprite for the FightLines strategy game. Image 1 is the intact city and precise edit target. Image 2 is only a reference for the game's ruined concrete palette, ink and brushwork. Preserve image 1's front-facing slightly elevated southern viewpoint, exact shared foundation width, horizontal ground line, and square framing. Collapse its three adjoining towers into an unmistakable city ruin with three low broken masses across the same footprint, a jagged remnant a little taller near the center, exposed concrete floor plates, a few recognizable dark window bays and fragments of the recessed entrance. Reduce the skyline to roughly the bottom third to half of the original facade. Use readable large broken silhouettes and scattered masonry on the slab, with muted warm gray concrete, soot-dark cavities, and the same painted 1980s anime game-art finish. One compact building wreck anchored low in the square, leave the space vacated by the towers fully transparent. Preserve the full uncropped foundation. No terrain, cast shadow beyond the slab, flames, smoke, signage, team colors, text, frames, or separate objects. The surrounding background must be genuinely transparent.
 

@@ -275,17 +275,7 @@ checks shared =
 
                 unframed : GameReplay.Model
                 unframed =
-                    { playing
-                        | viewport =
-                            Just
-                                { size =
-                                    { x = 800
-                                    , y = 600
-                                    }
-                                , bottomInset = 0
-                                , rightInset = 200
-                                }
-                    }
+                    { playing | viewport = framed.viewport }
             in
             ( List.concat
                 [ lossFailures
@@ -321,7 +311,17 @@ checks shared =
                 , expect "loading prevents a second fog request" ((step (GameReplay.FogOfWarChanged False) loading).request == loading.request)
                 , expect "viewport measurement initializes the playback camera" (framed.timeline /= playing.timeline)
                 , expect "floating controls reserve their measured height while retaining the full battlefield size"
-                    (framed.viewport == Just { size = { x = 800, y = 600 }, bottomInset = 100, rightInset = 200 })
+                    (framed.viewport
+                        == Just
+                            { origin = { x = 36, y = 60 }
+                            , camera =
+                                { size = { x = 800, y = 600 }
+                                , bottomInset = 100
+                                , rightInset = 200
+                                }
+                            , mobileRailInset = 0
+                            }
+                    )
                 , expect "sprite timers and hover events do not initialize the playback camera" ((step GameReplay.AnimationTimerElapsed unframed).timeline == unframed.timeline && (step (GameReplay.BattlefieldMsg (Battlefield.MouseOverTile { x = 1, y = 1 })) unframed).timeline == unframed.timeline)
                 , expect "completed playback returns to the saved camera" (BattlefieldNavigation.returning finishedFirst.navigation && not (BattlefieldNavigation.returning (step GameReplay.CameraReturnFinished finishedFirst).navigation))
                 , expect "starting board has no live turn introduction, loss dialog or playback diagnostic"
@@ -697,23 +697,23 @@ fixtureUnit id =
 
 viewportElement : Browser.Dom.Element
 viewportElement =
-    { scene = { width = 800, height = 600 }
-    , viewport = { x = 0, y = 0, width = 800, height = 600 }
-    , element = { x = 0, y = 0, width = 800, height = 600 }
+    { scene = { width = 836, height = 660 }
+    , viewport = { x = 0, y = 0, width = 836, height = 660 }
+    , element = { x = 36, y = 60, width = 800, height = 600 }
     }
 
 
 controlsElement : Browser.Dom.Element
 controlsElement =
-    { viewportElement | element = { x = 0, y = 500, width = 600, height = 100 } }
+    { viewportElement | element = { x = 36, y = 560, width = 600, height = 100 } }
 
 
 inspectorElement : Browser.Dom.Element
 inspectorElement =
     { viewportElement
         | element =
-            { x = 600
-            , y = 0
+            { x = 636
+            , y = 60
             , width = 200
             , height = 600
             }

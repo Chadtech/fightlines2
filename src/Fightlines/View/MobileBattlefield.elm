@@ -123,53 +123,21 @@ panelHeader config =
     Tabs.toHeader withHelp
 
 
-{-| Equal-width outer columns keep the central controls centered on the screen.
--}
-topBar :
-    { surrender : Html msg
-    , center : Html msg
-    , submit : Html msg
-    , financesVisible : Bool
-    }
-    -> Html msg
+topBar : { header : Html msg, submit : Html msg } -> Html msg
 topBar controls =
-    let
-        centerColumn : String
-        centerColumn =
-            if controls.financesVisible then
-                "minmax(0, clamp(0rem, calc(100vw - 13rem), 39rem))"
-
-            else
-                "minmax(0, clamp(21rem, calc(100vw - 13rem), 34rem))"
-    in
     H.div
         [ Aria.label "turn actions"
         , A.css
             [ S.grid
-            , S.gridColumns
-                ("minmax(0, 1fr) " ++ centerColumn ++ " minmax(0, 1fr)")
+            , S.gridColumns "minmax(0, 1fr) 6.25rem"
             , S.itemsCenter
             , S.g2
             , S.p1
             , S.outdent
             ]
         ]
-        [ H.div
-            [ A.css
-                [ S.row
-                , S.minW0
-                ]
-            ]
-            [ controls.surrender ]
-        , controls.center
-        , H.div
-            [ A.css
-                [ S.row
-                , S.justifyEnd
-                , S.minW0
-                ]
-            ]
-            [ controls.submit ]
+        [ controls.header
+        , controls.submit
         ]
 
 

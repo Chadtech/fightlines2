@@ -8,7 +8,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Serialize;
 use std::{fs, io, path::Path};
 
-const RENDER_VERSION: &str = "v1";
+const RENDER_VERSION: &str = "v2";
 const MAX_PNG_BYTES: usize = 1_000_000;
 
 pub fn url(definition: &MapDefinition) -> Result<String, serde_json::Error> {
@@ -108,7 +108,7 @@ mod tests {
     fn fingerprint_is_stable_and_changes_with_saved_content() -> TestResult<()> {
         let original = definition();
         let original_url = url(&original)?;
-        assert_eq!(original_url, "map-thumbnails/v1-22c7a1cb680dd606.png");
+        assert_eq!(original_url, "map-thumbnails/v2-22c7a1cb680dd606.png");
         assert_eq!(original_url, url(&original)?);
         let mut changed = original.clone();
         changed.release_status = crate::map_definition::MapReleaseStatus::Released;

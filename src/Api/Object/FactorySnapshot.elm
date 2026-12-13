@@ -24,6 +24,11 @@ buildTurns =
     Object.selectionForField "Int" "buildTurns" [] Decode.int
 
 
+productionSlots : SelectionSet Int Api.Object.FactorySnapshot
+productionSlots =
+    Object.selectionForField "Int" "productionSlots" [] Decode.int
+
+
 catalog :
     SelectionSet decodesTo Api.Object.FactoryPrice
     -> SelectionSet (List decodesTo) Api.Object.FactorySnapshot
@@ -36,6 +41,18 @@ units :
     -> SelectionSet (List decodesTo) Api.Object.FactorySnapshot
 units object____ =
     Object.selectionForCompositeField "units" [] object____ (Basics.identity >> Decode.list)
+
+
+cratePrice : SelectionSet Int Api.Object.FactorySnapshot
+cratePrice =
+    Object.selectionForField "Int" "cratePrice" [] Decode.int
+
+
+crateStock :
+    SelectionSet decodesTo Api.Object.FactoryCrateStock
+    -> SelectionSet (List decodesTo) Api.Object.FactorySnapshot
+crateStock object____ =
+    Object.selectionForCompositeField "crateStock" [] object____ (Basics.identity >> Decode.list)
 
 
 submitted :

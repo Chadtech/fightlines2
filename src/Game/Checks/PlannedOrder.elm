@@ -3,9 +3,16 @@ port module Game.Checks.PlannedOrder exposing (main)
 import Api.Enum.Direction as Direction
 import Api.Enum.ResourceKind as ResourceKind
 import Api.InputObject
+    exposing
+        ( FactoryCargoInput
+        , UnitOrderInput
+        )
+import Game.AcceptedUnitOrder as AcceptedUnitOrder
 import Game.PlannedOrder as PlannedOrder exposing (Action(..), PlannedOrder)
 import Game.UnitId as UnitId exposing (UnitId)
+import Graphql.Document
 import Graphql.OptionalArgument exposing (OptionalArgument(..))
+import Json.Decode as Decode
 import Platform
 
 
@@ -26,6 +33,7 @@ checks =
     case ( UnitId.parse "1", UnitId.parse "2" ) of
         ( Ok unitId, Ok passengerId ) ->
             orderChecks unitId passengerId
+                ++ mixedPickupChecks passengerId
 
         _ ->
             [ "could not construct order fixture IDs" ]
@@ -110,6 +118,7 @@ orderChecks unitId passengerId =
                                     }
                               }
                             ]
+                            Nothing
                     , passengers =
                         [ { unitId = passengerId
                           , destination =
@@ -121,7 +130,7 @@ orderChecks unitId passengerId =
                     }
             }
 
-        pickupInput : Api.InputObject.UnitOrderInput
+        pickupInput : UnitOrderInput
         pickupInput =
             PlannedOrder.toInput
                 { unitId = unitId
@@ -129,12 +138,15 @@ orderChecks unitId passengerId =
                     SupplyTransfer
                         { route = [ { x = 1, y = 1 }, { x = 2, y = 1 } ]
                         , destination = { x = 2, y = 1 }
-                        , handling = PlannedOrder.PickingUpGroundFreight ResourceKind.Fuel
+                        , handling =
+                            PlannedOrder.PickingUpGroundFreight
+                                ResourceKind.Fuel
+                                Nothing
                         , passengers = []
                         }
                 }
 
-        indirectInput : Api.InputObject.UnitOrderInput
+        indirectInput : UnitOrderInput
         indirectInput =
             PlannedOrder.toInput
                 { unitId = unitId
@@ -173,8 +185,17 @@ orderChecks unitId passengerId =
                 == Present ResourceKind.Fuel
                 && pickupInput.loadCrates
                 == Present 0
+                && pickupInput.refineryFuel
+                == Absent
                 && pickupInput.crateUnloads
                 == Present []
+            )
+        , expect "ground pickup cannot accompany a freight exit"
+            (PlannedOrder.supplyHandling
+                (Just ResourceKind.Fuel)
+                (PlannedOrder.crateUnloads freight)
+                (Just (PlannedOrder.LoadingCrates 1))
+                == Nothing
             )
         , expect "digging serializes an exclusive stationary action"
             ((PlannedOrder.toInput diggingIn).digIn
@@ -188,7 +209,9 @@ orderChecks unitId passengerId =
         , expect "supply runs preserve movement, passenger exits, and original crate slots in submission"
             (PlannedOrder.toInput freight
                 == { pickupGroundFreight = Absent
+                   , factoryCargo = Absent
                    , loadCrates = Present 0
+                   , refineryFuel = Absent
                    , crateUnloads =
                         Present
                             [ { cargoIndex = 1
@@ -235,7 +258,9 @@ orderChecks unitId passengerId =
         , expect "attack move preserves its route and sends its chosen final facing without unloading"
             (PlannedOrder.toInput attackMove
                 == { pickupGroundFreight = Absent
+                   , factoryCargo = Absent
                    , loadCrates = Present 0
+                   , refineryFuel = Absent
                    , crateUnloads = Present []
                    , attackMove = Present True
                    , digIn = Present False
@@ -272,7 +297,9 @@ orderChecks unitId passengerId =
                    , attackMove = Present False
                    , unloads = Present []
                    , loadCrates = Present 0
+                   , refineryFuel = Absent
                    , pickupGroundFreight = Absent
+                   , factoryCargo = Absent
                    , crateUnloads = Present []
                    }
                 && not (PlannedOrder.isMoving standingGround)
@@ -280,7 +307,9 @@ orderChecks unitId passengerId =
         , expect "ambush submission must carry combat readiness and chosen facing without movement"
             (PlannedOrder.toInput ambush
                 == { pickupGroundFreight = Absent
+                   , factoryCargo = Absent
                    , loadCrates = Present 0
+                   , refineryFuel = Absent
                    , crateUnloads = Present []
                    , attackMove = Present False
                    , digIn = Present False
@@ -302,7 +331,9 @@ orderChecks unitId passengerId =
         , expect "hold submission must have one coordinate and no rotation or unloads"
             (PlannedOrder.toInput hold
                 == { pickupGroundFreight = Absent
+                   , factoryCargo = Absent
                    , loadCrates = Present 0
+                   , refineryFuel = Absent
                    , crateUnloads = Present []
                    , attackMove = Present False
                    , digIn = Present False
@@ -323,7 +354,9 @@ orderChecks unitId passengerId =
         , expect "move submission must preserve the route and passenger exit without adding rotation"
             (PlannedOrder.toInput move
                 == { pickupGroundFreight = Absent
+                   , factoryCargo = Absent
                    , loadCrates = Present 0
+                   , refineryFuel = Absent
                    , crateUnloads = Present []
                    , attackMove = Present False
                    , digIn = Present False
@@ -357,7 +390,9 @@ orderChecks unitId passengerId =
         , expect "stationary trucks must retain their unload choices"
             (PlannedOrder.toInput stationaryUnload
                 == { pickupGroundFreight = Absent
+                   , factoryCargo = Absent
                    , loadCrates = Present 0
+                   , refineryFuel = Absent
                    , crateUnloads = Present []
                    , attackMove = Present False
                    , digIn = Present False
@@ -385,6 +420,127 @@ orderChecks unitId passengerId =
             )
         , expect "reservations must use the order destination and transport unload exits"
             (PlannedOrder.destination move == { x = 2, y = 1 } && PlannedOrder.destination ambush == { x = 1, y = 1 } && PlannedOrder.destination stationaryUnload == { x = 1, y = 1 } && PlannedOrder.unloads hold == [] && PlannedOrder.unloads ambush == [] && List.length (PlannedOrder.unloads move) == 1)
+        ]
+
+
+mixedPickupChecks : UnitId -> List String
+mixedPickupChecks passengerId =
+    let
+        withCrate : Maybe Int -> String
+        withCrate reservation =
+            let
+                fuel : String
+                fuel =
+                    reservation
+                        |> Maybe.map String.fromInt
+                        |> Maybe.withDefault "null"
+            in
+            """
+            {"data":{
+                "unitId":"1","kind":"MOVE",
+                "path":[{"x":1,"y":1},{"x":2,"y":1}],
+                "movementCost":2,"direction":null,"target":null,
+                "unloads":[],"crateUnloads":[],
+                "pickupGroundFreight":"SUPPLY","loadCrates":1,
+                "refineryFuel":""" ++ fuel ++ """,
+                "factoryCargo":null
+            }}
+            """
+
+        factory : String
+        factory =
+            """
+            {"data":{
+                "unitId":"1","kind":"HOLD","path":[{"x":1,"y":1}],
+                "movementCost":0,"direction":null,"target":null,
+                "unloads":[],"crateUnloads":[],
+                "pickupGroundFreight":"FUEL","loadCrates":0,
+                "refineryFuel":null,
+                "factoryCargo":{"crates":0,"passengers":["2"]}
+            }}
+            """
+
+        decoder : Decode.Decoder PlannedOrder
+        decoder =
+            Graphql.Document.decoder AcceptedUnitOrder.selection
+
+        check :
+            String
+            -> (PlannedOrder -> UnitOrderInput -> List String)
+            -> List String
+        check fixture checkInput =
+            case Decode.decodeString decoder fixture of
+                Err error ->
+                    [ Decode.errorToString error ]
+
+                Ok order ->
+                    case order.action of
+                        SupplyTransfer plan ->
+                            expect "mixed pickup reserves both berths"
+                                (PlannedOrder.loadingBerths plan == 2)
+                                ++ checkInput order (PlannedOrder.toInput order)
+
+                        _ ->
+                            [ "accepted mixed pickup lost its cargo" ]
+
+        depotInput :
+            PlannedOrder
+            -> UnitOrderInput
+            -> List String
+        depotInput order input =
+            expect "a depot load reserves no refinery fuel"
+                ((PlannedOrder.refineryFuel order == Nothing)
+                    && (input.loadCrates == Present 1)
+                    && (input.refineryFuel == Absent)
+                )
+
+        refineryInput :
+            PlannedOrder
+            -> UnitOrderInput
+            -> List String
+        refineryInput order input =
+            expect "accepted refinery pickup preserves the route, partial drum and ground crate"
+                (PlannedOrder.isMoving order
+                    && (input.loadCrates == Present 1)
+                    && (PlannedOrder.refineryFuel order == Just 512)
+                    && (input.refineryFuel == Present 512)
+                    && (input.pickupGroundFreight == Present ResourceKind.Supply)
+                    && (input.factoryCargo == Absent)
+                )
+
+        factoryInput :
+            PlannedOrder
+            -> UnitOrderInput
+            -> List String
+        factoryInput order input =
+            let
+                cargo : FactoryCargoInput
+                cargo =
+                    Api.InputObject.buildFactoryCargoInput
+                        { crates = 0
+                        , passengers = [ UnitId.toString passengerId ]
+                        }
+            in
+            expect "accepted factory pickup reserves its passenger alongside the ground drum"
+                ((PlannedOrder.factoryPassengers order == [ passengerId ])
+                    && (input.factoryCargo == Present cargo)
+                    && (input.loadCrates == Present 0)
+                    && (input.refineryFuel == Absent)
+                    && (input.pickupGroundFreight == Present ResourceKind.Fuel)
+                )
+    in
+    List.concat
+        [ check (withCrate (Just 512)) refineryInput
+        , check (withCrate Nothing) depotInput
+        , check factory factoryInput
+        , expect "an empty refinery drum cannot be accepted"
+            (case Decode.decodeString decoder (withCrate (Just 0)) of
+                Err _ ->
+                    True
+
+                Ok _ ->
+                    False
+            )
         ]
 
 
