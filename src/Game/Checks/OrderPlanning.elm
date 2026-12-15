@@ -20,6 +20,7 @@ import Game.CurrentTurn as CurrentTurn
 import Game.DestinationFeedback exposing (DestinationFeedback(..))
 import Game.Direction as Direction
 import Game.DirectionPlanning as DirectionPlanning exposing (DirectionPlanning)
+import Game.Dollars as Dollars
 import Game.Factory as Factory
 import Game.Factory.Plan as Plan
 import Game.Factory.QueuedUnit exposing (QueuedUnit)
@@ -103,9 +104,12 @@ checks =
         ( Ok infantryId, Ok truckId, Ok passengerId ) ->
             planningChecks infantryId truckId passengerId
                 ++ factoryPlacementChecks infantryId truckId passengerId
+                ++ factoryPickupChecks infantryId truckId passengerId
                 ++ deployingTruckChecks truckId passengerId infantryId
+                ++ factoryBoardingChecks infantryId truckId passengerId
                 ++ factorySubmissionChecks infantryId truckId passengerId
                 ++ factoryFuelChecks infantryId truckId passengerId
+                ++ factoryCrateChecks truckId
                 ++ factoryUnloadReservationChecks infantryId truckId passengerId
                 ++ reservedFactoryDestinationChecks infantryId passengerId
                 ++ cargoLoadingChecks infantryId truckId passengerId
@@ -224,6 +228,72 @@ factoryFuelChecks infantryId truckId secondTruckId =
         ]
 
 
+factoryCrateChecks : UnitId -> List String
+factoryCrateChecks truckId =
+    let
+        factory : Coordinate
+        factory =
+            { x = 2, y = 1 }
+
+        placement : Plan.CrateDeployment
+        placement =
+            { factory = factory
+            , destination = { x = 2, y = 2 }
+            }
+
+        stock : Factory.Snapshot
+        stock =
+            { buildTurns = 2
+            , productionSlots = 4
+            , catalog = []
+            , units = []
+            , cratePrice = Dollars.fromInt 512
+            , crateStock =
+                [ { factory = factory
+                  , count = 2
+                  , turnsLeft = [ 1 ]
+                  }
+                ]
+            }
+
+        load : PlannedOrder.PlannedOrder
+        load =
+            { unitId = truckId
+            , action =
+                PlannedOrder.SupplyTransfer
+                    { route = [ factory ]
+                    , destination = factory
+                    , passengers = []
+                    , handling =
+                        PlannedOrder.Loading
+                            (PlannedOrder.LoadingFactoryCargo
+                                { crates = 1, passengers = [] }
+                            )
+                    }
+            }
+
+        plan : Plan.Plan
+        plan =
+            Plan.addCrateDeployment placement Plan.empty
+
+        revoked : Plan.Plan
+        revoked =
+            Plan.revokeCrateDeployment placement plan
+    in
+    expect "truck and deployment reservations leave unfinished crates in production"
+        (Factory.cratesAt factory stock plan [ load ]
+            == { available = 0
+               , loading = 1
+               , deployments = [ placement ]
+               , building = [ 1 ]
+               }
+        )
+        ++ expect "revoking either reservation frees only its crate"
+            (((Factory.cratesAt factory stock revoked [ load ]).available == 1)
+                && ((Factory.cratesAt factory stock plan []).available == 1)
+            )
+
+
 factoryPlacementChecks : UnitId -> UnitId -> UnitId -> List String
 factoryPlacementChecks factoryUnitId truckId enemyId =
     let
@@ -281,7 +351,7 @@ factoryPlacementChecks factoryUnitId truckId enemyId =
                 context.map
                 context.units
                 context.movementRules
-                Plan.empty
+                []
                 queued
                 readyUnit
 
@@ -292,7 +362,7 @@ factoryPlacementChecks factoryUnitId truckId enemyId =
 
         order : UnitOrder.Order -> OrderPlanning.Model -> OrderPlanning.Model
         order option model =
-            OrderPlanning.applyOrder context.map context.units context.ownPlayer context.movementRules [] [] option model
+            OrderPlanning.applyOrder [] context.map context.units context.ownPlayer context.movementRules [] [] option model
                 |> fixtureValue
     in
     case begin planning of
@@ -309,7 +379,13 @@ factoryPlacementChecks factoryUnitId truckId enemyId =
                 pickMove : OrderPlanning.Model
                 pickMove =
                     order UnitOrder.Move picked
-                        |> OrderPlanning.reservePlanDestinations Plan.empty
+
+                boarding : OrderPlanning.Model
+                boarding =
+                    pickingSquare
+                        |> pick factory
+                        |> order UnitOrder.Move
+                        |> pick truckPosition
 
                 ordered : OrderPlanning.Model
                 ordered =
@@ -336,13 +412,27 @@ factoryPlacementChecks factoryUnitId truckId enemyId =
             expect "factory deployment requires a valid square before opening the order menu"
                 (OrderPlanning.orderMenuUnit context.map context.units pickingSquare
                     == Nothing
-                    && (pick truckPosition pickingSquare == pickingSquare)
+                    && (pick destination pickingSquare == pickingSquare)
                     && ((OrderPlanning.orderMenuUnit context.map context.units picked
                             |> Maybe.andThen Unit.mapPosition
                         )
                             == Just exit
                        )
                 )
+                ++ expect "deployed infantry can board a waiting truck and preserve its order"
+                    (List.member truckPosition (List.map .destination (OrderPlanning.moveOptions pickMove))
+                        && (OrderPlanning.orders boarding == orders)
+                        && (OrderPlanning.completedFactoryDeployment boarding
+                                == Just
+                                    (OrderPlanning.UnitDeployment
+                                        { unitId = factoryUnitId
+                                        , destination = factory
+                                        , path = [ factory, truckPosition ]
+                                        , attackDirection = Nothing
+                                        }
+                                    )
+                           )
+                    )
                 ++ expect "deployment routes start at the selected square and keep other orders separate"
                     ((OrderPlanning.orders ordered == orders)
                         && (saved
@@ -358,7 +448,9 @@ factoryPlacementChecks factoryUnitId truckId enemyId =
                     (List.any (\option -> option.destination == destination) (OrderPlanning.moveOptions pickMove))
                 ++ expect "saving a deployment returns to ordinary planning with the other orders intact"
                     ((TurnLifecycle.planning committed == Just planning)
-                        && (saved == OrderPlanning.completedFactoryDeployment ordered)
+                        && (Maybe.map OrderPlanning.UnitDeployment saved
+                                == OrderPlanning.completedFactoryDeployment ordered
+                           )
                     )
                 ++ expect "a deployment ending on an enemy start survives submission preparation"
                     (let
@@ -367,7 +459,7 @@ factoryPlacementChecks factoryUnitId truckId enemyId =
                             submissionContext context
                      in
                      OrderPlanning.submissionOrders
-                        { initial | queuedUnits = [ queued ] }
+                        { initial | reinforcement = fixtureReinforcement [ queued ] }
                         orders
                         (TurnLifecycle.draftFactoryPlan committed)
                         == Ok orders
@@ -375,11 +467,13 @@ factoryPlacementChecks factoryUnitId truckId enemyId =
                 ++ expect "holding saves a deployment on the factory without movement"
                     (OrderPlanning.completedFactoryDeployment holding
                         == Just
-                            { unitId = factoryUnitId
-                            , destination = factory
-                            , path = []
-                            , attackDirection = Nothing
-                            }
+                            (OrderPlanning.UnitDeployment
+                                { unitId = factoryUnitId
+                                , destination = factory
+                                , path = []
+                                , attackDirection = Nothing
+                                }
+                            )
                     )
                 ++ expect "canceling factory deployment preserves battlefield orders"
                     (OrderPlanning.setSelection Nothing pickingSquare
@@ -400,6 +494,189 @@ factoryPlacementChecks factoryUnitId truckId enemyId =
 
         Nothing ->
             [ "ordinary planning could not enter factory exit selection" ]
+
+
+factoryPickupChecks : UnitId -> UnitId -> UnitId -> List String
+factoryPickupChecks infantryId truckId otherId =
+    let
+        factory : Coordinate
+        factory =
+            { x = 2, y = 2 }
+
+        pickup : Coordinate
+        pickup =
+            { x = 1, y = 2 }
+
+        start : Coordinate
+        start =
+            { x = 1, y = 1 }
+
+        truck : Unit
+        truck =
+            unit truckId Kind.Truck (Location.OnMap pickup)
+
+        infantry : QueuedUnit
+        infantry =
+            { id = infantryId
+            , factory = factory
+            , kind = Kind.Infantry
+            , turnsLeft = 0
+            }
+
+        waiting : Plan.Deployment
+        waiting =
+            { unitId = infantryId
+            , destination = pickup
+            , path = []
+            , attackDirection = Nothing
+            }
+
+        hold : PlannedOrder.PlannedOrder
+        hold =
+            { unitId = truckId, action = PlannedOrder.Hold pickup }
+
+        begin :
+            BoardFixture
+            -> List PlannedOrder.PlannedOrder
+            -> List Factory.Reinforcement
+            -> QueuedUnit
+            -> Maybe OrderPlanning.Model
+        begin fixture orders reinforcements queued =
+            OrderPlanning.startFactoryDeployment
+                fixture.map
+                fixture.units
+                fixture.movementRules
+                reinforcements
+                queued
+                (unit queued.id queued.kind (Location.OnMap factory))
+                (OrderPlanning.setOrders orders OrderPlanning.init)
+
+        savesPickup :
+            BoardFixture
+            -> List PlannedOrder.PlannedOrder
+            -> PlannedOrder.PlannedOrder
+            -> Bool
+        savesPickup fixture orders expected =
+            let
+                context : OrderPlanning.SubmissionContext
+                context =
+                    submissionContext fixture
+
+                result : OrderPlanning.Model
+                result =
+                    OrderPlanning.FactoryDeploymentOrdered
+                        (OrderPlanning.UnitDeployment waiting)
+                        [ expected ]
+
+                submitted :
+                    Result
+                        OrderPlanning.InvariantViolation
+                        (List PlannedOrder.PlannedOrder)
+                submitted =
+                    OrderPlanning.submissionOrders
+                        { context | reinforcement = fixtureReinforcement [ infantry ] }
+                        [ expected ]
+                        (Plan.addDeployment waiting Plan.empty)
+            in
+            case begin fixture orders [] infantry of
+                Just placing ->
+                    (OrderPlanning.selectTile
+                        fixture.map
+                        fixture.units
+                        fixture.ownPlayer
+                        fixture.movementRules
+                        []
+                        []
+                        pickup
+                        placing
+                        == IC.happy result
+                    )
+                        && (submitted == Ok [ expected ])
+
+                Nothing ->
+                    False
+
+        offered : Maybe OrderPlanning.Model -> Bool
+        offered =
+            Maybe.andThen OrderPlanning.factoryDeploymentSquares
+                >> Maybe.map (List.member pickup)
+                >> Maybe.withDefault False
+
+        parked : BoardFixture
+        parked =
+            board [ truck ]
+
+        arriving : BoardFixture
+        arriving =
+            board [ Unit.setOnMap start truck ]
+
+        arrival : PlannedOrder.PlannedOrder
+        arrival =
+            fixtureMove truckId start pickup
+
+        departure : PlannedOrder.PlannedOrder
+        departure =
+            fixtureMove truckId pickup start
+
+        enemy : BoardFixture
+        enemy =
+            board [ { truck | playerNumber = PlayerNumber.Player2 } ]
+
+        gun : QueuedUnit
+        gun =
+            { infantry | kind = Kind.FieldGun }
+
+        lastBerth : Unit
+        lastBerth =
+            Unit.setCargoCapacity 1 truck
+
+        full : BoardFixture
+        full =
+            board
+                [ lastBerth
+                , unit otherId Kind.Infantry (Location.Aboard truckId)
+                ]
+
+        reserved : List Factory.Reinforcement
+        reserved =
+            List.filterMap
+                (fixtureReinforcement [ { infantry | id = otherId } ])
+                [ { waiting | unitId = otherId } ]
+
+        anotherRider :
+            BoardFixture
+            -> List PlannedOrder.PlannedOrder
+            -> Bool
+        anotherRider fixture orders =
+            offered (begin fixture orders reserved infantry)
+    in
+    List.concat
+        [ expect "direct deployment gives an unordered truck a hold"
+            (savesPickup parked [] hold)
+        , expect "direct deployment preserves a parked truck's hold"
+            (savesPickup parked [ hold ] hold)
+        , expect "ordering the truck first preserves its pickup route"
+            (savesPickup arriving [ arrival ] arrival)
+        , expect "revoking the parked truck cancels its direct deployment"
+            (OrderDependencies.revokeDependentDeployments
+                parked.units
+                { before = [ hold ], after = [] }
+                (Plan.addDeployment waiting Plan.empty)
+                == Plan.empty
+            )
+        , expect "only infantry can deploy directly into a friendly parked truck"
+            (not (offered (begin parked [] [] gun))
+                && not (offered (begin enemy [] [] infantry))
+                && not (offered (begin parked [ departure ] [] infantry))
+            )
+        , expect "existing and newly reserved riders both use a berth"
+            (anotherRider parked [ hold ]
+                && not (anotherRider (board [ lastBerth ]) [ hold ])
+                && not (offered (begin full [] [] infantry))
+            )
+        , expect "only one infantry can deploy on an arriving truck's empty pickup square"
+            (not (anotherRider arriving [ arrival ]))
+        ]
 
 
 deployingTruckChecks : UnitId -> UnitId -> UnitId -> List String
@@ -458,7 +735,7 @@ deployingTruckChecks truckId gunId tankId =
                 fixture.map
                 fixture.units
                 fixture.movementRules
-                Plan.empty
+                []
                 queued
                 (unit truckId Kind.Truck (Location.OnMap factory))
                 OrderPlanning.init
@@ -472,7 +749,7 @@ deployingTruckChecks truckId gunId tankId =
                 moving : OrderPlanning.Model
                 moving =
                     pick exit placing
-                        |> OrderPlanning.applyOrder
+                        |> OrderPlanning.applyOrder []
                             fixture.map
                             fixture.units
                             fixture.ownPlayer
@@ -481,8 +758,6 @@ deployingTruckChecks truckId gunId tankId =
                             []
                             UnitOrder.Move
                         |> fixtureValue
-                        |> OrderPlanning.reservePlanDestinations
-                            Plan.empty
 
                 highlighted : Coordinate -> Bool
                 highlighted position =
@@ -550,6 +825,20 @@ deployingTruckChecks truckId gunId tankId =
                         , after = after
                         }
                         plan
+
+                gunChoices : List UnitOrder.Order
+                gunChoices =
+                    let
+                        arriving : List Factory.Reinforcement
+                        arriving =
+                            Plan.deployments plan
+                                |> List.filterMap (fixtureReinforcement [ queued ])
+                    in
+                    OrderPlanning.availableOrders arriving
+                        fixture.units
+                        []
+                        (unit gunId Kind.FieldGun (Location.OnMap pickup))
+                        OrderPlanning.init
             in
             expect "a deploying truck can reach the gun but cannot spawn on it or pick up a tank"
                 ((pick pickup placing == placing)
@@ -561,17 +850,376 @@ deployingTruckChecks truckId gunId tankId =
                     ((savedDestination == Just pickup)
                         && (TurnLifecycle.orders saved == [ wait ])
                     )
-                ++ expect "only revoking the passenger cancels the truck deployment"
-                    ((planAfterRevoking gunId == Plan.empty)
+                ++ expect "the truck deployment survives revoking either the passenger hold or an unrelated hold"
+                    ((planAfterRevoking gunId == plan)
                         && (planAfterRevoking tankId == plan)
                     )
+                ++ expect "the waiting gun can move away or hold for the deploying truck"
+                    (gunChoices == [ UnitOrder.Move, UnitOrder.HoldPosition ])
                 ++ expect "the truck pickup passes submission with the other unit's default hold"
                     (OrderPlanning.submissionOrders
-                        { submission | queuedUnits = [ queued ] }
+                        { submission | reinforcement = fixtureReinforcement [ queued ] }
                         (TurnLifecycle.orders saved)
                         plan
                         == Ok [ wait, tankHold ]
                     )
+
+
+factoryBoardingChecks : UnitId -> UnitId -> UnitId -> List String
+factoryBoardingChecks passengerId truckId otherId =
+    let
+        exit : Coordinate
+        exit =
+            { x = 1, y = 1 }
+
+        start : Coordinate
+        start =
+            { x = 2, y = 1 }
+
+        meeting : Coordinate
+        meeting =
+            { x = 1, y = 2 }
+
+        truck : Unit
+        truck =
+            unit truckId Kind.Truck (Location.OnMap start)
+
+        passenger : QueuedUnit
+        passenger =
+            { id = passengerId
+            , kind = Kind.FieldGun
+            , factory = exit
+            , turnsLeft = 0
+            }
+
+        waiting : Plan.Deployment
+        waiting =
+            { unitId = passengerId
+            , destination = exit
+            , path = []
+            , attackDirection = Nothing
+            }
+
+        moving : Plan.Deployment
+        moving =
+            { waiting | path = [ exit, meeting ] }
+
+        preview : Plan.Deployment -> List Unit -> OrderPlanning.Model
+        preview deployment units =
+            let
+                moveBoard : BoardFixture
+                moveBoard =
+                    board units
+
+                arrivals : List Factory.Reinforcement
+                arrivals =
+                    List.filterMap
+                        (fixtureReinforcement [ passenger ])
+                        [ deployment ]
+            in
+            OrderPlanning.selectUnit
+                moveBoard.map
+                units
+                moveBoard.ownPlayer
+                moveBoard.movementRules
+                []
+                []
+                truckId
+                OrderPlanning.init
+                |> IC.andThen
+                    (OrderPlanning.applyOrder
+                        arrivals
+                        moveBoard.map
+                        units
+                        moveBoard.ownPlayer
+                        moveBoard.movementRules
+                        []
+                        []
+                        UnitOrder.Move
+                    )
+                |> fixtureValue
+
+        highlighted : Coordinate -> OrderPlanning.Model -> Bool
+        highlighted square planning =
+            OrderPlanning.moveOptions planning
+                |> List.any (\option -> option.destination == square)
+
+        fixture : BoardFixture
+        fixture =
+            board [ truck ]
+
+        pickup : OrderPlanning.Model
+        pickup =
+            preview waiting fixture.units
+
+        saved : List PlannedOrder.PlannedOrder
+        saved =
+            pickup
+                |> OrderPlanning.extendPath
+                    fixture.map
+                    fixture.units
+                    fixture.ownPlayer
+                    fixture.movementRules
+                    DirectionEnum.West
+                |> OrderPlanning.confirmPath
+                    fixture.map
+                    fixture.units
+                    fixture.ownPlayer
+                    fixture.movementRules
+                    []
+                    []
+                |> fixtureValue
+                |> OrderPlanning.orders
+
+        context : OrderPlanning.SubmissionContext
+        context =
+            submissionContext fixture
+
+        prepared : Result OrderPlanning.InvariantViolation (List PlannedOrder.PlannedOrder)
+        prepared =
+            OrderPlanning.submissionOrders
+                { context | reinforcement = fixtureReinforcement [ passenger ] }
+                saved
+                (Plan.addDeployment waiting Plan.empty)
+
+        full : List Unit
+        full =
+            [ Unit.setCargoCapacity 1 truck
+            , unit otherId Kind.Infantry (Location.Aboard truckId)
+            ]
+
+        incoming : OrderPlanning.Model
+        incoming =
+            preview moving fixture.units
+
+        arrivingTruck : Plan.Deployment
+        arrivingTruck =
+            { waiting
+                | unitId = truckId
+                , destination = start
+                , path = [ start, exit ]
+            }
+
+        truckPlan : Plan.Plan
+        truckPlan =
+            Plan.addDeployment arrivingTruck Plan.empty
+
+        secondPassenger : Unit
+        secondPassenger =
+            unit otherId Kind.Infantry (Location.OnMap meeting)
+
+        boarding : PlannedOrder.PlannedOrder
+        boarding =
+            { unitId = otherId
+            , action =
+                PlannedOrder.Move
+                    { move =
+                        { destination = exit
+                        , path = [ meeting, exit ]
+                        , cost = 2
+                        }
+                    , unloads = []
+                    }
+            }
+
+        arrivingPassenger : Plan.Deployment
+        arrivingPassenger =
+            let
+                origin : Coordinate
+                origin =
+                    { x = 0, y = 1 }
+            in
+            { waiting
+                | destination = origin
+                , path = [ origin, exit ]
+            }
+
+        passengerPlan : Plan.Plan
+        passengerPlan =
+            Plan.addDeployment arrivingPassenger Plan.empty
+
+        mixed : BoardFixture
+        mixed =
+            board [ truck, secondPassenger ]
+
+        revokePickup : UnitId -> TurnLifecycle.Phase
+        revokePickup id =
+            let
+                before : OrderPlanning.Model
+                before =
+                    OrderPlanning.setOrders
+                        (boarding :: saved)
+                        OrderPlanning.init
+
+                after : OrderPlanning.Model
+                after =
+                    OrderPlanning.revokeOrders mixed.units [ id ] before
+                        |> fixtureValue
+            in
+            TurnLifecycle.applyPlanningEdit mixed.units
+                { unitPlanning = before
+                , factoryPlan = passengerPlan
+                }
+                after
+
+        withoutRider : TurnLifecycle.Phase
+        withoutRider =
+            revokePickup otherId
+
+        withoutTruck : TurnLifecycle.Phase
+        withoutTruck =
+            revokePickup truckId
+
+        mixedSubmission : OrderPlanning.SubmissionContext
+        mixedSubmission =
+            let
+                initial : OrderPlanning.SubmissionContext
+                initial =
+                    submissionContext mixed
+            in
+            { initial | reinforcement = fixtureReinforcement [ passenger ] }
+
+        defaultHold : PlannedOrder.PlannedOrder
+        defaultHold =
+            { unitId = otherId, action = PlannedOrder.Hold meeting }
+
+        queuedTruck : QueuedUnit
+        queuedTruck =
+            { passenger | id = truckId, kind = Kind.Truck }
+
+        cancelDeployment :
+            List Unit
+            -> List PlannedOrder.PlannedOrder
+            -> Plan.Plan
+            -> Plan.Deployment
+            -> Maybe OrderDependencies.DeploymentRevocations
+        cancelDeployment units orders plan deployment =
+            fixtureReinforcement [ passenger, queuedTruck ] deployment
+                |> Maybe.map
+                    (OrderDependencies.deploymentRevocations
+                        units
+                        orders
+                        plan
+                    )
+
+        cancelPassenger :
+            List PlannedOrder.PlannedOrder
+            -> Maybe OrderDependencies.DeploymentRevocations
+        cancelPassenger orders =
+            cancelDeployment
+                mixed.units
+                orders
+                passengerPlan
+                arrivingPassenger
+
+        bothDeploying : Plan.Plan
+        bothDeploying =
+            Plan.addDeployment arrivingTruck passengerPlan
+
+        passengerOnly : Maybe OrderDependencies.DeploymentRevocations
+        passengerOnly =
+            Just { orders = [], deployments = [ passengerId ] }
+
+        retainedTruck : Plan.Plan
+        retainedTruck =
+            OrderDependencies.revokeDependentDeployments
+                [ unit passengerId Kind.FieldGun (Location.OnMap exit)
+                , secondPassenger
+                ]
+                { before =
+                    [ { unitId = passengerId
+                      , action = PlannedOrder.Hold exit
+                      }
+                    , boarding
+                    ]
+                , after = [ boarding ]
+                }
+                truckPlan
+
+        sharedPlan : Plan.Plan
+        sharedPlan =
+            Plan.addDeployment waiting truckPlan
+
+        revokingDeployment : Maybe OrderDependencies.DeploymentRevocations
+        revokingDeployment =
+            cancelDeployment
+                [ secondPassenger ]
+                [ boarding ]
+                sharedPlan
+                waiting
+
+        revokingTruck : Maybe OrderDependencies.DeploymentRevocations
+        revokingTruck =
+            cancelDeployment
+                [ secondPassenger ]
+                [ boarding ]
+                bothDeploying
+                arrivingTruck
+
+        withReinforcements : Factory.Transport
+        withReinforcements =
+            Factory.transport
+                (List.filterMap (fixtureReinforcement [ passenger ]) [ waiting ])
+                fixture.units
+                saved
+    in
+    List.concat
+        [ expect "a truck can pick up a deployment at its exit without duplicating its order"
+            (highlighted exit pickup
+                && (List.map .unitId saved == [ truckId ])
+                && (List.map PlannedOrder.destination saved == [ exit ])
+                && (prepared == Ok saved)
+            )
+        , expect "a moving reinforcement can be collected only at its destination"
+            (highlighted meeting incoming
+                && not (highlighted exit incoming)
+            )
+        , expect "a truck with no berth cannot pick up a deployment"
+            (not (highlighted exit (preview waiting full)))
+        , expect "the cargo picker reserves a berth for the deploying passenger"
+            (PlannedTransport.cargoRoom
+                withReinforcements.units
+                truck
+                withReinforcements.orders
+                == 1
+            )
+        , expect "canceling a pickup leaves the waiting deployment in place"
+            (OrderDependencies.revokeDependentDeployments
+                fixture.units
+                { before = saved, after = [] }
+                (Plan.addDeployment waiting Plan.empty)
+                == Plan.addDeployment waiting Plan.empty
+            )
+        , expect "revoking the on-map rider keeps the truck and moving reinforcement ready to submit"
+            ((TurnLifecycle.orders withoutRider == saved)
+                && (TurnLifecycle.draftFactoryPlan withoutRider == passengerPlan)
+                && (OrderPlanning.submissionOrders mixedSubmission
+                        (TurnLifecycle.orders withoutRider)
+                        (TurnLifecycle.draftFactoryPlan withoutRider)
+                        == Ok (saved ++ [ defaultHold ])
+                   )
+            )
+        , expect "revoking the truck clears both on-map and deploying boarding moves"
+            (List.isEmpty (TurnLifecycle.orders withoutTruck)
+                && (TurnLifecycle.draftFactoryPlan withoutTruck == Plan.empty)
+            )
+        , expect "revoking a deploying rider keeps the truck with or without another rider"
+            ((cancelPassenger (boarding :: saved) == passengerOnly)
+                && (cancelPassenger saved == passengerOnly)
+                && (cancelDeployment [] [] bothDeploying arrivingPassenger == passengerOnly)
+            )
+        , expect "revoking a deploying truck clears both riders' moves"
+            (revokingTruck
+                == Just
+                    { orders = [ otherId ]
+                    , deployments = [ truckId, passengerId ]
+                    }
+            )
+        , expect "revoking one rider keeps a deployed truck and its other rider"
+            ((retainedTruck == truckPlan)
+                && (revokingDeployment == passengerOnly)
+            )
+        ]
 
 
 reservedFactoryDestinationChecks : UnitId -> UnitId -> List String
@@ -602,21 +1250,28 @@ reservedFactoryDestinationChecks tankId deploymentId =
             OrderPlanning.selectUnit fixture.map fixture.units fixture.ownPlayer rules [] [] tankId OrderPlanning.init
                 |> fixtureValue
 
-        picking : UnitOrder.Order -> OrderPlanning.Model
-        picking order =
-            OrderPlanning.applyOrder fixture.map fixture.units fixture.ownPlayer rules [] [] order selected
-                |> fixtureValue
+        queued : QueuedUnit
+        queued =
+            { id = deploymentId
+            , kind = Kind.Infantry
+            , factory = exit
+            , turnsLeft = 0
+            }
 
-        reserve : OrderPlanning.Model -> OrderPlanning.Model
-        reserve =
-            Plan.empty
-                |> Plan.addDeployment
-                    { unitId = deploymentId
-                    , destination = exit
-                    , path = []
-                    , attackDirection = Nothing
-                    }
-                |> OrderPlanning.reservePlanDestinations
+        reserved : List Factory.Reinforcement
+        reserved =
+            [ { unitId = deploymentId
+              , destination = exit
+              , path = []
+              , attackDirection = Nothing
+              }
+            ]
+                |> List.filterMap (fixtureReinforcement [ queued ])
+
+        picking : List Factory.Reinforcement -> UnitOrder.Order -> OrderPlanning.Model
+        picking deployments order =
+            OrderPlanning.applyOrder deployments fixture.map fixture.units fixture.ownPlayer rules [] [] order selected
+                |> fixtureValue
 
         pick : Coordinate -> OrderPlanning.Model -> OrderPlanning.Model
         pick destination planning =
@@ -625,8 +1280,7 @@ reservedFactoryDestinationChecks tankId deploymentId =
 
         previewAtExit : OrderPlanning.Model
         previewAtExit =
-            picking UnitOrder.Move
-                |> reserve
+            picking reserved UnitOrder.Move
                 |> OrderPlanning.extendPath fixture.map fixture.units fixture.ownPlayer rules DirectionEnum.East
 
         confirmedAtExit : OrderPlanning.Model
@@ -645,7 +1299,7 @@ reservedFactoryDestinationChecks tankId deploymentId =
                 let
                     planning : OrderPlanning.Model
                     planning =
-                        reserve (picking order)
+                        picking reserved order
                 in
                 not (List.member exit (List.map .destination (OrderPlanning.moveOptions planning)))
                     && unavailable (pick exit planning)
@@ -659,7 +1313,7 @@ reservedFactoryDestinationChecks tankId deploymentId =
                 && (List.map PlannedOrder.destination (OrderPlanning.orders (pick beyond previewAtExit)) == [ beyond ])
             )
         ++ expect "a move can end on a square without a saved factory exit"
-            (List.map PlannedOrder.destination (OrderPlanning.orders (pick exit (picking UnitOrder.Move))) == [ exit ])
+            (List.map PlannedOrder.destination (OrderPlanning.orders (pick exit (picking [] UnitOrder.Move))) == [ exit ])
 
 
 factorySubmissionChecks : UnitId -> UnitId -> UnitId -> List String
@@ -706,7 +1360,7 @@ factorySubmissionChecks queuedId truckId passengerId =
                     submissionContext (board units)
             in
             OrderPlanning.submissionOrders
-                { context | queuedUnits = [ queued ] }
+                { context | reinforcement = fixtureReinforcement [ queued ] }
                 drafts
                 plan
 
@@ -715,14 +1369,8 @@ factorySubmissionChecks queuedId truckId passengerId =
             unit truckId Kind.Truck (Location.OnMap position)
 
         truckMove : Coordinate -> Coordinate -> PlannedOrder.PlannedOrder
-        truckMove origin destinationSquare =
-            { unitId = truckId
-            , action =
-                PlannedOrder.Move
-                    { move = { destination = destinationSquare, cost = 2, path = [ origin, destinationSquare ] }
-                    , unloads = []
-                    }
-            }
+        truckMove =
+            fixtureMove truckId
 
         departure : PlannedOrder.PlannedOrder
         departure =
@@ -760,7 +1408,7 @@ factorySubmissionChecks queuedId truckId passengerId =
                     }
             in
             OrderPlanning.submissionOrders
-                { context | queuedUnits = [ queued, second ] }
+                { context | reinforcement = fixtureReinforcement [ queued, second ] }
                 []
                 deployments
 
@@ -858,8 +1506,12 @@ factorySubmissionChecks queuedId truckId passengerId =
         )
         ++ expect "a default hold can block a factory exit"
             (prepare [ truckAt exit ] [] == Err (blockedExit (Factory.ExitOccupied truckId)))
-        ++ expect "a unit move can block a factory route's final destination"
+        ++ expect "a deployed passenger can meet a truck at the end of both routes"
             (prepare [ truckAt { x = 3, y = 3 } ] [ truckMove { x = 3, y = 3 } destination ]
+                == Ok [ truckMove { x = 3, y = 3 } destination ]
+            )
+        ++ expect "a moving tank still blocks a factory route's final destination"
+            (prepare [ unit truckId Kind.Tank (Location.OnMap { x = 3, y = 3 }) ] [ truckMove { x = 3, y = 3 } destination ]
                 == Err
                     (OrderPlanning.FactoryDeploymentBlocked
                         queued
@@ -1023,15 +1675,21 @@ factoryUnloadReservationChecks queuedId truckId passengerId =
 
         exits : Factory.ExitReservations
         exits =
-            Factory.exitReservations fixture.units unloadFirst []
+            Factory.exitReservations
+                fixture.ownPlayer
+                fixture.units
+                unloadFirst
+                []
 
         factoryOptions : List Coordinate
         factoryOptions =
-            Factory.deploymentSquares
+            Factory.deploymentTargets
                 fixture.map
                 fixture.movementRules
                 exits
                 queued
+                (unit queued.id queued.kind (Location.OnMap factory))
+                |> List.map .position
     in
     expect "a saved deployment excludes its exit and destination from the passenger picker"
         (List.member exit (destinations unreserved)
@@ -1118,7 +1776,8 @@ missingPlanningDataChecks infantryId truckId otherTruckId =
                         (Just (UnitSelection { id = truckId, interaction = OrderMenu (ChoosingOrder Nothing) }))
                         OrderPlanning.init
             in
-            OrderPlanning.applyOrder context.map
+            OrderPlanning.applyOrder []
+                context.map
                 context.units
                 context.ownPlayer
                 rules
@@ -1280,7 +1939,7 @@ interruptedDismountChecks infantryId truckId passengerId =
 
                 hold : OrderPlanning.Model -> OrderPlanning.Model
                 hold model =
-                    OrderPlanning.applyOrder context.map context.units context.ownPlayer context.movementRules [] [] UnitOrder.HoldPosition model
+                    OrderPlanning.applyOrder [] context.map context.units context.ownPlayer context.movementRules [] [] UnitOrder.HoldPosition model
                         |> fixtureValue
 
                 escaped : OrderPlanning.Model
@@ -1301,7 +1960,7 @@ interruptedDismountChecks infantryId truckId passengerId =
 
                 movingInfantry : OrderPlanning.Model
                 movingInfantry =
-                    OrderPlanning.applyOrder context.map context.units context.ownPlayer context.movementRules [] [] UnitOrder.Move ready
+                    OrderPlanning.applyOrder [] context.map context.units context.ownPlayer context.movementRules [] [] UnitOrder.Move ready
                         |> fixtureValue
 
                 checklist : OrderPlanning.Model
@@ -1347,7 +2006,7 @@ interruptedDismountChecks infantryId truckId passengerId =
                 deployOtherPassenger fixture =
                     escaped
                         |> (OrderPlanning.selectUnit fixture.map fixture.units fixture.ownPlayer fixture.movementRules [] [] otherTruckId >> fixtureValue)
-                        |> (OrderPlanning.applyOrder fixture.map fixture.units fixture.ownPlayer fixture.movementRules [] [] UnitOrder.Move >> fixtureValue)
+                        |> (OrderPlanning.applyOrder [] fixture.map fixture.units fixture.ownPlayer fixture.movementRules [] [] UnitOrder.Move >> fixtureValue)
                         |> (OrderPlanning.selectTile fixture.map fixture.units fixture.ownPlayer fixture.movementRules [] [] { x = 5, y = 3 } >> fixtureValue)
                         |> OrderPlanning.toggleUnloadPassenger gunId True
                         |> (OrderPlanning.confirmPassengers fixture.map fixture.units fixture.ownPlayer fixture.movementRules [] [] >> fixtureValue)
@@ -1528,7 +2187,7 @@ diggingTerrainChecks infantryId =
 
                 applied : OrderPlanning.Model
                 applied =
-                    OrderPlanning.applyOrder context.map context.units context.ownPlayer context.movementRules [] buildings UnitOrder.DigIn selected
+                    OrderPlanning.applyOrder [] context.map context.units context.ownPlayer context.movementRules [] buildings UnitOrder.DigIn selected
                         |> fixtureValue
             in
             List.concat
@@ -1619,7 +2278,7 @@ sabotagePlanningChecks infantryId truckId =
 
         saved : OrderPlanning.Model
         saved =
-            OrderPlanning.applyOrder context.map context.units context.ownPlayer context.movementRules [] [ depot ] UnitOrder.Sabotage selected
+            OrderPlanning.applyOrder [] context.map context.units context.ownPlayer context.movementRules [] [ depot ] UnitOrder.Sabotage selected
                 |> fixtureValue
 
         blocked : List Unit
@@ -1652,7 +2311,7 @@ sabotagePlanningChecks infantryId truckId =
 
         fortressSaved : OrderPlanning.Model
         fortressSaved =
-            OrderPlanning.applyOrder context.map context.units context.ownPlayer context.movementRules [] [ fortress ] UnitOrder.Sabotage fortressSelected
+            OrderPlanning.applyOrder [] context.map context.units context.ownPlayer context.movementRules [] [ fortress ] UnitOrder.Sabotage fortressSelected
                 |> fixtureValue
     in
     List.concat
@@ -1743,7 +2402,7 @@ groundPickupChecks infantryId truckId =
         hold context id =
             OrderPlanning.init
                 |> OrderPlanning.selectUnit context.map context.units context.ownPlayer context.movementRules context.supplyCrates context.buildings id
-                |> IC.andThen (OrderPlanning.applyOrder context.map context.units context.ownPlayer context.movementRules context.supplyCrates context.buildings UnitOrder.HoldPosition)
+                |> IC.andThen (OrderPlanning.applyOrder [] context.map context.units context.ownPlayer context.movementRules context.supplyCrates context.buildings UnitOrder.HoldPosition)
                 |> fixtureValue
 
         asksFor : ResourceKind -> OrderPlanning.Model -> Bool
@@ -1796,7 +2455,7 @@ groundPickupChecks infantryId truckId =
                 moving =
                     OrderPlanning.init
                         |> OrderPlanning.selectUnit movingContext.map movingContext.units movingContext.ownPlayer movingContext.movementRules movingContext.supplyCrates movingContext.buildings truckId
-                        |> IC.andThen (OrderPlanning.applyOrder movingContext.map movingContext.units movingContext.ownPlayer movingContext.movementRules movingContext.supplyCrates movingContext.buildings UnitOrder.Move)
+                        |> IC.andThen (OrderPlanning.applyOrder [] movingContext.map movingContext.units movingContext.ownPlayer movingContext.movementRules movingContext.supplyCrates movingContext.buildings UnitOrder.Move)
                         |> IC.andThen (OrderPlanning.selectTile movingContext.map movingContext.units movingContext.ownPlayer movingContext.movementRules movingContext.supplyCrates movingContext.buildings { x = 3, y = 1 })
                         |> fixtureValue
 
@@ -1931,7 +2590,7 @@ cargoLoadingChecks infantryId truckId passengerId =
         hold fixture =
             OrderPlanning.init
                 |> OrderPlanning.selectUnit fixture.map fixture.units fixture.ownPlayer fixture.movementRules fixture.supplyCrates fixture.buildings truckId
-                |> IC.andThen (OrderPlanning.applyOrder fixture.map fixture.units fixture.ownPlayer fixture.movementRules fixture.supplyCrates fixture.buildings UnitOrder.HoldPosition)
+                |> IC.andThen (OrderPlanning.applyOrder [] fixture.map fixture.units fixture.ownPlayer fixture.movementRules fixture.supplyCrates fixture.buildings UnitOrder.HoldPosition)
                 |> fixtureValue
 
         skipsLoading : OrderPlanning.Model -> Bool
@@ -2061,7 +2720,7 @@ cargoLoadingChecks infantryId truckId passengerId =
                     fixture.buildings
                     id
                 |> IC.andThen
-                    (OrderPlanning.applyOrder
+                    (OrderPlanning.applyOrder []
                         fixture.map
                         fixture.units
                         fixture.ownPlayer
@@ -2416,11 +3075,13 @@ mutualPickupChecks infantryId truckId thirdId =
         truck =
             unit truckId Kind.Truck (Location.OnMap { x = 3, y = 1 })
 
+        gunOrigin : Coordinate
+        gunOrigin =
+            { x = 2, y = 1 }
+
         gun : Unit
         gun =
-            unit thirdId
-                Kind.FieldGun
-                (Location.OnMap { x = 2, y = 1 })
+            unit thirdId Kind.FieldGun (Location.OnMap gunOrigin)
 
         infantry : Unit
         infantry =
@@ -2436,7 +3097,7 @@ mutualPickupChecks infantryId truckId thirdId =
         startMove fixture id model =
             model
                 |> OrderPlanning.selectUnit fixture.map fixture.units fixture.ownPlayer fixture.movementRules fixture.supplyCrates fixture.buildings id
-                |> IC.andThen (OrderPlanning.applyOrder fixture.map fixture.units fixture.ownPlayer fixture.movementRules fixture.supplyCrates fixture.buildings UnitOrder.Move)
+                |> IC.andThen (OrderPlanning.applyOrder [] fixture.map fixture.units fixture.ownPlayer fixture.movementRules fixture.supplyCrates fixture.buildings UnitOrder.Move)
                 |> fixtureValue
 
         saveMove : BoardFixture -> UnitId -> OrderPlanning.Model -> OrderPlanning.Model
@@ -2520,6 +3181,28 @@ mutualPickupChecks infantryId truckId thirdId =
             OrderDependencies.revoke context.units [ infantryId ] (OrderPlanning.orders truckSecond)
                 |> fixtureValue
 
+        delivery : PlannedOrder.PlannedOrder
+        delivery =
+            { unitId = truckId
+            , action =
+                PlannedOrder.SupplyTransfer
+                    { route =
+                        [ { x = 3, y = 1 }
+                        , { x = 3, y = 2 }
+                        , destination
+                        ]
+                    , destination = destination
+                    , handling =
+                        PlannedOrder.UnloadingCrates
+                            [ { cargoIndex = 0
+                              , destination = gunOrigin
+                              }
+                            ]
+                            Nothing
+                    , passengers = []
+                    }
+            }
+
         secondTruck : Unit
         secondTruck =
             unit thirdId
@@ -2537,6 +3220,32 @@ mutualPickupChecks infantryId truckId thirdId =
         claimed : OrderPlanning.Model
         claimed =
             saveMove twoTrucks truckId OrderPlanning.init
+
+        withoutHold : OrderPlanning.Model
+        withoutHold =
+            OrderPlanning.revokeOrders
+                twoTrucks.units
+                [ infantryId ]
+                claimed
+                |> fixtureValue
+
+        pickupRoute : OrderPlanning.Model -> List PlannedOrder.PlannedOrder
+        pickupRoute planning =
+            OrderPlanning.orders planning
+                |> List.filter (\order -> order.unitId == truckId)
+
+        leavingPickup : OrderPlanning.Model
+        leavingPickup =
+            startMove twoTrucks infantryId withoutHold
+                |> OrderPlanning.selectTile
+                    twoTrucks.map
+                    twoTrucks.units
+                    twoTrucks.ownPlayer
+                    twoTrucks.movementRules
+                    []
+                    []
+                    { x = 3, y = 2 }
+                |> fixtureValue
 
         competing : OrderPlanning.Model
         competing =
@@ -2626,8 +3335,24 @@ mutualPickupChecks infantryId truckId thirdId =
                 && OrderPlanning.destinationFeedback rejectedAttackPickup
                 == DestinationUnavailable
             )
-        , expect "revoking either moving rendezvous partner clears dependent pickup orders"
-            (List.isEmpty revokedTruck && List.isEmpty revokedPassenger)
+        , expect "revoking the truck clears the boarding move"
+            (List.isEmpty revokedTruck)
+        , expect "revoking the last moving passenger preserves the truck route"
+            (revokedPassenger == pickupRoute truckSecond)
+        , expect "revoking a boarding passenger preserves delivery to its starting square"
+            (OrderDependencies.revoke
+                [ addFreight truck, gun ]
+                [ gun.id ]
+                (delivery :: OrderPlanning.orders fieldGunFirst)
+                == IC.happy [ delivery ]
+            )
+        , expect "a passenger without its automatic hold still occupies a berth until it moves away"
+            ((passengers twoTrucks truck withoutHold == [ infantryId ])
+                && (OrderPlanning.orders withoutHold == pickupRoute claimed)
+                && List.isEmpty (passengers twoTrucks truck leavingPickup)
+                && (List.length (OrderPlanning.orders leavingPickup) == 2)
+                && (pickupRoute leavingPickup == pickupRoute claimed)
+            )
         , expect "a second truck cannot preview an already planned pickup"
             (PlannedTransport.loadingTarget
                 twoTrucks.units
@@ -2967,7 +3692,7 @@ planningChecks infantryId truckId passengerId =
                         infantryId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         attackContext.map
                         attackContext.units
                         attackContext.ownPlayer
@@ -3069,7 +3794,7 @@ planningChecks infantryId truckId passengerId =
                         infantryId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         lowSupplyContext.map
                         lowSupplyContext.units
                         lowSupplyContext.ownPlayer
@@ -3105,7 +3830,7 @@ planningChecks infantryId truckId passengerId =
                         infantryId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         context.map
                         context.units
                         context.ownPlayer
@@ -3159,7 +3884,7 @@ planningChecks infantryId truckId passengerId =
                         infantryId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         indirectContext.map
                         indirectContext.units
                         indirectContext.ownPlayer
@@ -3241,7 +3966,7 @@ planningChecks infantryId truckId passengerId =
                         infantryId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         outOfRangeContext.map
                         outOfRangeContext.units
                         outOfRangeContext.ownPlayer
@@ -3265,7 +3990,7 @@ planningChecks infantryId truckId passengerId =
                         infantryId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         context.map
                         context.units
                         context.ownPlayer
@@ -3289,7 +4014,7 @@ planningChecks infantryId truckId passengerId =
                         infantryId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         context.map
                         context.units
                         context.ownPlayer
@@ -3338,7 +4063,7 @@ planningChecks infantryId truckId passengerId =
                         infantryId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         context.map
                         context.units
                         context.ownPlayer
@@ -3370,7 +4095,7 @@ planningChecks infantryId truckId passengerId =
                         truckId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         context.map
                         context.units
                         context.ownPlayer
@@ -3401,7 +4126,7 @@ planningChecks infantryId truckId passengerId =
                         infantryId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         context.map
                         context.units
                         context.ownPlayer
@@ -3492,7 +4217,7 @@ planningChecks infantryId truckId passengerId =
                         truckId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         context.map
                         context.units
                         context.ownPlayer
@@ -3526,7 +4251,7 @@ planningChecks infantryId truckId passengerId =
                         truckId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         context.map
                         context.units
                         context.ownPlayer
@@ -3575,7 +4300,7 @@ planningChecks infantryId truckId passengerId =
                         truckId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         context.map
                         context.units
                         context.ownPlayer
@@ -3609,7 +4334,7 @@ planningChecks infantryId truckId passengerId =
                         infantryId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         context.map
                         context.units
                         context.ownPlayer
@@ -3682,7 +4407,7 @@ planningChecks infantryId truckId passengerId =
                         infantryId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         context.map
                         context.units
                         context.ownPlayer
@@ -3718,7 +4443,7 @@ planningChecks infantryId truckId passengerId =
                         infantryId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         context.map
                         context.units
                         context.ownPlayer
@@ -3782,7 +4507,7 @@ planningChecks infantryId truckId passengerId =
                         infantryId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         context.map
                         context.units
                         context.ownPlayer
@@ -3821,7 +4546,7 @@ planningChecks infantryId truckId passengerId =
                         truckId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         chainContext.map
                         chainContext.units
                         chainContext.ownPlayer
@@ -3851,7 +4576,7 @@ planningChecks infantryId truckId passengerId =
                         passengerId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         chainContext.map
                         chainContext.units
                         chainContext.ownPlayer
@@ -3881,7 +4606,7 @@ planningChecks infantryId truckId passengerId =
                         infantryId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         chainContext.map
                         chainContext.units
                         chainContext.ownPlayer
@@ -3939,7 +4664,7 @@ planningChecks infantryId truckId passengerId =
                         truckId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         rendezvousContext.map
                         rendezvousContext.units
                         rendezvousContext.ownPlayer
@@ -3969,7 +4694,7 @@ planningChecks infantryId truckId passengerId =
                         infantryId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         rendezvousContext.map
                         rendezvousContext.units
                         rendezvousContext.ownPlayer
@@ -3999,7 +4724,7 @@ planningChecks infantryId truckId passengerId =
                         passengerId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         rendezvousContext.map
                         rendezvousContext.units
                         rendezvousContext.ownPlayer
@@ -4020,6 +4745,22 @@ planningChecks infantryId truckId passengerId =
                         >> fixtureValue
                    )
 
+        keepsOtherRider : UnitId -> Bool
+        keepsOtherRider id =
+            let
+                before : List PlannedOrder.PlannedOrder
+                before =
+                    OrderPlanning.orders rendezvous
+
+                retained : List PlannedOrder.PlannedOrder
+                retained =
+                    List.filter (\order -> order.unitId /= id) before
+            in
+            (List.length retained == 2)
+                && (OrderDependencies.revoke rendezvousContext.units [ id ] before
+                        == IC.happy retained
+                   )
+
         pickupRendezvous : OrderPlanning.Model
         pickupRendezvous =
             OrderPlanning.init
@@ -4033,7 +4774,7 @@ planningChecks infantryId truckId passengerId =
                         truckId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         rendezvousContext.map
                         rendezvousContext.units
                         rendezvousContext.ownPlayer
@@ -4063,7 +4804,7 @@ planningChecks infantryId truckId passengerId =
                         infantryId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         rendezvousContext.map
                         rendezvousContext.units
                         rendezvousContext.ownPlayer
@@ -4121,7 +4862,7 @@ planningChecks infantryId truckId passengerId =
                         truckId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         freightRendezvousContext.map
                         freightRendezvousContext.units
                         freightRendezvousContext.ownPlayer
@@ -4157,7 +4898,7 @@ planningChecks infantryId truckId passengerId =
                         infantryId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         freightRendezvousContext.map
                         freightRendezvousContext.units
                         freightRendezvousContext.ownPlayer
@@ -4191,7 +4932,7 @@ planningChecks infantryId truckId passengerId =
                         passengerId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         freightRendezvousContext.map
                         freightRendezvousContext.units
                         freightRendezvousContext.ownPlayer
@@ -4245,7 +4986,7 @@ planningChecks infantryId truckId passengerId =
                         infantryId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         context.map
                         context.units
                         context.ownPlayer
@@ -4317,7 +5058,7 @@ planningChecks infantryId truckId passengerId =
                         truckId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         cargoContext.map
                         cargoContext.units
                         cargoContext.ownPlayer
@@ -4398,7 +5139,7 @@ planningChecks infantryId truckId passengerId =
                         truckId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         cargoContext.map
                         cargoContext.units
                         cargoContext.ownPlayer
@@ -4460,7 +5201,7 @@ planningChecks infantryId truckId passengerId =
                         truckId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         twoInfantryContext.map
                         twoInfantryContext.units
                         twoInfantryContext.ownPlayer
@@ -4507,7 +5248,7 @@ planningChecks infantryId truckId passengerId =
             twoInfantryReady
                 |> OrderPlanning.selectDismountedInfantry twoInfantryContext.units infantryId
                 |> fixtureValue
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         twoInfantryContext.map
                         twoInfantryContext.units
                         twoInfantryContext.ownPlayer
@@ -4521,7 +5262,7 @@ planningChecks infantryId truckId passengerId =
         bothInfantryOrdered : OrderPlanning.Model
         bothInfantryOrdered =
             secondInfantryOrder
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         twoInfantryContext.map
                         twoInfantryContext.units
                         twoInfantryContext.ownPlayer
@@ -4544,7 +5285,7 @@ planningChecks infantryId truckId passengerId =
             completed
                 |> OrderPlanning.selectDismountedInfantry cargoContext.units infantryId
                 |> fixtureValue
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         cargoContext.map
                         cargoContext.units
                         cargoContext.ownPlayer
@@ -4582,7 +5323,7 @@ planningChecks infantryId truckId passengerId =
             completed
                 |> OrderPlanning.selectDismountedInfantry cargoContext.units infantryId
                 |> fixtureValue
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         cargoContext.map
                         cargoContext.units
                         cargoContext.ownPlayer
@@ -4647,7 +5388,7 @@ planningChecks infantryId truckId passengerId =
                         truckId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         mixedContext.map
                         mixedContext.units
                         mixedContext.ownPlayer
@@ -4658,9 +5399,10 @@ planningChecks infantryId truckId passengerId =
                         >> fixtureValue
                    )
 
-        mixedExits : OrderPlanning.Model
-        mixedExits =
+        mixedPicker : Plan.Plan -> OrderPlanning.Model
+        mixedPicker plan =
             mixedChecklist
+                |> OrderPlanning.reservePlanDestinations plan
                 |> OrderPlanning.toggleUnloadCargo (UnloadCargo.Crate 0) True
                 |> OrderPlanning.toggleUnloadPassenger infantryId True
                 |> (OrderPlanning.confirmPassengers
@@ -4672,6 +5414,29 @@ planningChecks infantryId truckId passengerId =
                         mixedContext.buildings
                         >> fixtureValue
                    )
+
+        mixedExits : OrderPlanning.Model
+        mixedExits =
+            mixedPicker Plan.empty
+
+        reservedCrateExit : Bool
+        reservedCrateExit =
+            let
+                placement : Plan.CrateDeployment
+                placement =
+                    { factory = { x = 2, y = 2 }
+                    , destination = { x = 3, y = 2 }
+                    }
+
+                available : Plan.Plan -> Bool
+                available plan =
+                    mixedPicker plan
+                        |> OrderPlanning.moveOptions
+                        |> List.map .destination
+                        |> List.member placement.destination
+            in
+            available Plan.empty
+                && not (available (Plan.addCrateDeployment placement Plan.empty))
 
         crateExit : OrderPlanning.Model
         crateExit =
@@ -4746,7 +5511,7 @@ planningChecks infantryId truckId passengerId =
                         truckId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         crateOnlyContext.map
                         crateOnlyContext.units
                         crateOnlyContext.ownPlayer
@@ -4806,7 +5571,7 @@ planningChecks infantryId truckId passengerId =
                         truckId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         twoCrateContext.map
                         twoCrateContext.units
                         twoCrateContext.ownPlayer
@@ -4915,7 +5680,7 @@ planningChecks infantryId truckId passengerId =
                         truckId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         fuelContext.map
                         fuelContext.units
                         fuelContext.ownPlayer
@@ -4955,7 +5720,7 @@ planningChecks infantryId truckId passengerId =
                         truckId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         depotContext.map
                         depotContext.units
                         depotContext.ownPlayer
@@ -5012,7 +5777,7 @@ planningChecks infantryId truckId passengerId =
                         truckId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         depotContext.map
                         depotContext.units
                         depotContext.ownPlayer
@@ -5045,7 +5810,7 @@ planningChecks infantryId truckId passengerId =
                         truckId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         depotCargoContext.map
                         depotCargoContext.units
                         depotCargoContext.ownPlayer
@@ -5122,7 +5887,7 @@ planningChecks infantryId truckId passengerId =
                         truckId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         depotMixedContext.map
                         depotMixedContext.units
                         depotMixedContext.ownPlayer
@@ -5193,7 +5958,7 @@ planningChecks infantryId truckId passengerId =
                         truckId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         narrowContext.map
                         narrowContext.units
                         narrowContext.ownPlayer
@@ -5231,7 +5996,7 @@ planningChecks infantryId truckId passengerId =
                         truckId
                         >> fixtureValue
                    )
-                |> (OrderPlanning.applyOrder
+                |> (OrderPlanning.applyOrder []
                         narrowCrateContext.map
                         narrowCrateContext.units
                         narrowCrateContext.ownPlayer
@@ -5366,7 +6131,7 @@ planningChecks infantryId truckId passengerId =
 
         applyMove : OrderPlanning.Model -> InvariantCheck OrderPlanning.InvariantViolation OrderPlanning.Model
         applyMove =
-            OrderPlanning.applyOrder
+            OrderPlanning.applyOrder []
                 missingContext.map
                 missingContext.units
                 missingContext.ownPlayer
@@ -5416,7 +6181,7 @@ planningChecks infantryId truckId passengerId =
         checkedTurn : InvariantCheck Error.Error CurrentTurn.Model
         checkedTurn =
             CurrentTurn.mapPlanning missingContext.units
-                (OrderPlanning.applyOrder
+                (OrderPlanning.applyOrder []
                     missingContext.map
                     missingContext.units
                     missingContext.ownPlayer
@@ -5682,7 +6447,8 @@ planningChecks infantryId truckId passengerId =
                 == IC.happy attackAiming
             )
         , expect "unavailable orders remain silent"
-            (OrderPlanning.applyOrder context.map
+            (OrderPlanning.applyOrder []
+                context.map
                 context.units
                 context.ownPlayer
                 context.movementRules
@@ -5721,6 +6487,18 @@ planningChecks infantryId truckId passengerId =
                 && OrderPlanning.dismissDialog readingGuide
                 == guideMenu
             )
+        , expect "the guide keeps the truck menu visible without accepting orders"
+            (let
+                visible : Maybe Unit
+                visible =
+                    OrderPlanning.visibleOrderMenuUnit
+                        context.map
+                        context.units
+                        readingGuide
+             in
+             (Maybe.map .id visible == Just truckId)
+                && (OrderPlanning.orderMenuUnit context.map context.units readingGuide == Nothing)
+            )
         , expect "order guide only opens from an ordinary order menu"
             (OrderPlanning.openOrderGuide context.map context.units context.ownPlayer OrderPlanning.init
                 == OrderPlanning.init
@@ -5736,7 +6514,7 @@ planningChecks infantryId truckId passengerId =
                 == OrderPlanning.showSubmissionWarning guideMenu
             )
         , expect "order guide blocks order edits, unit cycling and submission"
-            ((OrderPlanning.applyOrder
+            ((OrderPlanning.applyOrder []
                 context.map
                 context.units
                 context.ownPlayer
@@ -5920,7 +6698,7 @@ planningChecks infantryId truckId passengerId =
                                 truckId
                                 >> fixtureValue
                            )
-                        |> (OrderPlanning.applyOrder
+                        |> (OrderPlanning.applyOrder []
                                 contextWithFreight.map
                                 contextWithFreight.units
                                 contextWithFreight.ownPlayer
@@ -6085,7 +6863,7 @@ planningChecks infantryId truckId passengerId =
                                 truckId
                                 >> fixtureValue
                            )
-                        |> (OrderPlanning.applyOrder
+                        |> (OrderPlanning.applyOrder []
                                 moveContext.map
                                 moveContext.units
                                 moveContext.ownPlayer
@@ -6242,7 +7020,7 @@ planningChecks infantryId truckId passengerId =
                 , attackAiming
                 , aiming
                 , choosingStandGround
-                , (OrderPlanning.applyOrder
+                , (OrderPlanning.applyOrder []
                     context.map
                     context.units
                     context.ownPlayer
@@ -6668,6 +7446,8 @@ planningChecks infantryId truckId passengerId =
             )
         , expect "a carried crate leaves only one berth at a moving truck destination"
             (List.length (OrderPlanning.orders freightRendezvous) == 2 && OrderPlanning.orders overfullRendezvous == OrderPlanning.orders freightRendezvous && OrderPlanning.destinationFeedback overfullRendezvous == DestinationUnavailable)
+        , expect "revoking either on-map rider keeps the truck and the other rider"
+            (keepsOtherRider infantryId && keepsOtherRider passengerId)
         , expect "revoking the moving truck clears both dependent boarding orders"
             (List.isEmpty (OrderPlanning.orders revokedRendezvous))
         , expect "loading saves the mover and a holding receiver"
@@ -6795,6 +7575,8 @@ planningChecks infantryId truckId passengerId =
             )
         , expect "trucks carrying only crates open the unload checklist after moving"
             (OrderPlanning.unloadChoice crateOnlyMove /= Nothing)
+        , expect "a planned factory crate reserves its square against truck freight"
+            reservedCrateExit
         , expect "existing ground crates block crate exits"
             (not
                 (List.member
@@ -6895,13 +7677,45 @@ board units =
     }
 
 
+fixtureMove :
+    UnitId
+    -> Coordinate
+    -> Coordinate
+    -> PlannedOrder.PlannedOrder
+fixtureMove id origin destination =
+    { unitId = id
+    , action =
+        PlannedOrder.Move
+            { move =
+                { destination = destination
+                , path = [ origin, destination ]
+                , cost = 2
+                }
+            , unloads = []
+            }
+    }
+
+
+fixtureReinforcement :
+    List QueuedUnit
+    -> Plan.Deployment
+    -> Maybe Factory.Reinforcement
+fixtureReinforcement queue =
+    let
+        preview : QueuedUnit -> Maybe Unit
+        preview queued =
+            Just (unit queued.id queued.kind (Location.OnMap queued.factory))
+    in
+    Factory.reinforcement queue preview
+
+
 submissionContext : BoardFixture -> OrderPlanning.SubmissionContext
 submissionContext fixture =
     { map = fixture.map
     , units = fixture.units
     , ownPlayer = fixture.ownPlayer
     , movementRules = fixture.movementRules
-    , queuedUnits = []
+    , reinforcement = fixtureReinforcement []
     }
 
 

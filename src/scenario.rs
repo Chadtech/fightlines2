@@ -733,6 +733,18 @@ impl Unit {
         }
     }
 
+    /// Resolve physical location without assigning passengers board occupancy.
+    /// Missing carriers and carriers that are themselves aboard have no position.
+    pub(crate) fn physical_position(&self, units: &[Unit]) -> Option<Coordinate> {
+        match self.location {
+            Location::OnMap(position) => Some(position),
+            Location::Aboard(carrier) => units
+                .iter()
+                .find(|truck| truck.id == carrier)
+                .and_then(Unit::board_position),
+        }
+    }
+
     pub fn dig_in(&mut self) {
         if self.kind == UnitKind::Infantry && self.is_alive() && self.board_position().is_some() {
             self.entrenchment = Entrenchment::Entrenched;
@@ -1145,17 +1157,8 @@ impl Scenario {
         }
     }
 
-    /// Resolve physical location without assigning passengers board occupancy.
-    /// Missing carriers and carriers that are themselves aboard have no position.
     pub fn physical_position(&self, unit: &Unit) -> Option<Coordinate> {
-        match unit.location {
-            Location::OnMap(position) => Some(position),
-            Location::Aboard(carrier) => self
-                .units
-                .iter()
-                .find(|truck| truck.id == carrier)
-                .and_then(Unit::board_position),
-        }
+        unit.physical_position(&self.units)
     }
 
     /// Replenish, charge upkeep, advance exhaustion, and remove losses and their cargo.

@@ -4,7 +4,7 @@ use crate::{
     chat::ChatMessage,
     lobby_id::LobbyId,
     map_id::MapId,
-    player::RecordedController,
+    player::Controller,
     player_number::PlayerNumber,
     scenario::Scenario,
     seed::Seed,
@@ -22,7 +22,7 @@ use std::{
 
 mod legacy;
 
-const FORMAT_VERSION: u32 = 4;
+const FORMAT_VERSION: u32 = 5;
 const MAX_CHAT_STORAGE_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_CHAT_STORAGE_ENTRIES: u64 = 32768;
 
@@ -43,7 +43,7 @@ pub struct RecordedPlayer {
     pub name: String,
     /// This player's control kind, never another player or a browser credential.
     #[serde(alias = "opponent")]
-    pub controller: RecordedController,
+    pub controller: Controller,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -670,6 +670,15 @@ pub fn replay(directory: &Path) -> io::Result<String> {
                             io::Error::other(format!("{}: {error}", path.display()))
                         })?;
                 }
+                // Crates in older games were ready as soon as their purchase
+                // turn resolved. Preserve that stock for subsequent pickups.
+                if record.format_version < 5 && submitted.resolution.is_some() {
+                    for stock in &mut scenario.factory_crates {
+                        for _ in stock.turns_left.drain(..) {
+                            stock.count = stock.count.saturating_add(1);
+                        }
+                    }
+                }
                 if let Some(player) = submitted.resigned_player {
                     turns.resign(player);
                 }
@@ -842,29 +851,15 @@ mod tests {
     }
 
     #[test]
-    fn legacy_ai_difficulties_decode_as_ai() -> TestResult<()> {
-        for controller in ["Ai", "AiMedium", "AiHard", "ScreenLateralSkirmish"] {
-            let value = json!({
-                "player_number": "Player1",
-                "name": "Recorded AI",
-                "controller": controller,
-            });
-            let player: RecordedPlayer = serde_json::from_value(value)?;
-            assert_eq!(player.controller, RecordedController::Ai);
-        }
-        Ok(())
-    }
-
-    #[test]
     fn recorded_players_accept_legacy_opponent_fields_and_write_controller() -> TestResult<()> {
         for (controller, label) in [
-            (RecordedController::Human, "Human"),
-            (RecordedController::Ai, "Ai"),
-            (RecordedController::BreakContact, "BreakContact"),
-            (RecordedController::ScreenedBattery, "ScreenedBattery"),
-            (RecordedController::FindTheBlindSide, "FindTheBlindSide"),
-            (RecordedController::ArtillerySpotters, "ArtillerySpotters"),
-            (RecordedController::Learned, "Learned"),
+            (Controller::Human, "Human"),
+            (Controller::Ai, "Ai"),
+            (Controller::ArtillerySpotters, "ArtillerySpotters"),
+            (Controller::Learned, "Learned"),
+            (Controller::Checkpoint040, "Checkpoint040"),
+            (Controller::Checkpoint05h, "Checkpoint05h"),
+            (Controller::Checkpoint05b, "Checkpoint05b"),
         ] {
             let current = json!({
                 "player_number": "Player1",
@@ -938,16 +933,72 @@ mod tests {
         let mut turns = Turns::new(1, collision_seed);
         for submission in &submissions {
             turns
-                .submit(
+                .submit_with_factories(
                     scenario,
                     submission.player_number,
                     1,
                     submission.orders.clone(),
+                    submission.factory_orders.clone(),
                 )
                 .fixture()?;
         }
         log.submitted(SubmissionResult::new(1, submissions, scenario, &turns))?;
         Ok(log)
+    }
+
+    #[test]
+    fn replay_preserves_one_turn_crates_in_older_games() -> TestResult {
+        let root = std::env::temp_dir().join(format!(
+            "fightlines-crate-log-{}-{}",
+            std::process::id(),
+            now()?.as_nanos()
+        ));
+        let directory = Directory::open(root.clone())?;
+        let mut scenario = MapDefinition::parse(
+            r#"{
+            "width": 5, "height": 2, "theme": "GreenForest", "features": [],
+            "depots": [
+                {"position": {"x": 0, "y": 0}, "kind": "Factory", "owner": "Player1"},
+                {"position": {"x": 4, "y": 0}, "kind": "Factory", "owner": "Player2"}
+            ],
+            "units": []
+        }"#,
+        )
+        .fixture()?
+        .scenario()
+        .fixture()?;
+        let first = Submission {
+            player_number: PlayerNumber::Player1,
+            orders: vec![],
+            factory_orders: serde_json::from_value(json!({
+                "purchases": [{"factory": {"x": 0, "y": 0}, "product": "SupplyCrate"}],
+                "deployments": []
+            }))?,
+        };
+        let second = Submission {
+            player_number: PlayerNumber::Player2,
+            orders: vec![],
+            factory_orders: Default::default(),
+        };
+        let log = record_turn(&directory, &mut scenario, vec![first, second])?;
+        replay(&log.directory)?;
+        let path = log.directory.join("00000001.json");
+        let mut record: serde_json::Value = serde_json::from_reader(File::open(&path)?)?;
+        let stock = record["event"]["data"]["scenario"]["factory_crates"]
+            .as_array_mut()
+            .fixture()?
+            .first_mut()
+            .fixture()?;
+        assert_eq!(stock["turns_left"], json!([1]));
+        stock.as_object_mut().fixture()?.remove("turns_left");
+        stock["count"] = json!(1);
+        fs::write(&path, serde_json::to_vec(&record)?)?;
+        assert!(replay(&log.directory).is_err());
+        record["format_version"] = json!(4);
+        fs::write(&path, serde_json::to_vec(&record)?)?;
+        replay(&log.directory)?;
+        fs::remove_dir_all(root)?;
+        Ok(())
     }
 
     #[test]

@@ -1148,9 +1148,14 @@ toSvg args =
         paths =
             saved.orders
 
+        deployedUnits : List Unit
+        deployedUnits =
+            List.map .unit saved.factoryDeployments
+
         orderedUnits : List UnitId
         orderedUnits =
             List.map .unitId paths
+                ++ List.map .id deployedUnits
 
         unloads : List UnloadRoute
         unloads =
@@ -1377,7 +1382,7 @@ toSvg args =
 
         units : List Unit
         units =
-            args.units ++ List.map .unit saved.factoryDeployments
+            args.units ++ deployedUnits
 
         unitsWithFacing : List ( Unit, Maybe CombatFacingView.Cue )
         unitsWithFacing =
@@ -1503,7 +1508,7 @@ toSvg args =
                 passengerCount : Int
                 passengerCount =
                     if unit.kind == UnitKind.Truck then
-                        List.length (List.filter aboardThisTruck args.units)
+                        List.length (List.filter aboardThisTruck units)
 
                     else
                         0

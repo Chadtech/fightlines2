@@ -3212,6 +3212,8 @@ combatPlaybackChecks first second =
                                             )
                                         ++ expect "multiple pair displays return to one battlefield volley"
                                             (Maybe.andThen TurnPlayback.combat afterPairs == Nothing && revealed == multiple)
+                                        ++ expect "a later attack move collision opens a fresh theater with the survivor's remaining health"
+                                            (successiveAttackMovePanels before shot third)
                     in
                     audioChecks
                         ++ List.concat
@@ -3321,6 +3323,118 @@ combatPlaybackChecks first second =
                                 (Maybe.andThen TurnPlayback.combat finalShot /= Nothing)
                             , multipleChecks
                             ]
+
+
+successiveAttackMovePanels :
+    TurnPlayback.Frame
+    -> Shot
+    -> UnitId
+    -> Bool
+successiveAttackMovePanels before shot southernId =
+    let
+        south : Coordinate
+        south =
+            { x = 2, y = 3 }
+
+        southern : Unit
+        southern =
+            shot.target
+                |> Unit.setId southernId
+                |> Unit.setOnMap south
+                |> Unit.setDirection (Just Direction.North)
+
+        contest : Shot
+        contest =
+            { shot
+                | kind = CombatKind.AttackMove
+                , target = southern
+                , destination = south
+                , attackerHealth = shot.targetHealth
+            }
+
+        reply : Shot
+        reply =
+            { contest
+                | attacker = southern
+                , target = shot.attacker
+                , origin = south
+                , destination = shot.origin
+            }
+
+        frontal : Shot
+        frontal =
+            { shot
+                | kind = CombatKind.AttackMove
+                , attackerHealth =
+                    { before = contest.attackerHealth.after
+                    , after = contest.attackerHealth.after
+                    }
+            }
+
+        opening : TurnPlayback.Frame
+        opening =
+            { before
+                | units = [ shot.attacker, southern ]
+                , visibleTiles = [ shot.origin, south ]
+            }
+
+        arrival : TurnPlayback.Frame
+        arrival =
+            { before
+                | units = southern :: before.units
+                , visibleTiles = south :: before.visibleTiles
+            }
+
+        showPanel :
+            TurnPlayback.Playback
+            -> Maybe TurnPlayback.Playback
+        showPanel playback =
+            TurnPlayback.tick 5000 playback
+                |> Tuple.first
+                |> Maybe.andThen (TurnPlayback.tick 300 >> Tuple.first)
+
+        firstPanel : Maybe TurnPlayback.Playback
+        firstPanel =
+            TurnPlayback.start
+                [ opening
+                , opening |> TurnPlayback.setFrameShots [ contest, reply ]
+                , arrival
+                , arrival |> TurnPlayback.setFrameShots [ frontal ]
+                ]
+                |> Maybe.andThen showPanel
+
+        secondPanel : Maybe TurnPlayback.Playback
+        secondPanel =
+            firstPanel
+                |> Maybe.andThen TurnPlayback.continueCombat
+                |> Maybe.andThen (.animation >> showPanel)
+
+        shown :
+            Maybe TurnPlayback.Playback
+            -> Maybe TurnPlayback.Encounter
+        shown playback =
+            playback
+                |> Maybe.andThen TurnPlayback.panels
+                |> Maybe.map .encounter
+    in
+    case
+        ( shown firstPanel
+        , shown secondPanel
+        )
+    of
+        ( Just (TurnPlayback.Exchange first), Just (TurnPlayback.Exchange second) ) ->
+            (first.kind == CombatKind.AttackMove)
+                && first.targetFired
+                && (first.target.id == southernId)
+                && (first.attackerHealth.after.current == 8)
+                && (second.kind == CombatKind.AttackMove)
+                && (second.attacker.id == first.attacker.id)
+                && (second.target.id == shot.target.id)
+                && (second.attackerHealth.before == first.attackerHealth.after)
+                && not second.targetFired
+
+        _ ->
+            False
 
 
 crowdedReturnFireChecks : { before : TurnPlayback.Frame, opening : Shot, returning : Shot } -> List String

@@ -3,7 +3,6 @@ module Game.PlannedTransport exposing
     , InvariantViolation(..)
     , Occupancy
     , boardingPassengers
-    , canBePickedUp
     , cargoRoom
     , dismountedInfantry
     , hasCargo
@@ -14,6 +13,7 @@ module Game.PlannedTransport exposing
     , occupancy
     , planningUnit
     , receivingLoad
+    , validBoardingGroup
     , withoutStalePassengerHolds
     )
 
@@ -141,11 +141,42 @@ isDismounting units unit =
     (unit.kind == Kind.Infantry) && Unit.onMap unit && wasAboard
 
 
-canBePickedUp : List PlannedOrder -> Unit -> Bool
-canBePickedUp drafts unit =
-    Unit.onMap unit
-        && Unit.canRide unit
-        && canBoardWithOrder drafts unit
+{-| A shared destination requires a compatible order from every
+ally there, including the truck and all incoming passengers.
+-}
+validBoardingGroup :
+    List Unit
+    -> List PlannedOrder
+    -> Coordinate
+    -> Bool
+validBoardingGroup allies drafts position =
+    let
+        arrivals : List Unit
+        arrivals =
+            destinationUnits allies drafts
+                |> List.filter (\unit -> Unit.mapPosition unit == Just position)
+
+        canLoad : Unit -> Bool
+        canLoad unit =
+            canBoardWithOrder drafts unit
+                && canBoardAt allies unit position drafts
+    in
+    (List.length arrivals > 1) && List.all canLoad arrivals
+
+
+canBoardAt :
+    List Unit
+    -> Unit
+    -> Coordinate
+    -> List PlannedOrder
+    -> Bool
+canBoardAt units mover position drafts =
+    case loadingTarget units mover position drafts of
+        Just target ->
+            boardingSpace units mover target drafts
+
+        Nothing ->
+            False
 
 
 {-| Several passengers can meet one truck at its planned destination.
@@ -185,33 +216,28 @@ loadingTarget units mover destination drafts =
             destination
 
 
-{-| Include arriving passengers and waiting pickups at the truck's destination.
-Existing passengers remain separate because unloading does not free a berth yet.
+{-| An unordered passenger at the pickup square will hold by default.
+Count that berth even after the player revokes an automatic hold.
 -}
 boardingPassengers : List Unit -> UnitId -> List PlannedOrder -> List UnitId
 boardingPassengers units truckId drafts =
     let
-        boardsTruck : PlannedOrder -> Bool
-        boardsTruck plan =
-            let
-                receiver : Unit -> Maybe Unit
-                receiver passenger =
-                    loadingTarget units passenger (PlannedOrder.destination plan) drafts
+        arrivals : List Unit
+        arrivals =
+            destinationUnits units drafts
+                |> List.filter (canBoardWithOrder drafts)
 
-                targetId : Maybe UnitId
-                targetId =
-                    units
-                        |> ListUtil.find (\unit -> unit.id == plan.unitId)
-                        |> Maybe.andThen receiver
-                        |> Maybe.map .id
-            in
-            (plan.unitId /= truckId)
-                && not (PlannedOrder.isAttackMove plan)
-                && (targetId == Just truckId)
+        boardsTruck : Unit -> Bool
+        boardsTruck passenger =
+            Unit.mapPosition passenger
+                |> Maybe.andThen (Unit.loadingTarget arrivals passenger)
+                |> Maybe.map .id
+                |> (==) (Just truckId)
     in
-    drafts
+    arrivals
+        |> List.filter Unit.canRide
         |> List.filter boardsTruck
-        |> List.map .unitId
+        |> List.map .id
 
 
 {-| Shared berths available for freight after existing cargo and planned
@@ -664,19 +690,10 @@ reservedDestinations units unit drafts =
 
             else
                 let
-                    boardingTarget : Coordinate -> Maybe Unit
-                    boardingTarget position =
-                        loadingTarget units unit position drafts
-
-                    hasBoardingSpace : Unit -> Bool
-                    hasBoardingSpace truck =
-                        boardingSpace units unit truck drafts
-
                     canBoardAtTarget : Bool
                     canBoardAtTarget =
                         Unit.mapPosition target
-                            |> Maybe.andThen boardingTarget
-                            |> Maybe.map hasBoardingSpace
+                            |> Maybe.map (\position -> canBoardAt units unit position drafts)
                             |> Maybe.withDefault False
                 in
                 not canBoardAtTarget

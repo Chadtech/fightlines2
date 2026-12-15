@@ -193,7 +193,7 @@ pub fn orders(archive: &Archive, turn: i32) -> Result<Vec<RecordedOrder>, &'stat
                 if opening_units.iter().any(|unit| {
                     unit.unit_id() == unit_id
                         && unit.player_number() == submission.player_number
-                        && unit.board_position() == Some(destination)
+                        && unit.physical_position(opening_units) == Some(destination)
                 }) {
                     let order = RecordedOrder::from_deployment(
                         submission.player_number,
@@ -352,7 +352,8 @@ mod tests {
                 ],
                 "units":[
                     {"id":1,"position":{"x":0,"y":4},"playerNumber":"Player1","kind":"Infantry","direction":"East"},
-                    {"id":2,"position":{"x":2,"y":2},"playerNumber":"Player2","kind":"FieldGun","direction":"West"}
+                    {"id":2,"position":{"x":2,"y":2},"playerNumber":"Player2","kind":"FieldGun","direction":"West"},
+                    {"id":3,"position":{"x":4,"y":0},"playerNumber":"Player1","kind":"Truck","direction":null}
                 ]
             }"#,
         )
@@ -364,7 +365,8 @@ mod tests {
             {"id":11, "factory":{"x":1,"y":1}, "kind":"Infantry", "turns_left":0},
             {"id":12, "factory":{"x":4,"y":1}, "kind":"Infantry", "turns_left":0},
             {"id":13, "factory":{"x":6,"y":1}, "kind":"Infantry", "turns_left":0},
-            {"id":14, "factory":{"x":1,"y":1}, "kind":"Infantry", "turns_left":0}
+            {"id":14, "factory":{"x":1,"y":1}, "kind":"Infantry", "turns_left":0},
+            {"id":15, "factory":{"x":4,"y":1}, "kind":"Infantry", "turns_left":0}
         ]))?;
         let mut archive = Archive {
             started: GameStarted {
@@ -384,13 +386,17 @@ mod tests {
         };
         let red: Submission = serde_json::from_value(json!({
             "player_number":"Player1",
-            "orders":[{"unit_id":"1", "path":[{"x":0,"y":4}]}],
+            "orders":[
+                {"unit_id":"1", "path":[{"x":0,"y":4}]},
+                {"unit_id":"3", "path":[{"x":4,"y":0}]}
+            ],
             "factory_orders":{"purchases":[], "deployments":[
                 {"unit_id":"10", "destination":{"x":1,"y":2}, "attack_direction":"East",
                  "path":[{"x":1,"y":1},{"x":1,"y":2}]},
                 {"unit_id":"11", "destination":{"x":1,"y":0}},
                 {"unit_id":"12", "destination":{"x":5,"y":1}},
-                {"unit_id":"14", "destination":{"x":1,"y":1}, "path":[{"x":1,"y":1},{"x":0,"y":1}]}
+                {"unit_id":"14", "destination":{"x":1,"y":1}, "path":[{"x":1,"y":1},{"x":0,"y":1}]},
+                {"unit_id":"15", "destination":{"x":4,"y":0}}
             ]}
         }))?;
         let blue: Submission = serde_json::from_value(json!({
@@ -429,7 +435,7 @@ mod tests {
                 .iter()
                 .map(|order| order.unit_id.to_string())
                 .collect::<Vec<_>>(),
-            ["1", "2", "10", "11", "14"]
+            ["1", "2", "3", "10", "11", "14", "15"]
         );
         let holding_unit = UnitId::parse("11").fixture()?;
         let hold = orders
@@ -503,6 +509,11 @@ mod tests {
             let state = combat::combat_state(unit, order, false);
             assert_eq!((state.defense, state.weapon), (defense, weapon));
         }
+        let state = combat::combat_state(unit, UnitOrderKind::AttackMove, true);
+        assert_eq!(
+            (state.defense, state.weapon),
+            (DefenseReadiness::Ready, WeaponReadiness::CanFire)
+        );
         unit.set_supplies_for_test(unit.supplies().upkeep_per_turn());
         let state = combat::combat_state(unit, UnitOrderKind::AttackMove, false);
         assert_eq!(
@@ -515,7 +526,10 @@ mod tests {
         let state = combat::combat_state(unit, UnitOrderKind::AttackMove, true);
         assert_eq!(
             (state.defense, state.weapon),
-            (DefenseReadiness::Ready, WeaponReadiness::AlreadyFired)
+            (
+                DefenseReadiness::Ready,
+                WeaponReadiness::InsufficientSupplies
+            )
         );
         Ok(())
     }

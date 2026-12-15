@@ -4,11 +4,11 @@ module Game.UnitOrder exposing
     , all
     , assetName
     , available
-    , canDeployWith
     , canUse
     , enabledOptions
     , image
     , isImplemented
+    , isMoveOrHold
     , label
     , shortcut
     )
@@ -44,8 +44,8 @@ all =
     [ Move, AttackMove, Ambush, HoldPosition, IndirectFire, StandGround, DigIn, Sabotage ]
 
 
-canDeployWith : Order -> Bool
-canDeployWith order =
+isMoveOrHold : Order -> Bool
+isMoveOrHold order =
     List.member order [ Move, AttackMove, HoldPosition ]
 
 

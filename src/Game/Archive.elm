@@ -11,9 +11,9 @@ module Game.Archive exposing
     , statusLabel
     )
 
+import Api.Enum.Controller as Controller exposing (Controller)
 import Api.Enum.LoggedGameStatusKind as StatusKind
 import Api.Enum.PlayerNumber exposing (PlayerNumber)
-import Api.Enum.RecordedController as RecordedController exposing (RecordedController)
 import Api.Object
 import Api.Object.ArchivePlayer as PlayerApi
 import Api.Object.ArchiveReadError as ReadErrorApi
@@ -64,7 +64,7 @@ type LoggedGameStatus
 type alias Player =
     { name : String
     , playerNumber : PlayerNumber
-    , controller : RecordedController
+    , controller : Controller
     }
 
 
@@ -156,26 +156,26 @@ playerLabel player =
     PlayerNumber.label player.playerNumber ++ ": " ++ player.name ++ " (" ++ controller ++ ")"
 
 
-controllerLabel : RecordedController -> String
+controllerLabel : Controller -> String
 controllerLabel controller =
     case controller of
-        RecordedController.Human ->
+        Controller.Human ->
             "human"
 
-        RecordedController.Ai ->
+        Controller.Ai ->
             "ai"
 
-        RecordedController.BreakContact ->
-            "break contact"
-
-        RecordedController.ScreenedBattery ->
-            "screened battery"
-
-        RecordedController.FindTheBlindSide ->
-            "find the blind side"
-
-        RecordedController.ArtillerySpotters ->
+        Controller.AiMedium ->
             "artillery spotters"
 
-        RecordedController.Learned ->
+        Controller.AiHard ->
             "learned ai"
+
+        Controller.AiCheckpoint040 ->
+            "ai checkpoint 040"
+
+        Controller.AiCheckpoint05h ->
+            "ai checkpoint 05h"
+
+        Controller.AiCheckpoint05b ->
+            "ai checkpoint 05b"

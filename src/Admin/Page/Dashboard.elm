@@ -21,9 +21,9 @@ import Admin.Page.Dashboard.Analytics.View as AnalyticsView
 import Admin.Page.Dashboard.MatchmakingChat as MatchmakingChat
 import Admin.Page.Dashboard.TurnErrorSource as TurnErrorSource exposing (TurnErrorSource)
 import Admin.Route as Route
+import Api.Enum.Controller exposing (Controller)
 import Api.Enum.EntryStatus as Status exposing (EntryStatus)
 import Api.Enum.PlayerNumber exposing (PlayerNumber)
-import Api.Enum.RecordedController exposing (RecordedController)
 import Api.Mutation
 import Api.Object
 import Api.Object.AdminEntry as EntryApi
@@ -116,7 +116,7 @@ type alias LiveEntry =
 
 type alias Player =
     { name : String
-    , controller : RecordedController
+    , controller : Controller
     , playerNumber : PlayerNumber
     , ordersSubmitted : Bool
     }

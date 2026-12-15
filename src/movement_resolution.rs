@@ -1,7 +1,7 @@
 //! Shared arrivals use accumulated terrain cost / full movement allowance.
 //! Integer ticks also represent thirds of each edge for attack-move turns.
 use crate::{
-    combat::{AdvanceFacing, Combat},
+    combat::{AdvanceFacing, AttackContact, Combat},
     map::{Coordinate, Terrain},
     movement,
     player_number::PlayerNumber,
@@ -205,7 +205,7 @@ fn attack_move_arrivals(
     board: &mut Scenario,
     combat: &mut Combat,
     arrivals: impl IntoIterator<Item = (UnitId, Option<Direction>)>,
-) -> Result<Vec<(UnitId, UnitId)>, ResolutionError> {
+) -> Result<Vec<AttackContact>, ResolutionError> {
     let mut visible_by_player = PlayerNumber::ALL.map(|_| None);
     let mut contacts = Vec::new();
     for (id, facing) in arrivals {
@@ -214,10 +214,7 @@ fn attack_move_arrivals(
             .iter_mut()
             .find(|unit| unit.unit_id() == id)
             .ok_or(ResolutionError::MissingUnit)?;
-        if let Some(direction) = facing {
-            mover.rotate(direction);
-            combat.set_advance_facing(id, None);
-        }
+        combat.complete_attack_move(mover, facing);
         let origin = mover.board_position().ok_or(ResolutionError::MissingUnit)?;
         let direction = mover.direction();
         let player = mover.player_number();
@@ -238,7 +235,7 @@ fn attack_move_arrivals(
             })
             .min_by_key(|unit| unit.unit_id());
         if let Some(target) = target {
-            contacts.push((id, target.unit_id()));
+            contacts.push(AttackContact::frontal(id, target.unit_id()));
         }
     }
     Ok(contacts)
@@ -532,7 +529,7 @@ fn resolve_arrivals(
             stopped.extend(
                 contacts
                     .iter()
-                    .flat_map(|(attacker, target)| [*attacker, *target]),
+                    .flat_map(|contact| [contact.shooter, contact.target]),
             );
             combat.engage_contacts(
                 &mut board,
@@ -599,6 +596,7 @@ fn resolve_arrivals(
         let mut blocked = BTreeSet::new();
         let mut stop_after_arrival = BTreeSet::new();
         let mut collisions = BTreeSet::new();
+        let mut contacts = Vec::new();
         let mut tile_priorities = BTreeMap::new();
         let collision_pair = |first: UnitId, second: UnitId| [first.min(second), first.max(second)];
         // Opposing claims on an empty square admit one team, then stop every claimant.
@@ -653,7 +651,18 @@ fn resolve_arrivals(
                     let swaps =
                         departure.is_some_and(|target| Some(*target) == unit.board_position());
                     if departure.is_none() || blocked.contains(&resident.unit_id()) || swaps {
-                        collisions.insert(collision_pair(*id, resident.unit_id()));
+                        let first_contact =
+                            collisions.insert(collision_pair(*id, resident.unit_id()));
+                        // Advancing units choose among route contacts below.
+                        // Halted movers can answer even during dismounts.
+                        let resident_id = resident.unit_id();
+                        if first_contact
+                            && (stopped.contains(&resident_id)
+                                || next_attack_step(resident_id, &paths).is_none())
+                            && combat.can_answer_collision(resident, unit)
+                        {
+                            contacts.push(AttackContact::frontal(resident_id, *id));
+                        }
                         blocked.insert(*id);
                         stop_after_arrival.insert(resident.unit_id());
                         if swaps {
@@ -666,7 +675,6 @@ fn resolve_arrivals(
                 break;
             }
         }
-        let mut contacts = Vec::new();
         for order in orders.iter().filter(|order| {
             order.kind == UnitOrderKind::AttackMove && !stopped.contains(&order.unit_id)
         }) {
@@ -695,26 +703,32 @@ fn resolve_arrivals(
                     let on_route =
                         shares_destination || unit.board_position() == Some(*destination);
                     // Prefer contacts on the route among targets the mover can fire at.
-                    (!on_route, enemy_id)
+                    let contact = AttackContact {
+                        shooter: id,
+                        target: enemy_id,
+                        contested_square: shares_destination.then_some(*destination),
+                    };
+                    (!on_route, contact)
                 })
                 .collect();
-            targets.sort_unstable();
-            contacts.extend(targets.into_iter().map(|(_, enemy_id)| (id, enemy_id)));
+            targets.sort_unstable_by_key(|(off_route, contact)| (*off_route, contact.target));
+            contacts.extend(targets.into_iter().map(|(_, contact)| contact));
         }
-        for (attacker, target) in &contacts {
-            stop_after_arrival.extend([*attacker, *target]);
+        for contact in &contacts {
+            stop_after_arrival.extend([contact.shooter, contact.target]);
         }
-        let completing_attack_moves: Vec<_> = orders
+        // Fight over the last step with the advance heading. Only an
+        // unopposed arrival checks the adjacent square for another enemy.
+        let (contested_arrivals, unopposed_arrivals): (Vec<_>, Vec<_>) = orders
             .iter()
             .filter(|order| {
                 order.kind == UnitOrderKind::AttackMove
                     && order.path.len() == order.advance_facings.len() + 1
                     && intents.get(&order.unit_id) == order.path.last()
                     && !blocked.contains(&order.unit_id)
-                    && !stop_after_arrival.contains(&order.unit_id)
             })
             .map(|order| (order.unit_id, order.arrival_direction))
-            .collect();
+            .partition(|(id, _)| stop_after_arrival.contains(id));
         let mut blocked_forest_entries = Vec::new();
         let mut revealed_origins = BTreeMap::new();
         let mut arrived = BTreeSet::new();
@@ -753,9 +767,10 @@ fn resolve_arrivals(
         stopped.extend(&blocked);
         stopped.extend(stop_after_arrival);
         let mut arrival_replies = Vec::new();
-        for (id, target) in attack_move_arrivals(&mut board, &mut combat, completing_attack_moves)?
-        {
-            contacts.push((id, target));
+        for contact in attack_move_arrivals(&mut board, &mut combat, unopposed_arrivals)? {
+            let id = contact.shooter;
+            let target = contact.target;
+            contacts.push(contact);
             // An opposing advance can answer an arrival with the same facing
             // rules as a collision.
             if !stopped.contains(&target)
@@ -775,11 +790,11 @@ fn resolve_arrivals(
         contacts.extend(
             arrival_replies
                 .into_iter()
-                .map(|(_, shooter, target)| (shooter, target)),
+                .map(|(_, shooter, target)| AttackContact::frontal(shooter, target)),
         );
         let participants: BTreeSet<_> = contacts
             .iter()
-            .flat_map(|(attacker, target)| [*attacker, *target])
+            .flat_map(|contact| [contact.shooter, contact.target])
             .collect();
         stopped.extend(&participants);
         // Retreat from settled allies before combat. A passing ally may still
@@ -902,6 +917,27 @@ fn resolve_arrivals(
             &arrived,
             |id| next_attack_step(id, &paths),
         );
+        // Survivors that kept the square defend it in their chosen facing
+        // from now on, even when the contest itself cost them a shot.
+        let mut turned = false;
+        for (id, facing) in contested_arrivals {
+            if !arrived.contains(&id) {
+                continue;
+            }
+            let mover = board
+                .units
+                .iter_mut()
+                .find(|unit| unit.unit_id() == id)
+                .ok_or(ResolutionError::MissingUnit)?;
+            if mover.is_alive() {
+                let previous = combat.presentation_facing(mover);
+                combat.complete_attack_move(mover, facing);
+                turned |= previous != combat.presentation_facing(mover);
+            }
+        }
+        if turned {
+            frames.push(frame(&board, 180, combat.frame_units(&board.units)));
+        }
         previous_tick = tick;
     }
     Ok(MovementResolution {
@@ -2041,7 +2077,9 @@ mod tests {
     fn frontal_tank_contact_requires_reciprocal_fire_and_both_fronts() -> TestResult<()> {
         for (first_path, second_path, expected) in [
             (&[(2, 2), (3, 2)][..], &[(3, 2), (2, 2)][..], &[4, 4][..]),
-            (&[(2, 2), (3, 2)][..], &[(3, 3), (3, 2)][..], &[12][..]),
+            // Both contest the square, but only one faces the other head-on.
+            // Neither shot gets the mutual frontal reduction.
+            (&[(2, 2), (3, 2)][..], &[(3, 3), (3, 2)][..], &[12, 7][..]),
             (
                 &[(2, 2), (3, 2), (3, 1), (4, 1)][..],
                 &[(3, 2), (2, 2), (2, 3), (1, 3)][..],
@@ -2115,6 +2153,230 @@ mod tests {
                 assert_eq!(shot.target_health.after.current(), 0);
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn completed_attack_move_fires_only_on_a_later_frontal_collision() -> TestResult<()> {
+        // The tank completes its four-step route while the truck is still three tiles away.
+        let tank: Vec<_> = (0..=4).map(|x| (x, 0)).collect();
+        let truck: Vec<_> = (4..=11).rev().map(|x| (x, 0)).collect();
+        for facing in [Direction::East, Direction::South] {
+            let (scenario, mut orders) = setup(&[("11", &tank), ("9", &truck)])?;
+            attack_move(orders.first_mut().fixture()?, ArrivalFacing::Face(facing))?;
+            let result = resolve(&scenario, &orders, 1)?;
+            let collision = result
+                .frames
+                .iter()
+                .position(|frame| !frame.collisions.is_empty())
+                .fixture()?;
+            let shots = result.frames.iter().flat_map(|frame| &frame.shots);
+            if facing == Direction::South {
+                assert_eq!(shots.count(), 0);
+                continue;
+            }
+            assert_eq!(shots.count(), 1);
+            let volley = result.frames.get(collision + 1).fixture()?;
+            let shot = volley.shots.first().fixture()?;
+            assert_eq!(shot.kind, CombatKind::AttackMove);
+            assert_eq!(shot.origin, Coordinate::new(4, 0));
+            assert_eq!(shot.destination, Coordinate::new(5, 0));
+            assert_eq!(shot.target_health.after.current(), 0);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn completed_attack_move_leaves_side_traffic_unchanged() -> TestResult<()> {
+        // The truck must back up behind its ally. Its final route never reaches the tank.
+        let (scenario, mut orders) = setup(&[
+            ("11", &[(0, 1), (1, 1)]),
+            ("9", &[(4, 1), (3, 1), (2, 1), (1, 1)]),
+            ("6", &[(2, 1)]),
+        ])?;
+        attack_move(
+            orders.first_mut().fixture()?,
+            ArrivalFacing::Face(Direction::South),
+        )?;
+        let result = resolve(&scenario, &orders, 1)?;
+        assert_eq!(path(&result, "9")?.last(), Some(&Coordinate::new(3, 1)));
+        assert!(
+            result
+                .frames
+                .iter()
+                .all(|frame| frame.collisions.is_empty())
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn contested_step_and_later_frontal_entry_are_separate_encounters() -> TestResult<()> {
+        let scenario = MapDefinition::parse(
+            r#"{
+                "width": 5, "height": 3, "theme": "GreenForest", "features": [], "depots": [],
+                "units": [
+                    {"id": 1, "position": {"x": 0, "y": 1}, "playerNumber": "Player1", "kind": "Tank", "direction": "East"},
+                    {"id": 2, "position": {"x": 1, "y": 2}, "playerNumber": "Player2", "kind": "Tank", "direction": "North"},
+                    {"id": 3, "position": {"x": 4, "y": 1}, "playerNumber": "Player2", "kind": "Tank", "direction": "West"}
+                ]
+            }"#,
+        )
+        .fixture()?
+        .scenario()
+        .fixture()?;
+        let start = Coordinate::new(0, 1);
+        let contested = Coordinate::new(1, 1);
+        let south = Coordinate::new(1, 2);
+        let east = Coordinate::new(2, 1);
+        let mut red = UnitOrder::movement(UnitId::parse("1").fixture()?, vec![start, contested])?;
+        attack_move(&mut red, ArrivalFacing::Face(Direction::East))?;
+        let mut orders = [
+            red,
+            UnitOrder::movement(
+                UnitId::parse("2").fixture()?,
+                vec![south, contested, Coordinate::new(1, 0)],
+            )?,
+            UnitOrder::movement(
+                UnitId::parse("3").fixture()?,
+                vec![
+                    Coordinate::new(4, 1),
+                    Coordinate::new(3, 1),
+                    east,
+                    contested,
+                ],
+            )?,
+        ];
+        for (seed, expected) in [
+            (4, vec![(contested, south), (contested, east)]),
+            (0, vec![(start, contested)]),
+        ] {
+            let run = |orders: &[UnitOrder]| {
+                resolve_transport(&scenario, orders, 1, seed, &BTreeSet::new())
+            };
+            let result = run(&orders)?;
+            let mut encounters = Vec::new();
+            for frame in result.frames.iter().filter(|frame| !frame.shots.is_empty()) {
+                let [shot] = frame.shots.as_slice() else {
+                    return Err("expected one tank shot per encounter".into());
+                };
+                assert_eq!(shot.attacker.id(), "1");
+                encounters.push((shot.origin, shot.destination));
+            }
+            assert_eq!(encounters, expected);
+            orders.reverse();
+            assert_eq!(
+                serde_json::to_value(&result.frames)?,
+                serde_json::to_value(&run(&orders)?.frames)?
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn contested_arrival_turns_after_the_exchange_before_later_collisions() -> TestResult<()> {
+        let (scenario, mut orders) = setup(&[
+            ("11", &[(0, 1), (1, 1)]),
+            ("14", &[(2, 1), (1, 1)]),
+            ("9", &[(1, 4), (1, 3), (1, 2), (1, 1)]),
+        ])?;
+        attack_move(
+            orders.first_mut().fixture()?,
+            ArrivalFacing::Face(Direction::South),
+        )?;
+        attack_move(
+            orders.get_mut(1).fixture()?,
+            ArrivalFacing::Face(Direction::North),
+        )?;
+        let result = resolve_transport(&scenario, &orders, 1, 4, &BTreeSet::new())?;
+        let mut volleys = result.frames.iter().filter(|frame| !frame.shots.is_empty());
+        let opening = volleys.next().fixture()?;
+        assert_eq!(opening.shots.len(), 2);
+        assert!(opening.shots.iter().all(|shot| shot.damage == 4));
+        let [later] = volleys.next().fixture()?.shots.as_slice() else {
+            return Err("expected one later frontal shot".into());
+        };
+        assert_eq!(later.attacker.id(), "11");
+        assert_eq!(later.attacker.direction(), Some(Direction::South));
+        assert_eq!(later.attacker_health.before.current(), 12);
+        assert_eq!(later.target.id(), "9");
+        assert!(volleys.next().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn attack_move_stopped_short_defends_its_advance_heading() -> TestResult<()> {
+        let (scenario, mut orders) = setup(&[
+            ("11", &[(0, 1), (1, 1), (2, 1)]),
+            ("9", &[(1, 1)]),
+            ("10", &[(4, 1), (3, 1), (2, 1), (1, 1), (0, 1)]),
+        ])?;
+        attack_move(
+            orders.first_mut().fixture()?,
+            ArrivalFacing::Face(Direction::North),
+        )?;
+        let result = resolve(&scenario, &orders, 1)?;
+        assert_eq!(path(&result, "11")?, [Coordinate::new(0, 1)]);
+        let targets: Vec<_> = result
+            .frames
+            .iter()
+            .flat_map(|frame| &frame.shots)
+            .map(|shot| shot.target.id())
+            .collect();
+        assert_eq!(targets, ["9", "10"]);
+        Ok(())
+    }
+
+    #[test]
+    fn later_side_entry_is_a_flank_even_on_the_same_square() -> TestResult<()> {
+        let (scenario, mut orders) =
+            setup(&[("11", &[(0, 1), (1, 1)]), ("14", &[(1, 3), (1, 2), (1, 1)])])?;
+        attack_move(
+            orders.first_mut().fixture()?,
+            ArrivalFacing::Face(Direction::East),
+        )?;
+        attack_move(
+            orders.get_mut(1).fixture()?,
+            ArrivalFacing::Face(Direction::North),
+        )?;
+        let result = resolve(&scenario, &orders, 1)?;
+        let shots: Vec<_> = result
+            .frames
+            .iter()
+            .flat_map(|frame| &frame.shots)
+            .collect();
+        let [shot] = shots.as_slice() else {
+            return Err("only the flanking tank should fire".into());
+        };
+        assert_eq!(shot.attacker.id(), "14");
+        assert!(shot.flank_bonus);
+        Ok(())
+    }
+
+    #[test]
+    fn completed_attack_move_can_fire_again_after_its_arrival_shot() -> TestResult<()> {
+        let (scenario, mut orders) = setup(&[
+            ("11", &[(0, 0), (1, 0)]),
+            ("9", &[(2, 0)]),
+            ("10", &[(4, 0), (3, 0), (2, 0), (1, 0)]),
+        ])?;
+        attack_move(orders.first_mut().fixture()?, ArrivalFacing::AlongRoute)?;
+        let result = resolve(&scenario, &orders, 1)?;
+        let shots: Vec<_> = result
+            .frames
+            .iter()
+            .flat_map(|frame| &frame.shots)
+            .collect();
+        let [arrival, collision] = shots.as_slice() else {
+            return Err("expected shots on arrival and later collision".into());
+        };
+        assert_eq!(arrival.target.id(), "9");
+        assert_eq!(collision.target.id(), "10");
+        assert!(
+            result
+                .frames
+                .iter()
+                .any(|frame| !frame.collisions.is_empty())
+        );
         Ok(())
     }
 

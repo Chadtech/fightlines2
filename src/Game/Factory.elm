@@ -1,32 +1,38 @@
 module Game.Factory exposing
-    ( ExitBlocker(..)
+    ( Crates
+    , Deployable(..)
+    , DeploymentAction(..)
+    , DeploymentTarget
+    , ExitBlocker(..)
     , ExitReservations
     , Observation
     , Production
     , ProductionSlots
+    , Reinforcement
     , ReservationSource(..)
     , Reservations
-    , RouteReservations
     , SlotAvailability(..)
     , Snapshot
+    , Transport
     , availableCash
-    , crateCount
+    , cratesAt
     , deployPreview
     , deploymentExitBlocker
-    , deploymentPassengers
-    , deploymentSquares
+    , deploymentTargets
     , destinationReservationAt
     , exitReservations
     , fuelRequired
     , owns
+    , parkedTruck
     , previewUnit
     , productCost
     , productionAt
+    , reinforcement
     , reservations
-    , reservedDestinations
     , reservedFuel
     , selection
     , slotAvailability
+    , transport
     )
 
 import Api.Enum.BuildingKind as BuildingKind
@@ -76,6 +82,15 @@ type alias Snapshot =
 type alias CrateStock =
     { factory : Coordinate
     , count : Int
+    , turnsLeft : List Int
+    }
+
+
+type alias Crates =
+    { building : List Int
+    , available : Int
+    , loading : Int
+    , deployments : List Plan.CrateDeployment
     }
 
 
@@ -83,6 +98,23 @@ type alias Observation =
     { stock : Snapshot
     , submitted : Plan
     }
+
+
+type Deployable
+    = StoredUnit UnitId
+    | StoredCrate
+
+
+type alias DeploymentTarget =
+    { position : Coordinate
+    , action : DeploymentAction
+    }
+
+
+type DeploymentAction
+    = ChooseOrder
+    | BoardParkedTruck UnitId
+    | WaitForTruck
 
 
 type alias Production =
@@ -105,13 +137,26 @@ type SlotAvailability
     | SlotsFull
 
 
-{-| Exits and routes share planned arrivals, unloads and deployments.
-Every visible unit occupies its starting square at deployment time.
-Only friendlies that stay in place reserve that square for movement.
+type alias Reinforcement =
+    { unit : Unit
+    , deployment : Plan.Deployment
+    , queued : QueuedUnit
+    }
+
+
+{-| Project only the final positions needed for boarding. These
+holds never become battlefield orders or go into the submission.
 -}
+type alias Transport =
+    { units : List Unit
+    , orders : List PlannedOrder
+    , reserved : List Coordinate
+    }
+
+
 type alias Reservations =
     { exits : ExitReservations
-    , routes : RouteReservations
+    , routes : List Reservation
     }
 
 
@@ -119,13 +164,8 @@ type ExitReservations
     = ExitReservations
         { occupied : Dict Coordinate.Key UnitId
         , planned : List Reservation
-        }
-
-
-type RouteReservations
-    = RouteReservations
-        { destinations : List Reservation
-        , passengers : List UnitId
+        , projected : Transport
+        , boarding : List UnitId
         }
 
 
@@ -160,6 +200,7 @@ selection =
             SS.succeed CrateStock
                 |> SS.with (CrateApi.factory Coordinate.selection)
                 |> SS.with CrateApi.count
+                |> SS.with CrateApi.turnsLeft
 
         stock : SelectionSet Snapshot Api.Object.FactorySnapshot
         stock =
@@ -188,11 +229,45 @@ owns player buildings position =
         buildings
 
 
-crateCount : Coordinate -> Snapshot -> Int
-crateCount factory snapshot =
-    ListUtil.find (\stock -> stock.factory == factory) snapshot.crateStock
-        |> Maybe.map .count
-        |> Maybe.withDefault 0
+{-| Trucks and deployments draw from the same ready stock.
+Crates still in production are never available to either.
+-}
+cratesAt :
+    Coordinate
+    -> Snapshot
+    -> Plan
+    -> List PlannedOrder
+    -> Crates
+cratesAt factory snapshot plan orders =
+    let
+        stock : Maybe CrateStock
+        stock =
+            ListUtil.find
+                (\entry -> entry.factory == factory)
+                snapshot.crateStock
+
+        ready : Int
+        ready =
+            Maybe.map .count stock |> Maybe.withDefault 0
+
+        deployments : List Plan.CrateDeployment
+        deployments =
+            Plan.crateDeployments plan
+                |> List.filter (\entry -> entry.factory == factory)
+
+        loading : Int
+        loading =
+            orders
+                |> List.filter (PlannedOrder.destination >> (==) factory)
+                |> List.filterMap PlannedOrder.factoryCargo
+                |> List.map .crates
+                |> List.sum
+    in
+    { building = Maybe.map .turnsLeft stock |> Maybe.withDefault []
+    , available = ready - loading - List.length deployments
+    , loading = loading
+    , deployments = deployments
+    }
 
 
 {-| Include draft or submitted purchases alongside unfinished units.
@@ -297,20 +372,96 @@ fuelRequired stats kind =
         |> Maybe.withDefault 0
 
 
-deploymentSquares :
+deploymentTargets :
     Map
     -> List Movement.Rule
     -> ExitReservations
     -> QueuedUnit
-    -> List Coordinate
-deploymentSquares map rules reserved unit =
+    -> Unit
+    -> List DeploymentTarget
+deploymentTargets map rules ((ExitReservations exits) as reserved) queued preview =
     let
-        blocker : Coordinate -> Maybe ExitBlocker
-        blocker =
-            deploymentExitBlocker map rules reserved unit
+        projected : Transport
+        projected =
+            exits.projected
+
+        pickup : Coordinate -> Maybe DeploymentTarget
+        pickup position =
+            let
+                passenger : Unit
+                passenger =
+                    Unit.setOnMap position preview
+
+                boarding : Transport
+                boarding =
+                    { projected | units = passenger :: projected.units }
+
+                occupant : Maybe UnitId
+                occupant =
+                    Dict.get (Coordinate.key position) exits.occupied
+
+                -- Only riders who start aboard can share an exit.
+                blocksPickup : ReservationSource -> Bool
+                blocksPickup source =
+                    case source of
+                        PassengerUnload _ ->
+                            True
+
+                        FactoryExit _ ->
+                            occupant == Nothing
+
+                        _ ->
+                            False
+
+                action : Unit -> Maybe DeploymentAction
+                action truck =
+                    case occupant of
+                        Nothing ->
+                            Just WaitForTruck
+
+                        Just id ->
+                            if (id == truck.id) && staysParked projected.orders id then
+                                Just (BoardParkedTruck id)
+
+                            else
+                                Nothing
+            in
+            if
+                (queued.kind == UnitKind.Infantry)
+                    && (position /= queued.factory)
+                    && (reservationAt blocksPickup exits.planned position == Nothing)
+                    && validBoarding boarding position
+            then
+                PlannedTransport.loadingTarget
+                    projected.units
+                    passenger
+                    position
+                    projected.orders
+                    |> Maybe.andThen action
+                    |> Maybe.map (DeploymentTarget position)
+
+            else
+                Nothing
+
+        option : Coordinate -> Maybe DeploymentTarget
+        option position =
+            case deploymentExitBlocker map rules reserved queued position of
+                Nothing ->
+                    Just { position = position, action = ChooseOrder }
+
+                Just (ExitOccupied _) ->
+                    pickup position
+
+                Just (ExitReserved (UnitArrival _)) ->
+                    pickup position
+
+                Just (ExitReserved (FactoryDestination _)) ->
+                    pickup position
+
+                _ ->
+                    Nothing
     in
-    factorySquares unit.factory
-        |> List.filter (blocker >> (==) Nothing)
+    List.filterMap option (factorySquares queued.factory)
 
 
 deploymentExitBlocker :
@@ -350,19 +501,21 @@ deploymentExitBlocker map rules (ExitReservations exits) unit =
                 Just ExitNotBesideFactory
 
             else
-                case Dict.get (Coordinate.key position) exits.occupied of
-                    Just id ->
-                        Just (ExitOccupied id)
+                case exitTerrainBlocker rule (Map.terrainAt map position) of
+                    Just reason ->
+                        Just reason
 
                     Nothing ->
-                        case reservedAt position of
-                            Just reservation ->
-                                Just (ExitReserved reservation)
+                        case
+                            ( Dict.get (Coordinate.key position) exits.occupied
+                            , List.member unit.id exits.boarding
+                            )
+                        of
+                            ( Just id, False ) ->
+                                Just (ExitOccupied id)
 
-                            Nothing ->
-                                exitTerrainBlocker
-                                    rule
-                                    (Map.terrainAt map position)
+                            _ ->
+                                Maybe.map ExitReserved (reservedAt position)
     in
     blocker
 
@@ -432,90 +585,95 @@ reservationAt blocks reserved position =
 
 
 destinationReservationAt :
-    RouteReservations
+    Reservations
     -> QueuedUnit
     -> Coordinate
     -> Maybe ReservationSource
-destinationReservationAt (RouteReservations routes) unit =
-    reservationAt
-        (blocksRoute routes.passengers unit)
-        routes.destinations
+destinationReservationAt reserved unit =
+    reservationAt (reservedByOther unit.id) reserved.routes
 
 
-reservedDestinations :
-    RouteReservations
-    -> QueuedUnit
-    -> List Coordinate
-reservedDestinations (RouteReservations routes) unit =
-    routes.destinations
-        |> List.filter (.source >> blocksRoute routes.passengers unit)
-        |> List.map .position
-
-
-{-| A truck can finish its route on a passenger, but its
-starting square must be free before movement begins.
--}
-blocksRoute :
-    List UnitId
-    -> QueuedUnit
-    -> ReservationSource
-    -> Bool
-blocksRoute passengers unit source =
-    let
-        canPickUp : UnitId -> Bool
-        canPickUp id =
-            (unit.kind == UnitKind.Truck)
-                && List.member id passengers
-    in
-    case source of
-        StationaryUnit id ->
-            not (canPickUp id)
-
-        UnitArrival id ->
-            not (canPickUp id)
-
-        _ ->
-            reservedByOther unit.id source
-
-
-{-| A pickup is the only way a saved deployment can share a
-destination with a battlefield order. Aboard units can also
-have holds at their carrier's origin, so exclude them.
--}
-deploymentPassengers :
-    List Unit
-    -> List PlannedOrder
+reinforcement :
+    List QueuedUnit
+    -> (QueuedUnit -> Maybe Unit)
     -> Plan.Deployment
-    -> List UnitId
-deploymentPassengers units orders deployment =
+    -> Maybe Reinforcement
+reinforcement queue preview deployment =
     let
-        destination : Coordinate
-        destination =
-            Plan.finalPosition deployment
-
-        meetsTruck : PlannedOrder -> Bool
-        meetsTruck order =
-            PlannedOrder.destination order == destination
-
-        arriving : List UnitId
-        arriving =
-            orders
-                |> List.filter meetsTruck
-                |> List.map .unitId
+        place : QueuedUnit -> Maybe Reinforcement
+        place queued =
+            preview queued
+                |> Maybe.map (deployPreview queued.factory deployment.destination)
+                |> Maybe.map
+                    (\unit ->
+                        { unit = unit
+                        , deployment = deployment
+                        , queued = queued
+                        }
+                    )
     in
-    units
-        |> List.filter (\unit -> List.member unit.id arriving)
-        |> List.filter (PlannedTransport.canBePickedUp orders)
-        |> List.map .id
+    ListUtil.find (\unit -> unit.id == deployment.unitId) queue
+        |> Maybe.andThen place
+
+
+{-| Keep a departing unit's exit clear. Only normal moves and
+holds can share their endpoint with a boarding partner.
+-}
+transport :
+    List Reinforcement
+    -> List Unit
+    -> List PlannedOrder
+    -> Transport
+transport reinforcements units orders =
+    let
+        include : Reinforcement -> Transport -> Transport
+        include { unit, deployment } projected =
+            let
+                destination : Coordinate
+                destination =
+                    Plan.finalPosition deployment
+
+                reserved : List Coordinate
+                reserved =
+                    if deployment.destination == destination then
+                        projected.reserved
+
+                    else
+                        deployment.destination :: projected.reserved
+
+                arrival : PlannedOrder
+                arrival =
+                    { unitId = unit.id
+                    , action = PlannedOrder.Hold destination
+                    }
+            in
+            case deployment.attackDirection of
+                Just _ ->
+                    { projected | reserved = destination :: reserved }
+
+                Nothing ->
+                    { units = Unit.setOnMap destination unit :: projected.units
+                    , orders = arrival :: projected.orders
+                    , reserved = reserved
+                    }
+    in
+    List.foldr include
+        { units = units, orders = orders, reserved = [] }
+        reinforcements
 
 
 exitReservations :
-    List Unit
+    PlayerNumber
+    -> List Unit
     -> List PlannedOrder
-    -> List Plan.Deployment
+    -> List Reinforcement
     -> ExitReservations
-exitReservations units orders deployments =
+exitReservations player units orders reinforcements =
     let
+        allies : List Unit
+        allies =
+            List.filter (\unit -> unit.playerNumber == player) units
+
         occupy :
             Unit
             -> Dict Coordinate.Key UnitId
@@ -569,25 +727,74 @@ exitReservations units orders deployments =
             List.concat
                 [ arrivals
                 , List.concatMap passengerReservations orders
-                , List.concatMap factoryReservations deployments
+                , List.concatMap (.deployment >> factoryReservations) reinforcements
                 ]
     in
     ExitReservations
         { occupied = List.foldr occupy Dict.empty units
         , planned = planned
+        , projected = transport reinforcements allies orders
+        , boarding = []
         }
+
+
+validBoarding : Transport -> Coordinate -> Bool
+validBoarding projected destination =
+    not (List.member destination projected.reserved)
+        && PlannedTransport.validBoardingGroup
+            projected.units
+            projected.orders
+            destination
+
+
+{-| A stationary infantry deployment onto an adjacent truck
+starts aboard. An empty pickup square still needs a map exit.
+-}
+parkedTruck :
+    List Unit
+    -> List PlannedOrder
+    -> Reinforcement
+    -> Maybe UnitId
+parkedTruck units orders { unit, deployment, queued } =
+    let
+        square : Coordinate
+        square =
+            deployment.destination
+
+        parked : Unit -> Bool
+        parked truck =
+            (truck.kind == UnitKind.Truck)
+                && (truck.playerNumber == unit.playerNumber)
+                && (Unit.mapPosition truck == Just square)
+                && staysParked orders truck.id
+    in
+    if
+        (unit.kind == UnitKind.Infantry)
+            && (queued.factory /= square)
+            && (deployment.attackDirection == Nothing)
+            && (List.isEmpty deployment.path || (deployment.path == [ square ]))
+    then
+        ListUtil.find parked units |> Maybe.map .id
+
+    else
+        Nothing
+
+
+staysParked : List PlannedOrder -> UnitId -> Bool
+staysParked orders id =
+    not (List.any (\order -> (order.unitId == id) && PlannedOrder.isMoving order) orders)
 
 
 reservations :
     PlayerNumber
     -> List Unit
     -> List PlannedOrder
-    -> List Plan.Deployment
+    -> List Reinforcement
     -> Reservations
-reservations player units orders deployments =
+reservations player units orders reinforcements =
     let
-        ((ExitReservations exits) as reservedExits) =
-            exitReservations units orders deployments
+        (ExitReservations exits) =
+            exitReservations player units orders reinforcements
 
         friendly : List Unit
         friendly =
@@ -624,18 +831,48 @@ reservations player units orders deployments =
         stationary =
             List.filterMap stationaryReservation friendly
 
-        passengers : List UnitId
-        passengers =
-            friendly
-                |> List.filter (PlannedTransport.canBePickedUp orders)
-                |> List.map .id
+        shared : List Coordinate
+        shared =
+            reinforcements
+                |> List.map (.deployment >> Plan.finalPosition)
+                |> List.filter (validBoarding exits.projected)
+
+        boardingParkedTruck : Reinforcement -> Bool
+        boardingParkedTruck entry =
+            List.member entry.deployment.destination shared
+                && (parkedTruck friendly orders entry /= Nothing)
+
+        aboard : List UnitId
+        aboard =
+            List.filter boardingParkedTruck reinforcements
+                |> List.map (.unit >> .id)
+
+        -- Direct riders reserve berths, not map exits.
+        blocksExit : Reservation -> Bool
+        blocksExit reservation =
+            case reservation.source of
+                FactoryExit id ->
+                    not (List.member id aboard)
+
+                _ ->
+                    blocksRoute reservation
+
+        blocksRoute : Reservation -> Bool
+        blocksRoute reservation =
+            case reservation.source of
+                PassengerUnload _ ->
+                    True
+
+                _ ->
+                    not (List.member reservation.position shared)
     in
-    { exits = reservedExits
-    , routes =
-        RouteReservations
-            { destinations = stationary ++ exits.planned
-            , passengers = passengers
+    { exits =
+        ExitReservations
+            { exits
+                | planned = List.filter blocksExit exits.planned
+                , boarding = aboard
             }
+    , routes = List.filter blocksRoute (stationary ++ exits.planned)
     }
 
 

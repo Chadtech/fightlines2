@@ -155,9 +155,10 @@ The released catalog includes **supply point**, **el alamein**, **blood gulch**,
 **sidewinder**, **black forest**, **ridgeway**,
 **three crossings**, **lake of pennsylvania**, **convoy country**, **bastion pass**,
 **frostbend**, **tobruk**, **crescent bay**, **long meadows**, **cedar clearing**,
-**the millstone**, **the seam**, **stillevatn**, and **t island**. Foundry Road,
-Locktown, and Winter Front are drafts available for local playtesting. Each map
-has its own starting force, with full starting resources.
+**the millstone**, **the seam**, **stillevatn**, and **t island**. Arabian Flats,
+Black Forest Industry, Foundry Road, Locktown, Ridgewater, and Winter Front
+are drafts for local playtesting. Each map has its own starting force, with
+full starting resources.
 Each `maps/*.json` definition includes a `description` shown with its preview in
 the map library. The editor API preserves this text when saving battlefield edits.
 The catalog below reflects the current map files. Counts are per player;
@@ -184,8 +185,11 @@ asymmetric forces use **red / blue**. All layouts remain editable.
 | The Seam | 21 × 15 | 4 | 1 | 2 | 2 | 9 |
 | Stillevatn | 27 × 19 | 3 | 2 | 2 | 2 | 9 |
 | T Island | 23 × 21 | 3 | 1 | 2 | 2 | 8 |
+| Arabian Flats (draft) | 27 × 21 | 1 | 0 | 0 | 1 | 2 |
+| Black Forest Industry (draft) | 47 × 31 | 4 | 1 | 1 | 2 | 8 |
 | Foundry Road (draft) | 23 × 13 | 3 | 1 | 1 | 1 | 6 |
 | Locktown (draft) | 21 × 15 | 2 | 1 | 1 | 1 | 5 |
+| Ridgewater (draft) | 17 × 23 | 3 | 1 | 2 | 1 | 7 |
 | Winter Front (draft) | 64 × 64 | 64 | 24 | 16 | 24 | 128 |
 
 Opposing formations face toward the battlefield. El Alamein staggers the eastern
@@ -196,6 +200,20 @@ approaches, screened by infantry with guns and trucks behind them. Blood Gulch
 places infantry on the forward flanks, a tank on the central approach, and its
 gun and trucks near the base. Depot squares stay clear.
 
+- **Arabian Flats** draws on the open bases of Arabia in Age of Empires II.
+  Each side starts with one truck and one infantry unit to defend three cities,
+  a factory, and an exposed refinery. Five supply depots sit near the two bases,
+  in the center, and on the two flanks. On turn one, each truck can pick up
+  both the infantry and a crate at the nearest depot. Skipping the crate lets
+  the infantry reach the enemy refinery on turn two if the center stays clear.
+- **Black Forest Industry** connects two large clearings with a winding road.
+  Each clearing has eight cities, four factories, and four refineries that
+  together produce $8,192 and 1,024 fuel per turn. The pass widens to two tiles
+  at the bends and narrows to one in the middle. From the first bend outside
+  red's clearing, a truck can follow the road to the opposite bend in three
+  turns or head due east through the woods to reach blue's clearing in 17.
+  A tank taking that forest route spends 504 of its 512 fuel. Infantry need
+  fresh supplies along the way.
 - **Foundry Road** mirrors two small armies across a straight highway. Each
   player has two cities north of the road and earns $1,536 per turn while both
   cities and the factory survive. The city nearest the middle can be shelled from
@@ -303,6 +321,12 @@ gun and trucks near the base. Depot squares stay clear.
   symmetry. A neutral supply depot sits at each bend, and each starting area
   has a supply depot and a fuel depot. Each player has three infantry, one tank,
   two field guns, and one truck.
+- **Ridgewater** stretches Ridgeway's S-shaped valley through snowy mountains.
+  Two lakes extend from opposite edges, so even infantry must round both bends.
+  Each side has three cities and a factory at home and a refinery at its bend.
+  Supply depots sit at both bends and in the center. The forward guns can cover
+  the approaches to the central depot on turn one. A gun at the depot can
+  reach either refinery, while the cities and factories remain out of range.
 - **El Alamein**: large armored forces face off across open desert divided by a
   broken mountain ridge. Gaps funnel vehicles into exposed approaches, while
   scattered supply and fuel depots reward control of the passes.

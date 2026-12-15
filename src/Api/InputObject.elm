@@ -265,6 +265,35 @@ encodeFactoryCargoInput input____ =
         [ ( "crates", Encode.int input____.crates |> Just ), ( "passengers", (Encode.string |> Encode.list) input____.passengers |> Just ) ]
 
 
+buildFactoryCrateDeploymentInput :
+    FactoryCrateDeploymentInputRequiredFields
+    -> FactoryCrateDeploymentInput
+buildFactoryCrateDeploymentInput required____ =
+    { factory = required____.factory, destination = required____.destination }
+
+
+type alias FactoryCrateDeploymentInputRequiredFields =
+    { factory : CoordinateInput
+    , destination : CoordinateInput
+    }
+
+
+{-| Type for the FactoryCrateDeploymentInput input object.
+-}
+type alias FactoryCrateDeploymentInput =
+    { factory : CoordinateInput
+    , destination : CoordinateInput
+    }
+
+
+{-| Encode a FactoryCrateDeploymentInput into a value that can be used as an argument.
+-}
+encodeFactoryCrateDeploymentInput : FactoryCrateDeploymentInput -> Value
+encodeFactoryCrateDeploymentInput input____ =
+    Encode.maybeObject
+        [ ( "factory", encodeCoordinateInput input____.factory |> Just ), ( "destination", encodeCoordinateInput input____.destination |> Just ) ]
+
+
 buildFactoryDeploymentInput :
     FactoryDeploymentInputRequiredFields
     -> (FactoryDeploymentInputOptionalFields -> FactoryDeploymentInputOptionalFields)
@@ -310,9 +339,15 @@ encodeFactoryDeploymentInput input____ =
 
 buildFactoryOrdersInput :
     FactoryOrdersInputRequiredFields
+    -> (FactoryOrdersInputOptionalFields -> FactoryOrdersInputOptionalFields)
     -> FactoryOrdersInput
-buildFactoryOrdersInput required____ =
-    { purchases = required____.purchases, deployments = required____.deployments }
+buildFactoryOrdersInput required____ fillOptionals____ =
+    let
+        optionals____ =
+            fillOptionals____
+                { crateDeployments = Absent }
+    in
+    { purchases = required____.purchases, deployments = required____.deployments, crateDeployments = optionals____.crateDeployments }
 
 
 type alias FactoryOrdersInputRequiredFields =
@@ -321,11 +356,16 @@ type alias FactoryOrdersInputRequiredFields =
     }
 
 
+type alias FactoryOrdersInputOptionalFields =
+    { crateDeployments : OptionalArgument (List FactoryCrateDeploymentInput) }
+
+
 {-| Type for the FactoryOrdersInput input object.
 -}
 type alias FactoryOrdersInput =
     { purchases : List FactoryPurchaseInput
     , deployments : List FactoryDeploymentInput
+    , crateDeployments : OptionalArgument (List FactoryCrateDeploymentInput)
     }
 
 
@@ -334,7 +374,7 @@ type alias FactoryOrdersInput =
 encodeFactoryOrdersInput : FactoryOrdersInput -> Value
 encodeFactoryOrdersInput input____ =
     Encode.maybeObject
-        [ ( "purchases", (encodeFactoryPurchaseInput |> Encode.list) input____.purchases |> Just ), ( "deployments", (encodeFactoryDeploymentInput |> Encode.list) input____.deployments |> Just ) ]
+        [ ( "purchases", (encodeFactoryPurchaseInput |> Encode.list) input____.purchases |> Just ), ( "deployments", (encodeFactoryDeploymentInput |> Encode.list) input____.deployments |> Just ), ( "crateDeployments", (encodeFactoryCrateDeploymentInput |> Encode.list) |> Encode.optional input____.crateDeployments ) ]
 
 
 buildFactoryPurchaseInput :

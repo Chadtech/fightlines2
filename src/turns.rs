@@ -268,6 +268,10 @@ pub struct TurnReport {
     /// Live playback only. Archives already contain the preceding board.
     #[serde(skip)]
     pub opening_resources: Option<OpeningResources>,
+    /// Remember successful factory drops without revealing subsequent stock in fog.
+    #[graphql(ignore)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) deployed_crates: Vec<GroundSupplyCrate>,
 }
 
 impl TurnReport {
@@ -278,6 +282,7 @@ impl TurnReport {
             enemy_units_destroyed: 0,
             damage_inflicted: 0,
             supplies_consumed: 0,
+            deployed_crates: Vec::new(),
             income_earned: None,
             opening_resources: Some(OpeningResources {
                 purse: scenario.purse(player_number).dollars(),
@@ -415,10 +420,10 @@ impl AcceptedTurnPlan {
     ) -> Result<Self, &'static str> {
         // Freeze visibility before projecting any of the player's planned spawns.
         let observation = observe(scenario, player);
-        let factory = FactoryPlanDraft::prepare(scenario, &observation, player, factory_inputs)?;
+        let mut factory =
+            FactoryPlanDraft::prepare(scenario, &observation, player, factory_inputs)?;
         let unit_count = inputs.len();
-        let mut orders =
-            validate_orders(scenario, &observation, player, inputs, &factory.deployments)?;
+        let mut orders = validate_orders(scenario, &observation, player, inputs, &mut factory)?;
         // Validation appends each deployment order after the battlefield orders.
         let factory_orders = factory.accept(orders.split_off(unit_count))?;
         Ok(Self {
@@ -505,7 +510,13 @@ pub fn validate(
     inputs: Vec<UnitOrderInput>,
 ) -> Result<Vec<UnitOrder>, &'static str> {
     let observation = observe(scenario, player_number);
-    validate_orders(scenario, &observation, player_number, inputs, &[])
+    validate_orders(
+        scenario,
+        &observation,
+        player_number,
+        inputs,
+        &mut FactoryPlanDraft::default(),
+    )
 }
 
 fn observe(scenario: &Scenario, player: PlayerNumber) -> Scenario {
@@ -520,8 +531,9 @@ fn validate_orders(
     planning_scenario: &Scenario,
     player_number: PlayerNumber,
     mut inputs: Vec<UnitOrderInput>,
-    deployments: &[DeploymentDraft],
+    factory: &mut FactoryPlanDraft,
 ) -> Result<Vec<UnitOrder>, &'static str> {
+    let deployments = &factory.deployments;
     let own_count = scenario
         .units
         .iter()
@@ -548,7 +560,6 @@ fn validate_orders(
         .iter()
         .map(|deployment| (deployment.unit.unit_id(), deployment))
         .collect();
-    let mut reserved_factory_passengers: BTreeSet<_> = spawns.keys().copied().collect();
     // Budget even a deployment that might be blocked on the concealed board.
     // The projected units already carry their validated starting fuel.
     let mut reserved_fuel: i32 = deployments
@@ -563,7 +574,8 @@ fn validate_orders(
         let carrier = UnitId::parse(&truck.unit_id).ok_or("invalid unit id.")?;
         for exit in truck.unloads.iter().flatten() {
             let id = UnitId::parse(&exit.unit_id).ok_or("invalid passenger id.")?;
-            let passenger = scenario
+            // Only passengers already aboard at turn start may dismount.
+            let passenger = planning_scenario
                 .units
                 .iter()
                 .find(|unit| {
@@ -597,7 +609,6 @@ fn validate_orders(
     });
     let mut unit_ids = BTreeSet::new();
     let mut destinations = BTreeSet::new();
-    let mut crate_destinations = BTreeSet::new();
     let mut orders = Vec::new();
     for input in inputs {
         let unit_id = UnitId::parse(&input.unit_id).ok_or("invalid unit id.")?;
@@ -976,7 +987,7 @@ fn validate_orders(
                 .map_err(|_| "crate unloading is outside the map.")?;
             let exit = Coordinate::new(x, y);
             if !supplies::legal_crate_exit(&destination_scenario, player_number, destination, exit)
-                || !crate_destinations.insert(exit)
+                || !factory.reservations.crate_exits.insert(exit)
             {
                 return Err(
                     "crates require distinct squares beside the truck destination without enemies or crates.",
@@ -1013,7 +1024,7 @@ fn validate_orders(
                 destination,
                 building_room,
                 input_cargo,
-                &mut reserved_factory_passengers,
+                &mut factory.reservations,
             )?;
             Some(BuildingLoad::Factory(cargo))
         } else if let Some(balance) = refinery_balance {
@@ -1167,10 +1178,18 @@ fn validate_order_claims(
     mut destinations: BTreeSet<Coordinate>,
     spawns: &BTreeMap<UnitId, &DeploymentDraft>,
 ) -> Result<(), &'static str> {
-    let spawn_exits: BTreeMap<_, _> = spawns
-        .values()
-        .map(|deployment| (deployment.destination, deployment.unit.unit_id()))
-        .collect();
+    let mut spawn_exits = BTreeMap::new();
+    for deployment in spawns.values() {
+        if let Some(carrier) = deployment.unit.carrier_id() {
+            if !orders.iter().any(|order| {
+                order.unit_id == carrier && order.permits_boarding() && order.path().len() == 1
+            }) {
+                return Err("the truck must stay parked for direct infantry deployment.");
+            }
+        } else {
+            spawn_exits.insert(deployment.destination, deployment.unit.unit_id());
+        }
+    }
     let dismounts = dismount_orders(scenario, orders);
     for order in orders {
         for unload in order.unloads() {
@@ -1242,23 +1261,15 @@ fn validate_order_claims(
         }
     }
     for (destination, ids) in &arrivals {
+        // A departing reinforcement keeps its exit reserved. A holding
+        // reinforcement may share it under the usual boarding rules below.
         if let Some(spawning) = spawn_exits.get(destination)
-            && ids.iter().any(|id| id != spawning)
+            && !ids.contains(spawning)
         {
             return Err("each factory deployment needs its own available exit.");
         }
         if ids.len() < 2 {
             continue;
-        }
-        // A new truck can pick up existing passengers after leaving its exit.
-        // The ordinary boarding and capacity checks below still apply.
-        let deploying_non_truck = ids.iter().any(|id| {
-            spawns
-                .get(id)
-                .is_some_and(|spawn| spawn.unit.kind() != UnitKind::Truck)
-        });
-        if deploying_non_truck {
-            return Err("factory deployments must have available destinations.");
         }
         let conflict_error = if orders
             .iter()
@@ -1288,19 +1299,22 @@ fn validate_order_claims(
             .iter()
             .find(|unit| unit.unit_id() == order.unit_id)
             .ok_or("the order references a missing unit.")?;
+        if truck.kind() != UnitKind::Truck {
+            continue;
+        }
         let incoming = loads
             .iter()
             .filter(|load| load.truck == order.unit_id)
             .count();
-        // Boarding happens before unloading; freight loads after passenger and freight exits.
+        // Direct factory passengers are already aboard the projected truck.
+        // Other passengers board before unloading. Freight loads after exits.
         let occupied_before_unloading = supplies::occupied_berths(scenario, truck) + incoming;
         let occupied_after_dismounting = occupied_before_unloading - order.unloads().len();
         let occupied_after_loading = order.supply().map_or(occupied_after_dismounting, |supply| {
             supply.occupied_berths_after(occupied_after_dismounting)
         });
-        if incoming > 0
-            && (occupied_before_unloading > truck.cargo_capacity() as usize
-                || occupied_after_loading > truck.cargo_capacity() as usize)
+        if occupied_before_unloading > truck.cargo_capacity() as usize
+            || occupied_after_loading > truck.cargo_capacity() as usize
         {
             return Err("the truck has no room for another unit.");
         }
@@ -1512,7 +1526,8 @@ impl Turns {
                 orders.extend(plan.unit_orders);
                 factory_orders.push(plan.factory_orders);
             }
-            orders.extend(factory::deploy(scenario, factory_orders, &mut issues));
+            orders.extend(factory::deploy(scenario, &mut factory_orders, &mut issues));
+            factory::deploy_crates(scenario, &factory_orders, &mut reports);
             // Stable unit order, independent of which player's request arrives first.
             orders.sort_by_key(|order| order.unit_id);
             let initial_units = scenario.units.clone();
@@ -2630,6 +2645,90 @@ mod tests {
                     .fixture()?;
                 assert_eq!(defender.supplies().current(), 128 - turn * 4);
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn attack_move_carries_damage_and_pays_for_each_affordable_encounter() -> TestResult<()> {
+        // The tank trades fire with the ambusher on arrival. Two trucks then
+        // try to enter its square from the front at different times.
+        let mut initial = Scenario::combined_arms_fixture().fixture()?;
+        initial.map = Map::from_ascii(".......").fixture()?;
+        initial.buildings.clear();
+        initial
+            .units
+            .retain(|unit| ["11", "6", "9", "10"].contains(&unit.id().as_str()));
+        for (id, x) in [("11", 0), ("6", 2), ("9", 4), ("10", 6)] {
+            vehicle(&mut initial, id)?.move_to(Coordinate::new(x, 0));
+        }
+        let mut red = holds(&initial, PlayerNumber::Player1)?;
+        set_path(&mut red, "11", &[(0, 0), (1, 0)])?;
+        let tank = red.first_mut().fixture()?;
+        tank.attack_move = Some(true);
+        tank.direction = Some(Direction::East);
+        let mut blue = holds(&initial, PlayerNumber::Player2)?;
+        let infantry = blue
+            .iter_mut()
+            .find(|order| order.unit_id == "6")
+            .fixture()?;
+        infantry.ambush = Some(true);
+        infantry.direction = Some(Direction::West);
+        set_path(&mut blue, "9", &[(4, 0), (3, 0), (2, 0), (1, 0)])?;
+        set_path(
+            &mut blue,
+            "10",
+            &[(6, 0), (5, 0), (4, 0), (3, 0), (2, 0), (1, 0), (0, 0)],
+        )?;
+
+        let rule = combat::rules(UnitKind::Tank);
+        let upkeep = vehicle(&mut initial, "11")?.supplies().upkeep_per_turn();
+        let fixed_cost = rule.readiness_cost + upkeep;
+        let full_cost = fixed_cost + 3 * rule.shot_cost;
+        for (stock, targets) in [
+            (full_cost, ["6", "9", "10"].as_slice()),
+            (full_cost - 1, ["6", "9"].as_slice()),
+        ] {
+            let mut scenario = initial.clone();
+            vehicle(&mut scenario, "11")?.set_supplies_for_test(stock);
+            let mut turns = Turns::default();
+            turns.submit(&mut scenario, PlayerNumber::Player1, 1, red.clone())?;
+            turns.submit(&mut scenario, PlayerNumber::Player2, 1, blue.clone())?;
+            let resolution = turns.last_resolution.as_ref().fixture()?;
+            let collisions = resolution.frames.iter().flat_map(|frame| &frame.collisions);
+            assert_eq!(collisions.count(), 2);
+            let shots: Vec<_> = resolution
+                .frames
+                .iter()
+                .filter_map(|frame| {
+                    frame
+                        .shots
+                        .iter()
+                        .find(|shot| shot.kind == CombatKind::AttackMove)
+                })
+                .collect();
+            assert_eq!(
+                shots
+                    .iter()
+                    .map(|shot| shot.target.id())
+                    .collect::<Vec<_>>(),
+                targets
+            );
+            let first = shots.first().fixture()?.attacker_health;
+            assert!(first.after.current() < first.before.current());
+            for shot in shots.iter().skip(1) {
+                assert_eq!(shot.attacker_health.before, first.after);
+            }
+            let consumed = fixed_cost + i32::try_from(targets.len())? * rule.shot_cost;
+            let tank = vehicle(&mut scenario, "11")?;
+            assert_eq!(tank.hit_points(), first.after);
+            assert_eq!(tank.supplies().current(), stock - consumed);
+            let report = resolution
+                .reports
+                .iter()
+                .find(|report| report.player_number == PlayerNumber::Player1)
+                .fixture()?;
+            assert_eq!(report.supplies_consumed, consumed);
         }
         Ok(())
     }
@@ -4184,6 +4283,37 @@ mod tests {
             assert_eq!(infantry.carrier_id(), UnitId::parse("4"));
             assert_eq!(infantry.supplies().current(), 188);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn completed_attack_move_can_fire_on_a_dismount_collision() -> TestResult<()> {
+        let mut scenario = infantry_dismount_fixture()?;
+        vehicle(&mut scenario, "14")?.move_to(Coordinate::new(0, 10));
+        let own = infantry_dismount_inputs(&scenario)?;
+        let mut enemy = holds(&scenario, PlayerNumber::Player2)?;
+        set_path(&mut enemy, "14", &[(0, 10), (0, 9)])?;
+        let tank = enemy
+            .iter_mut()
+            .find(|order| order.unit_id == "14")
+            .fixture()?;
+        tank.attack_move = Some(true);
+        tank.direction = Some(Direction::North);
+        let mut turns = Turns::default();
+        turns.submit(&mut scenario, PlayerNumber::Player1, 1, own)?;
+        turns.submit(&mut scenario, PlayerNumber::Player2, 1, enemy)?;
+        let frames = &turns.last_resolution.as_ref().fixture()?.frames;
+        let collision = frames
+            .iter()
+            .position(|frame| !frame.collisions.is_empty())
+            .fixture()?;
+        let volley = frames.get(collision + 1).fixture()?;
+        let [shot] = volley.shots.as_slice() else {
+            return Err("expected the tank to engage the dismounted infantry".into());
+        };
+        assert_eq!(shot.kind, CombatKind::AttackMove);
+        assert_eq!(shot.attacker.id(), "14");
+        assert_eq!(shot.target.id(), "1");
         Ok(())
     }
 

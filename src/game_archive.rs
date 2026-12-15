@@ -6,7 +6,7 @@ use crate::{
     game_log::{Archive, ArchiveSummary, RecordedGame, RecordedPlayer},
     graphql::Context,
     map_id::MapId,
-    player::RecordedController,
+    player::Controller,
     player_number::PlayerNumber,
     server_log,
     turns::GameOutcome,
@@ -99,7 +99,7 @@ impl ArchiveId {
 pub struct ArchivePlayer {
     name: String,
     player_number: PlayerNumber,
-    controller: RecordedController,
+    controller: Controller,
 }
 
 impl From<RecordedPlayer> for ArchivePlayer {
@@ -573,12 +573,12 @@ mod tests {
                 RecordedPlayer {
                     player_number: PlayerNumber::Player1,
                     name: "Red".into(),
-                    controller: RecordedController::Human,
+                    controller: Controller::Human,
                 },
                 RecordedPlayer {
                     player_number: PlayerNumber::Player2,
                     name: "Blue".into(),
-                    controller: RecordedController::Ai,
+                    controller: Controller::Checkpoint05h,
                 },
             ],
             scenario: scenario.clone(),
@@ -684,14 +684,14 @@ mod tests {
                 game["players"],
                 json!([
                     { "name": "Red", "playerNumber": "PLAYER1", "controller": "HUMAN" },
-                    { "name": "Blue", "playerNumber": "PLAYER2", "controller": "AI" },
+                    { "name": "Blue", "playerNumber": "PLAYER2", "controller": "AI_CHECKPOINT_05H" },
                 ])
             );
             assert_eq!(
                 result["data"]["loggedTurn"]["players"],
                 json!([
                     { "name": "Red", "playerNumber": "PLAYER1", "isAi": false, "controller": "HUMAN" },
-                    { "name": "Blue", "playerNumber": "PLAYER2", "isAi": true, "controller": "AI" },
+                    { "name": "Blue", "playerNumber": "PLAYER2", "isAi": true, "controller": "AI_CHECKPOINT_05H" },
                 ])
             );
             assert!(!game["startedAt"].as_str().fixture()?.is_empty());

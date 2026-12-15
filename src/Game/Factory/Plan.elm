@@ -1,16 +1,20 @@
 module Game.Factory.Plan exposing
-    ( Deployment
+    ( CrateDeployment
+    , Deployment
     , Plan
     , Product(..)
     , Purchase
+    , addCrateDeployment
     , addDeployment
     , addPurchase
+    , crateDeployments
     , deploymentFor
     , deployments
     , empty
     , finalPosition
     , purchases
     , reservedSquares
+    , revokeCrateDeployment
     , revokeDeployment
     , revokeDeploymentsAt
     , revokePurchase
@@ -23,6 +27,7 @@ import Api.Enum.FactoryProduct as FactoryProduct exposing (FactoryProduct)
 import Api.Enum.UnitKind as UnitKind exposing (UnitKind)
 import Api.InputObject as Input
 import Api.Object
+import Api.Object.FactoryCrateDeployment as CrateDeploymentApi
 import Api.Object.FactoryDeployment as DeploymentApi
 import Api.Object.FactoryOrders as OrdersApi
 import Api.Object.FactoryPurchase as PurchaseApi
@@ -37,6 +42,7 @@ type Plan
     = Plan
         { purchases : List Purchase
         , deployments : List Deployment
+        , crateDeployments : List CrateDeployment
         }
 
 
@@ -59,11 +65,18 @@ type alias Deployment =
     }
 
 
+type alias CrateDeployment =
+    { factory : Coordinate
+    , destination : Coordinate
+    }
+
+
 empty : Plan
 empty =
     Plan
         { purchases = []
         , deployments = []
+        , crateDeployments = []
         }
 
 
@@ -75,6 +88,11 @@ purchases (Plan plan) =
 deployments : Plan -> List Deployment
 deployments (Plan plan) =
     plan.deployments
+
+
+crateDeployments : Plan -> List CrateDeployment
+crateDeployments (Plan plan) =
+    plan.crateDeployments
 
 
 finalPosition : Deployment -> Coordinate
@@ -105,6 +123,24 @@ addPurchase purchase (Plan plan) =
 addDeployment : Deployment -> Plan -> Plan
 addDeployment deployment (Plan plan) =
     Plan { plan | deployments = plan.deployments ++ [ deployment ] }
+
+
+addCrateDeployment : CrateDeployment -> Plan -> Plan
+addCrateDeployment deployment (Plan plan) =
+    Plan
+        { plan
+            | crateDeployments =
+                plan.crateDeployments ++ [ deployment ]
+        }
+
+
+revokeCrateDeployment : CrateDeployment -> Plan -> Plan
+revokeCrateDeployment deployment (Plan plan) =
+    Plan
+        { plan
+            | crateDeployments =
+                List.filter ((/=) deployment) plan.crateDeployments
+        }
 
 
 {-| The index is the purchase's position in the plan across all factories.
@@ -202,12 +238,23 @@ toApiProduct product =
 selection : SelectionSet Plan Api.Object.FactoryOrders
 selection =
     let
-        fromOrders : List Purchase -> List Deployment -> Plan
-        fromOrders orderedPurchases orderedDeployments =
+        fromOrders :
+            List Purchase
+            -> List Deployment
+            -> List CrateDeployment
+            -> Plan
+        fromOrders orderedPurchases orderedDeployments crates =
             Plan
                 { purchases = orderedPurchases
                 , deployments = orderedDeployments
+                , crateDeployments = crates
                 }
+
+        crateSelection : SelectionSet CrateDeployment Api.Object.FactoryCrateDeployment
+        crateSelection =
+            SS.succeed CrateDeployment
+                |> SS.with (CrateDeploymentApi.factory Coordinate.selection)
+                |> SS.with (CrateDeploymentApi.destination Coordinate.selection)
 
         deploymentSelection : SelectionSet Deployment Api.Object.FactoryDeployment
         deploymentSelection =
@@ -226,6 +273,7 @@ selection =
     SS.succeed fromOrders
         |> SS.with (OrdersApi.purchases purchaseSelection)
         |> SS.with (OrdersApi.deployments deploymentSelection)
+        |> SS.with (OrdersApi.crateDeployments crateSelection)
 
 
 toInput : Plan -> Input.FactoryOrdersInput
@@ -237,6 +285,24 @@ toInput (Plan plan) =
                 { factory = Input.buildCoordinateInput purchase.factory
                 , product = toApiProduct purchase.product
                 }
+
+        crateInput :
+            CrateDeployment
+            -> Input.FactoryCrateDeploymentInput
+        crateInput deployment =
+            Input.buildFactoryCrateDeploymentInput
+                { factory = Input.buildCoordinateInput deployment.factory
+                , destination = Input.buildCoordinateInput deployment.destination
+                }
+
+        placements : OptionalArgument (List Input.FactoryCrateDeploymentInput)
+        placements =
+            case plan.crateDeployments of
+                [] ->
+                    Absent
+
+                crates ->
+                    Present (List.map crateInput crates)
 
         deploymentInput : Deployment -> Input.FactoryDeploymentInput
         deploymentInput deployment =
@@ -263,3 +329,4 @@ toInput (Plan plan) =
         { purchases = List.map purchaseInput plan.purchases
         , deployments = List.map deploymentInput plan.deployments
         }
+        (\optionals -> { optionals | crateDeployments = placements })

@@ -475,6 +475,27 @@ featureChecks =
             (load "{\"features\":[\"board-tilt\",\"crt-battlefield\",\"combat-facing\",\"placeholder\"]}"
                 == Ok ( on, Nothing )
             )
+        , check "saved checkpoint 040 opt-in is restored"
+            (load "{\"features\":[\"ai-checkpoint-040\"]}"
+                == Ok
+                    ( { enabled = [ Features.AiCheckpoint040 ] }
+                    , Nothing
+                    )
+            )
+        , check "saved checkpoint 05h opt-in is restored independently"
+            (load "{\"features\":[\"ai-checkpoint-05h\"]}"
+                == Ok
+                    ( { enabled = [ Features.AiCheckpoint05h ] }
+                    , Nothing
+                    )
+            )
+        , check "saved checkpoint 05b opt-in is restored independently"
+            (load "{\"features\":[\"ai-checkpoint-05b\"]}"
+                == Ok
+                    ( { enabled = [ Features.AiCheckpoint05b ] }
+                    , Nothing
+                    )
+            )
         , check "feature storage round trips"
             (roundTrip { enabled = Features.all })
         , check "army styles default to the standard artwork"

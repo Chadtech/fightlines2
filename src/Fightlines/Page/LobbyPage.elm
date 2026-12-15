@@ -46,6 +46,7 @@ import Effect as E
         ( Eff
         )
 import Error exposing (Error(..))
+import Features
 import Fightlines.GameOrigin as GameOrigin
 import Fightlines.Route as Route
 import Fightlines.View.MapChoice as MapChoice
@@ -2279,6 +2280,15 @@ controllerLabel controller =
         AiHard ->
             "ai hard"
 
+        AiCheckpoint040 ->
+            "ai 040"
+
+        AiCheckpoint05h ->
+            "ai 05h"
+
+        AiCheckpoint05b ->
+            "ai 05b"
+
 
 startControlsView : Model -> Html Msg
 startControlsView model =
@@ -2517,6 +2527,35 @@ playerSlotView model playerNumber =
                 Nothing ->
                     "waiting for player"
 
+        showChoice : Controller -> Bool
+        showChoice choice =
+            if choice == controller then
+                True
+
+            else
+                case choice of
+                    AiCheckpoint040 ->
+                        Features.enabled
+                            Features.AiCheckpoint040
+                            model.shared.features
+
+                    AiCheckpoint05h ->
+                        Features.enabled
+                            Features.AiCheckpoint05h
+                            model.shared.features
+
+                    AiCheckpoint05b ->
+                        Features.enabled
+                            Features.AiCheckpoint05b
+                            model.shared.features
+
+                    _ ->
+                        True
+
+        choices : List Controller
+        choices =
+            List.filter showChoice Api.Enum.Controller.list
+
         option : Controller -> { value : Controller, label : String }
         option choice =
             { value = choice
@@ -2528,7 +2567,7 @@ playerSlotView model playerNumber =
             if canConfigure then
                 Select.new
                     { selected = controller
-                    , options = List.map option Api.Enum.Controller.list
+                    , options = List.map option choices
                     , onChange = ControllerInputChanged
                     }
                     |> Select.withHtmlId controllerHtmlId

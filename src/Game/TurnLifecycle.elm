@@ -260,12 +260,21 @@ applyPlanningEdit units state updated =
                 , after = OrderPlanning.orders updated
                 }
                 state.factoryPlan
+
+        commit : OrderPlanning.CompletedDeployment -> Plan
+        commit deployment =
+            case deployment of
+                OrderPlanning.UnitDeployment unit ->
+                    Plan.addDeployment unit retained
+
+                OrderPlanning.CrateDeployment crate ->
+                    Plan.addCrateDeployment crate retained
     in
     case OrderPlanning.completedFactoryDeployment updated of
         Just deployment ->
             Planning
                 { unitPlanning = OrderPlanning.setSelection Nothing updated
-                , factoryPlan = Plan.addDeployment deployment retained
+                , factoryPlan = commit deployment
                 }
 
         Nothing ->
@@ -396,7 +405,7 @@ observeSubmission accepted phase =
                     let
                         inspection : Maybe Inspection
                         inspection =
-                            case OrderPlanning.factoryDraft state.unitPlanning of
+                            case OrderPlanning.activeDeployment state.unitPlanning of
                                 Just _ ->
                                     Nothing
 

@@ -83,7 +83,7 @@ module.exports = defineConfig({
     },
     {
       ...serverOptions,
-      command: 'node tests/visual/server.cjs 4191',
+      command: 'node tests/visual/server.cjs 4191 --visual-factory',
       url: mobileGameSessionUrl,
     },
   ],

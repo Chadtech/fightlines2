@@ -1,21 +1,60 @@
 //! Position evaluation fitted to simulated games.
 mod features;
+mod industry_features;
 #[cfg(test)]
 mod resupply_tests;
 
 use super::{
     EnemyMemory,
-    artillery_spotters::{self, ForecastPurpose},
+    artillery_spotters::{self, ForecastPurpose, PlanningMode},
+    industry,
 };
-use crate::{player_number::PlayerNumber, scenario::Scenario, turns::UnitOrderInput, visibility};
+use crate::{
+    player::IndustryCheckpoint, player_number::PlayerNumber, scenario::Scenario,
+    turns::UnitOrderInput, visibility,
+};
+use features::Territory;
 use serde::Deserialize;
 use std::sync::OnceLock;
 
+const SCORE_SCALE: f64 = 1400.0;
+
+struct Checkpoint {
+    json: &'static str,
+    feature_names: &'static [&'static str],
+    model: OnceLock<Result<NeuralModel, &'static str>>,
+}
+
 // Checkpoint r049-fit-01, paired with the withdrawal reply in the November 24
 // tournament follow-up.
-const MODEL_JSON: &str = include_str!("learned/coordinated-resupply.json");
-const SCORE_SCALE: f64 = 1400.0;
-static MODEL: OnceLock<Result<NeuralModel, &'static str>> = OnceLock::new();
+static HARD: Checkpoint = Checkpoint {
+    json: include_str!("learned/coordinated-resupply.json"),
+    feature_names: features::NAMES,
+    model: OnceLock::new(),
+};
+
+// November 23's replay-feedback run used the shared tactical search before
+// the withdrawal reply and the five trailing resupply features were added.
+static CHECKPOINT_040: Checkpoint = Checkpoint {
+    json: include_str!("learned/checkpoint-040.json"),
+    feature_names: features::NAMES.split_at(38).0,
+    model: OnceLock::new(),
+};
+
+// Generation five's 05h retained the 03f network through 04a and
+// changed the factory policy. Its last 12 inputs describe industry.
+static CHECKPOINT_05H: Checkpoint = Checkpoint {
+    json: include_str!("learned/checkpoint-05h.json"),
+    feature_names: industry_features::NAMES,
+    model: OnceLock::new(),
+};
+
+// Industry League II's 05b retained 04e's network.
+static CHECKPOINT_05B: Checkpoint = Checkpoint {
+    json: include_str!("learned/checkpoint-05b.json"),
+    feature_names: industry_features::NAMES,
+    model: OnceLock::new(),
+};
 
 #[derive(Deserialize)]
 struct NeuralModel {
@@ -32,10 +71,10 @@ struct HiddenLayer {
 }
 
 impl NeuralModel {
-    fn load() -> Result<Self, &'static str> {
-        let model: Self = serde_json::from_str(MODEL_JSON)
+    fn load(checkpoint: &Checkpoint) -> Result<Self, &'static str> {
+        let model: Self = serde_json::from_str(checkpoint.json)
             .map_err(|_| "the embedded learned AI model is invalid")?;
-        if model.feature_names != features::NAMES {
+        if model.feature_names != checkpoint.feature_names {
             return Err("the learned AI model feature layout is incompatible");
         }
 
@@ -47,7 +86,7 @@ impl NeuralModel {
                 .hidden
                 .weights
                 .iter()
-                .any(|weights| weights.len() != features::COUNT)
+                .any(|weights| weights.len() != checkpoint.feature_names.len())
         {
             return Err("the learned AI model layer dimensions are incompatible");
         }
@@ -64,7 +103,7 @@ impl NeuralModel {
         Ok(model)
     }
 
-    fn score(&self, features: [f64; features::COUNT]) -> i64 {
+    fn score<const N: usize>(&self, features: [f64; N]) -> i64 {
         let hidden_score: f64 = self
             .hidden
             .weights
@@ -72,6 +111,7 @@ impl NeuralModel {
             .zip(&self.hidden.biases)
             .zip(&self.weights)
             .map(|((input_weights, bias), output_weight)| {
+                // Each row consumes exactly the feature prefix validated at load.
                 let weighted_input: f64 = features
                     .iter()
                     .zip(input_weights)
@@ -92,31 +132,106 @@ pub(crate) fn plan(
     turn: i32,
     collision_seed: u64,
 ) -> Result<Vec<UnitOrderInput>, &'static str> {
-    let model = MODEL
-        .get_or_init(NeuralModel::load)
-        .as_ref()
-        .map_err(|error| *error)?;
-    let forecast_turn = turn.saturating_add(1);
-    let score_forecast = |board: &Scenario, contacts, purpose| {
-        let visible = visibility::visible_tiles(board, player);
-        model.score(features::values(
-            board,
-            player,
-            &visible,
-            contacts,
-            forecast_turn,
-            purpose,
-        ))
-    };
-    artillery_spotters::plan_with_forecast_score(
+    HARD.plan(
         scenario,
         player,
         enemy,
         turn,
         collision_seed,
-        artillery_spotters::PlanningMode::Learned,
-        score_forecast,
+        PlanningMode::Learned,
     )
+}
+
+pub(crate) fn plan_checkpoint_040(
+    scenario: &Scenario,
+    player: PlayerNumber,
+    enemy: &EnemyMemory,
+    turn: i32,
+    collision_seed: u64,
+) -> Result<Vec<UnitOrderInput>, &'static str> {
+    CHECKPOINT_040.plan(
+        scenario,
+        player,
+        enemy,
+        turn,
+        collision_seed,
+        PlanningMode::ArtillerySpotters,
+    )
+}
+
+pub(crate) fn plan_industry(
+    scenario: &Scenario,
+    player: PlayerNumber,
+    enemy: &EnemyMemory,
+    turn: i32,
+    collision_seed: u64,
+    profile: industry::Profile,
+) -> Result<Vec<UnitOrderInput>, &'static str> {
+    let model = match profile.checkpoint {
+        IndustryCheckpoint::Checkpoint05h => &CHECKPOINT_05H,
+        IndustryCheckpoint::Checkpoint05b => &CHECKPOINT_05B,
+    };
+    model.plan(
+        scenario,
+        player,
+        enemy,
+        turn,
+        collision_seed,
+        PlanningMode::Industry(profile),
+    )
+}
+
+impl Checkpoint {
+    fn plan(
+        &self,
+        scenario: &Scenario,
+        player: PlayerNumber,
+        enemy: &EnemyMemory,
+        turn: i32,
+        collision_seed: u64,
+        mode: PlanningMode,
+    ) -> Result<Vec<UnitOrderInput>, &'static str> {
+        let model = self
+            .model
+            .get_or_init(|| NeuralModel::load(self))
+            .as_ref()
+            .map_err(|error| *error)?;
+        let forecast_turn = turn.saturating_add(1);
+        let territory = match mode {
+            PlanningMode::ArtillerySpotters | PlanningMode::Learned => Territory::MapHalf,
+            PlanningMode::Industry(profile) => match profile.checkpoint {
+                IndustryCheckpoint::Checkpoint05h => Territory::MapHalf,
+                IndustryCheckpoint::Checkpoint05b => Territory::NearestFactory,
+            },
+        };
+        let score_forecast = |board: &Scenario, contacts, purpose| {
+            let visible = visibility::visible_tiles(board, player);
+            let tactical = features::values(
+                board,
+                player,
+                &visible,
+                contacts,
+                forecast_turn,
+                purpose,
+                territory,
+            );
+            match mode {
+                PlanningMode::ArtillerySpotters | PlanningMode::Learned => model.score(tactical),
+                PlanningMode::Industry(_) => {
+                    model.score(industry_features::extend(tactical, board, player, &visible))
+                }
+            }
+        };
+        artillery_spotters::plan_with_forecast_score(
+            scenario,
+            player,
+            enemy,
+            turn,
+            collision_seed,
+            mode,
+            score_forecast,
+        )
+    }
 }
 
 #[cfg(test)]
@@ -130,7 +245,7 @@ mod tests {
 
     #[test]
     fn checkpoint_matches_reference_scores() -> TestResult {
-        let model = NeuralModel::load()?;
+        let model = NeuralModel::load(&HARD)?;
         // Reference scores from the tournament checkpoint.
         assert_eq!(model.score([0.0; features::COUNT]), -1322);
         let mut input = [0.0; features::COUNT];
@@ -140,6 +255,45 @@ mod tests {
         }
         *resupply = [1.0, 0.0, 1.0, 0.0, 1.0 / 192.0];
         assert_eq!(model.score(input), -1309);
+        Ok(())
+    }
+
+    #[test]
+    fn checkpoint_040_matches_the_original_38_input_evaluator() -> TestResult {
+        let model = NeuralModel::load(&CHECKPOINT_040)?;
+        assert_eq!(model.score([0.0; features::COUNT]), -1302);
+        let mut input: [f64; features::COUNT] = std::array::from_fn(|index| index as f64 / 100.0);
+        assert_eq!(model.score(input), -1278);
+        input.get_mut(38..).fixture()?.fill(0.0);
+        assert_eq!(model.score(input), -1278);
+        Ok(())
+    }
+
+    #[test]
+    fn checkpoint_05h_matches_the_55_input_league_evaluator() -> TestResult {
+        let model = NeuralModel::load(&CHECKPOINT_05H)?;
+        let mut input = [0.0; industry_features::COUNT];
+        assert_eq!(model.score(input), -745);
+        for (index, value) in input.iter_mut().enumerate() {
+            *value = index as f64 / 100.0;
+        }
+        assert_eq!(model.score(input), -563);
+        input.get_mut(features::COUNT..).fixture()?.fill(0.0);
+        assert_eq!(model.score(input), -779);
+        Ok(())
+    }
+
+    #[test]
+    fn checkpoint_05b_matches_the_55_input_league_evaluator() -> TestResult {
+        let model = NeuralModel::load(&CHECKPOINT_05B)?;
+        let mut input = [0.0; industry_features::COUNT];
+        assert_eq!(model.score(input), -532);
+        for (index, value) in input.iter_mut().enumerate() {
+            *value = index as f64 / 100.0;
+        }
+        assert_eq!(model.score(input), -887);
+        input.get_mut(features::COUNT..).fixture()?.fill(0.0);
+        assert_eq!(model.score(input), -832);
         Ok(())
     }
 
@@ -173,7 +327,15 @@ mod tests {
         let extract = |board: &Scenario| {
             let player = PlayerNumber::Player1;
             let visible = visibility::visible_tiles(board, player);
-            features::values(board, player, &visible, 0, 1, ForecastPurpose::Resupply)
+            features::values(
+                board,
+                player,
+                &visible,
+                0,
+                1,
+                ForecastPurpose::Resupply,
+                Territory::MapHalf,
+            )
         };
         let before = extract(&board);
         let visible_enemy = board.units.get_mut(1).fixture()?;

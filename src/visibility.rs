@@ -64,6 +64,15 @@ impl PlayerObservation {
     ) {
         let visible = visible_tiles(scenario, player);
         let mut projected = observed_resolution(scenario, player, &visible, resolution);
+        // A successful deployment establishes a last known crate even if the
+        // factory has no nearby observers. Actual sightings still supersede it.
+        for report in &projected.reports {
+            for deployed in &report.deployed_crates {
+                self.supply_crates
+                    .retain(|old| old.position != deployed.position);
+                self.supply_crates.push(deployed.clone());
+            }
+        }
         for frame in &mut projected.frames {
             let sight = frame.visible_tiles.iter().copied().collect();
             self.refresh_buildings(&mut frame.buildings, player, &sight);

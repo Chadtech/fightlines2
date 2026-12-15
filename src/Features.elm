@@ -29,6 +29,9 @@ import Util.List as ListUtil
 
 type Feature
     = Placeholder
+    | AiCheckpoint040
+    | AiCheckpoint05h
+    | AiCheckpoint05b
     | OutlinedCombatFacing
     | Army ArmyStyle
 
@@ -74,6 +77,9 @@ init storage =
 all : List Feature
 all =
     [ Placeholder
+    , AiCheckpoint040
+    , AiCheckpoint05h
+    , AiCheckpoint05b
     , OutlinedCombatFacing
     ]
         ++ List.map Army ArmyStyle.priority
@@ -123,6 +129,15 @@ label feature =
         Placeholder ->
             "placeholder"
 
+        AiCheckpoint040 ->
+            "ai checkpoint 040"
+
+        AiCheckpoint05h ->
+            "ai checkpoint 05h"
+
+        AiCheckpoint05b ->
+            "ai checkpoint 05b"
+
         OutlinedCombatFacing ->
             "outlined combat facing"
 
@@ -148,6 +163,15 @@ toString feature =
     case feature of
         Placeholder ->
             "placeholder"
+
+        AiCheckpoint040 ->
+            "ai-checkpoint-040"
+
+        AiCheckpoint05h ->
+            "ai-checkpoint-05h"
+
+        AiCheckpoint05b ->
+            "ai-checkpoint-05b"
 
         OutlinedCombatFacing ->
             "combat-facing-outlined"

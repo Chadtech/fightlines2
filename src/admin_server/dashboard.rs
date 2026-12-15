@@ -5,7 +5,7 @@ use crate::{
     graphql::Context,
     lobby_id::LobbyId,
     map_id::MapId,
-    player::{Player, RecordedController},
+    player::{Controller, Player},
     player_number::PlayerNumber,
     turns::GameOutcome,
 };
@@ -26,7 +26,7 @@ pub enum EntryStatus {
 #[serde(from = "DeploymentPlayer", into = "DeploymentPlayer")]
 pub struct AdminPlayer {
     name: String,
-    controller: RecordedController,
+    controller: Controller,
     player_number: PlayerNumber,
     orders_submitted: bool,
 }
@@ -34,8 +34,8 @@ pub struct AdminPlayer {
 #[derive(Serialize, Deserialize)]
 struct DeploymentPlayer {
     name: String,
-    controller: RecordedController,
-    recorded_controller: Option<RecordedController>,
+    controller: Controller,
+    recorded_controller: Option<Controller>,
     player_number: PlayerNumber,
     orders_submitted: bool,
 }
@@ -44,12 +44,13 @@ impl From<AdminPlayer> for DeploymentPlayer {
     fn from(player: AdminPlayer) -> Self {
         // A draining v31 dashboard can read the generic AI kind from this field.
         let (controller, recorded_controller) = match player.controller {
-            RecordedController::ArtillerySpotters => {
-                (RecordedController::Ai, Some(player.controller))
-            }
+            Controller::ArtillerySpotters => (Controller::Ai, Some(player.controller)),
             // Earlier dashboards also decode recorded_controller as an enum.
-            RecordedController::Learned => (RecordedController::Ai, None),
-            controller => (controller, None),
+            Controller::Learned
+            | Controller::Checkpoint040
+            | Controller::Checkpoint05h
+            | Controller::Checkpoint05b => (Controller::Ai, None),
+            Controller::Human | Controller::Ai => (player.controller, None),
         };
         Self {
             name: player.name,
@@ -76,7 +77,7 @@ impl AdminPlayer {
     pub(crate) fn new(player: &Player, orders_submitted: bool) -> Self {
         Self {
             name: player.name.to_string(),
-            controller: player.controller.kind().into(),
+            controller: player.controller.kind(),
             player_number: player.player_number,
             orders_submitted,
         }
@@ -212,18 +213,25 @@ mod tests {
             "orders_submitted": false
         });
         let mut player: AdminPlayer = serde_json::from_value(legacy)?;
-        assert_eq!(player.controller, RecordedController::Ai);
+        assert_eq!(player.controller, Controller::Ai);
 
-        player.controller = RecordedController::ArtillerySpotters;
+        player.controller = Controller::ArtillerySpotters;
         let published = serde_json::to_value(&player)?;
         assert_eq!(published["controller"], "Ai");
         let decoded: AdminPlayer = serde_json::from_value(published)?;
-        assert_eq!(decoded.controller, RecordedController::ArtillerySpotters);
+        assert_eq!(decoded.controller, Controller::ArtillerySpotters);
 
-        player.controller = RecordedController::Learned;
-        let published = serde_json::to_value(player)?;
-        assert_eq!(published["controller"], "Ai");
-        assert!(published["recorded_controller"].is_null());
+        for controller in [
+            Controller::Learned,
+            Controller::Checkpoint040,
+            Controller::Checkpoint05h,
+            Controller::Checkpoint05b,
+        ] {
+            player.controller = controller;
+            let published = serde_json::to_value(&player)?;
+            assert_eq!(published["controller"], "Ai");
+            assert!(published["recorded_controller"].is_null());
+        }
         Ok(())
     }
 }

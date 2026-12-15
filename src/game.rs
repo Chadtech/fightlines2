@@ -18,7 +18,7 @@ use crate::{
     money::Income,
     movement::{self, MovementRule},
     planning_error,
-    player::{AiOpponent, Controller, Player, PlayerController, RecordedController},
+    player::{AiOpponent, Controller, Player, PlayerController},
     player_number::PlayerNumber,
     scenario::Scenario,
     server_limits::{Limits, Rejection},
@@ -62,6 +62,7 @@ pub(crate) struct Game {
     activity: [Option<ActivityClock>; 2],
     observations: [visibility::PlayerObservation; 2],
     ai_memory: ai::EnemyMemory,
+    industry_memory: ai::industry::Memory,
     access: GameAccess,
     scenario: Scenario,
     source_lobby: LobbyId,
@@ -124,8 +125,7 @@ struct GamePlayerView {
     is_you: bool,
     player_number: PlayerNumber,
     is_ai: bool,
-    /// The current lobby choice, when available. Replays also have a recorded roster.
-    controller: Option<Controller>,
+    controller: Controller,
 }
 
 impl Game {
@@ -146,6 +146,7 @@ impl Game {
             chat: Transcript::default(),
             log: None,
             ai_memory: ai::EnemyMemory::default(),
+            industry_memory: ai::industry::Memory::default(),
             observations: PlayerNumber::ALL
                 .map(|player| visibility::PlayerObservation::new(&scenario, player)),
             turns: Turns::new(1, collision_seed),
@@ -283,7 +284,7 @@ impl Game {
                         .map(|player| RecordedPlayer {
                             player_number: player.player_number,
                             name: player.name.to_string(),
-                            controller: player.controller.kind().into(),
+                            controller: player.controller.kind(),
                         })
                         .collect(),
                     scenario: self.scenario.clone(),
@@ -413,7 +414,7 @@ impl Game {
                     is_host: player.controller.session() == Some(&self.host),
                     is_you: player.controller.session() == Some(session),
                     is_ai: player.controller.session().is_none(),
-                    controller: Some(player.controller.kind()),
+                    controller: player.controller.kind(),
                     player_number: player.player_number,
                 })
                 .collect(),
@@ -534,6 +535,61 @@ impl Game {
         self.player_view(identity)
     }
 
+    // Plan only from the pre-turn state. The AI cannot see the human's submission.
+    fn plan_ai_turn(
+        &self,
+        player: PlayerNumber,
+        opponent: AiOpponent,
+        industry_memory: &mut ai::industry::Memory,
+    ) -> Result<Submission, &'static str> {
+        let board = &self.scenario;
+        let turn = self.turns.number;
+        let collision_seed = self.turns.collision_seed;
+        let mut factory_orders = FactoryOrdersInput::default();
+        let orders = match opponent {
+            AiOpponent::Easy => ai::easy::plan(board, player, turn, collision_seed)?,
+            AiOpponent::ArtillerySpotters => {
+                ai::artillery_spotters::plan(board, player, &self.ai_memory, turn, collision_seed)?
+            }
+            AiOpponent::Learned => {
+                ai::learned::plan(board, player, &self.ai_memory, turn, collision_seed)?
+            }
+            AiOpponent::Checkpoint040 => ai::learned::plan_checkpoint_040(
+                board,
+                player,
+                &self.ai_memory,
+                turn,
+                collision_seed,
+            )?,
+            AiOpponent::Industry(checkpoint) => {
+                let profile = ai::industry::Profile::for_game(checkpoint, player, collision_seed);
+                let mut orders = ai::learned::plan_industry(
+                    board,
+                    player,
+                    &self.ai_memory,
+                    turn,
+                    collision_seed,
+                    profile,
+                )?;
+                factory_orders = ai::industry::plan(
+                    board,
+                    player,
+                    turn,
+                    &mut orders,
+                    profile,
+                    &self.observations[player.index()],
+                    industry_memory,
+                )?;
+                orders
+            }
+        };
+        Ok(Submission {
+            player_number: player,
+            orders,
+            factory_orders,
+        })
+    }
+
     fn submit_turn(
         &mut self,
         session: Option<&SessionToken>,
@@ -601,45 +657,29 @@ impl Game {
             orders,
             factory_orders,
         }];
+        // An archive failure must also roll back the AI's estimates of losses and
+        // previous orders, so a retry makes the same decisions.
+        let mut next_industry_memory = self.industry_memory.clone();
         if let Some((ai_player, opponent)) = ai_player {
-            // Planning sees only the AI's observation of the pre-turn board. It never
-            // receives the human's draft or submitted orders.
-            let collision_seed = self.turns.collision_seed;
-            let ai_orders = match opponent {
-                AiOpponent::Easy => {
-                    ai::easy::plan(&self.scenario, ai_player, turn_number, collision_seed)
-                }
-                AiOpponent::ArtillerySpotters => ai::artillery_spotters::plan(
-                    &self.scenario,
-                    ai_player,
-                    &self.ai_memory,
-                    turn_number,
-                    collision_seed,
-                ),
-                AiOpponent::Learned => ai::learned::plan(
-                    &self.scenario,
-                    ai_player,
-                    &self.ai_memory,
-                    turn_number,
-                    collision_seed,
-                ),
-            }
-            .map_err(|error| {
-                tracing::error!(
-                    event = "ai_planning_failed",
-                    game_id = %self.source_lobby,
-                    turn_number,
-                    error,
-                    "could not plan AI orders"
-                );
-                server_log::internal_error(error)
-            })?;
+            let submission = self
+                .plan_ai_turn(ai_player, opponent, &mut next_industry_memory)
+                .map_err(|error| {
+                    tracing::error!(
+                        event = "ai_planning_failed",
+                        game_id = %self.source_lobby,
+                        turn_number,
+                        error,
+                        "could not plan AI orders"
+                    );
+                    server_log::internal_error(error)
+                })?;
             let ai_issues = next_turns
-                .submit(
+                .submit_with_factories(
                     &mut next_scenario,
                     ai_player,
                     turn_number,
-                    ai_orders.clone(),
+                    submission.orders.clone(),
+                    submission.factory_orders.clone(),
                 )
                 .map_err(|error| {
                     tracing::error!(
@@ -652,11 +692,7 @@ impl Game {
                     server_log::internal_error(error)
                 })?;
             issues.extend(ai_issues);
-            submissions.push(Submission {
-                player_number: ai_player,
-                orders: ai_orders,
-                factory_orders: FactoryOrdersInput::default(),
-            });
+            submissions.push(submission);
         }
         if let Some(log) = &mut self.log {
             log.submitted(SubmissionResult::new(
@@ -672,6 +708,7 @@ impl Game {
         self.last_activity = now;
         self.turns = next_turns;
         self.scenario = next_scenario;
+        self.industry_memory = next_industry_memory;
         if self.turns.outcome.is_some() {
             self.finished_at = Some(now);
         }
@@ -852,8 +889,8 @@ impl GameSnapshot {
                     is_host: false,
                     is_you: entry.player_number == player,
                     player_number: entry.player_number,
-                    is_ai: entry.controller != RecordedController::Human,
-                    controller: entry.controller.current_controller(),
+                    is_ai: entry.controller != Controller::Human,
+                    controller: entry.controller,
                 })
                 .collect(),
             is_host: false,
@@ -1078,6 +1115,7 @@ mod tests {
     use super::*;
     use crate::{
         map_definition::MapDefinition,
+        player::IndustryCheckpoint,
         player_name::PlayerName,
         scenario::{ResourceKind, UnitKind},
         supplies::{CargoStock, GroundSupplyCrate},
@@ -1625,6 +1663,92 @@ mod tests {
         assert!(game_log::replay(&archive_path)?.contains("Inactivity(Some(Player1))"));
         game.expire_inactive(deadline).fixture()?;
         assert_eq!(Archive::read(&archive_path)?.submissions.len(), 1);
+        fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    #[test]
+    fn checkpoint_05h_buys_and_deploys_in_a_replayable_game() -> TestResult {
+        check_industry_replay(IndustryCheckpoint::Checkpoint05h)
+    }
+
+    #[test]
+    fn checkpoint_05b_buys_and_deploys_in_a_replayable_game() -> TestResult {
+        check_industry_replay(IndustryCheckpoint::Checkpoint05b)
+    }
+
+    fn check_industry_replay(checkpoint: IndustryCheckpoint) -> TestResult {
+        use crate::game_log::{self, Archive};
+        use std::{
+            fs,
+            time::{SystemTime, UNIX_EPOCH},
+        };
+
+        let mut fixture = inactivity_fixture(Instant::now())?;
+        let ai = PlayerNumber::Player2;
+        fixture.players.get_mut(ai.index()).fixture()?.controller =
+            PlayerController::Ai(AiOpponent::Industry(checkpoint));
+        let scenario = MapDefinition::parse(
+            r#"{
+                "width": 13, "height": 5, "theme": "GreenForest", "features": [],
+                "depots": [
+                    {"position":{"x":1,"y":1}, "kind":"Factory", "owner":"Player1"},
+                    {"position":{"x":11,"y":1}, "kind":"Factory", "owner":"Player2"}
+                ],
+                "units": []
+            }"#,
+        )
+        .fixture()?
+        .playable_scenario()
+        .fixture()?;
+        let host = fixture.host;
+        let mut game = Game::new(
+            fixture.source_lobby,
+            fixture.name,
+            fixture.map_type,
+            host.clone(),
+            fixture.players,
+            scenario,
+            123,
+        );
+        let directory = std::env::temp_dir().join(format!(
+            "fightlines-industry-{}-{}",
+            std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
+        ));
+        game.record_start(&Directory::open(directory.clone())?)
+            .fixture()?;
+        for turn in 1..=3 {
+            let issues = game
+                .submit_turn(
+                    Some(&host),
+                    turn,
+                    vec![],
+                    FactoryOrdersInput::default(),
+                    &Limits::default(),
+                )
+                .fixture()?;
+            assert!(issues.is_empty());
+        }
+        let path = fs::read_dir(&directory)?.next().fixture()??.path();
+        let archive = Archive::read(&path)?;
+        let orders = archive
+            .submissions
+            .iter()
+            .flat_map(|turn| &turn.submissions)
+            .filter(|plan| plan.player_number == ai)
+            .map(|plan| &plan.factory_orders)
+            .collect::<Vec<_>>();
+        assert_eq!(orders.len(), 3);
+        assert!(!orders.first().fixture()?.purchases.is_empty());
+        assert!(!orders.last().fixture()?.deployments.is_empty());
+        assert!(
+            game.scenario
+                .units
+                .iter()
+                .any(|unit| unit.player_number() == ai)
+        );
+        game_log::replay(&path)?;
         fs::remove_dir_all(directory)?;
         Ok(())
     }

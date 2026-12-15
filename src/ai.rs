@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) mod artillery_spotters;
 mod board;
 pub(crate) mod easy;
+pub(crate) mod industry;
 pub(crate) mod learned;
 mod logistics;
 mod memory;

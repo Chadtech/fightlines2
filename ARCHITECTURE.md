@@ -58,8 +58,10 @@ for UI decisions, the [map guide](docs/MAPS.md) for map authoring, and the
   movement and act on that timeline with the units already on the board.
   Resolve occupancy and allied retreats before checking contacts at settled
   positions. Transport follows initial movement. Dismounted infantry act in a
-  second movement phase that shares the turn's combat readiness and spent shots.
-  Indirect fire follows that phase. Replenishment precedes upkeep and exhaustion.
+  second movement phase that preserves readiness, health, supplies, and spent
+  ambush shots. Attack movers can answer later frontal collisions in either
+  phase while they can afford another shot and upkeep. Indirect fire follows
+  that phase. Replenishment precedes upkeep and exhaustion.
 - A refinery map has a separate shared fuel reserve for each side. Planning
   reserves vehicle starting fuel and the exact amount in each refinery load.
   Validate their combined cost against the opening reserve, including

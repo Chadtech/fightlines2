@@ -26,6 +26,15 @@ factory object____ =
     Object.selectionForCompositeField "factory" [] object____ Basics.identity
 
 
+{-| Only completed crates can be deployed or loaded.
+-}
 count : SelectionSet Int Api.Object.FactoryCrateStock
 count =
     Object.selectionForField "Int" "count" [] Decode.int
+
+
+{-| One countdown per crate still in production.
+-}
+turnsLeft : SelectionSet (List Int) Api.Object.FactoryCrateStock
+turnsLeft =
+    Object.selectionForField "(List Int)" "turnsLeft" [] (Decode.int |> Decode.list)

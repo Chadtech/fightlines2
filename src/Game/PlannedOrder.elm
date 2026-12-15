@@ -14,6 +14,7 @@ module Game.PlannedOrder exposing
     , buildingBerths
     , crateUnloads
     , destination
+    , factoryCargo
     , factoryPassengers
     , hold
     , isAttackMove

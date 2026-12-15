@@ -1506,7 +1506,7 @@ factoryDeploymentChecks step model =
                         model.map
                         model.units
                         model.movementRules
-                        Plan.empty
+                        []
                         queued
                         (unit id PlayerNumber.Player1 factory.x |> Unit.setOnMap factory)
                         OrderPlanning.init

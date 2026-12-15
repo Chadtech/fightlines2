@@ -31,3 +31,10 @@ deployments :
     -> SelectionSet (List decodesTo) Api.Object.FactoryOrders
 deployments object____ =
     Object.selectionForCompositeField "deployments" [] object____ (Basics.identity >> Decode.list)
+
+
+crateDeployments :
+    SelectionSet decodesTo Api.Object.FactoryCrateDeployment
+    -> SelectionSet (List decodesTo) Api.Object.FactoryOrders
+crateDeployments object____ =
+    Object.selectionForCompositeField "crateDeployments" [] object____ (Basics.identity >> Decode.list)

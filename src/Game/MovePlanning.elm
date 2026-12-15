@@ -4,7 +4,6 @@ module Game.MovePlanning exposing
     , canStop
     , extendPath
     , previewTo
-    , reserveDestinations
     , setDestinationFeedback
     , start
     , traceTo
@@ -15,9 +14,9 @@ import Api.Enum.UnitKind as Kind
 import Game.Coordinate as Coordinate exposing (Coordinate)
 import Game.DestinationFeedback exposing (DestinationFeedback(..))
 import Game.Direction as Direction
+import Game.Factory as Factory
 import Game.Map as Map exposing (Map)
 import Game.Movement as Movement
-import Game.PlannedOrder as PlannedOrder exposing (PlannedOrder)
 import Game.PlannedTransport as PlannedTransport
 import Game.Unit as Unit exposing (Unit)
 import Game.Unit.Supplies as Supplies exposing (Supplies)
@@ -40,7 +39,6 @@ type alias MovePlanning =
     { purpose : MovePurpose
     , preview : Movement.Option
     , options : List Movement.Option
-    , reservedDestinations : List Coordinate
     , destinationFeedback : DestinationFeedback
     }
 
@@ -56,48 +54,35 @@ type alias MovePlanning =
 start :
     MovePurpose
     -> Map
-    -> List Unit
+    -> Factory.Transport
     -> List Movement.Rule
-    -> List PlannedOrder
     -> Unit
     -> Coordinate
     -> InvariantCheck Movement.InvariantViolation MovePlanning
-start purpose map units movementRules drafts unit origin =
+start purpose map projected movementRules unit origin =
     let
+        occupancy : PlannedTransport.Occupancy
+        occupancy =
+            PlannedTransport.occupancy projected.units unit projected.orders
+
         destinations : PlannedTransport.Occupancy
         destinations =
-            PlannedTransport.occupancy units unit drafts
+            { occupancy | reserved = projected.reserved ++ occupancy.reserved }
 
         dismounting : Bool
         dismounting =
-            PlannedTransport.isDismounting units unit
+            PlannedTransport.isDismounting projected.units unit
 
         withOptions : List Movement.Option -> MovePlanning
         withOptions options =
             { purpose = purpose
             , preview = Movement.start origin
             , options = List.filter (canStopAt purpose destinations dismounting unit) options
-            , reservedDestinations = []
             , destinationFeedback = NoDestinationFeedback
             }
     in
-    Movement.planningOptions movementRules map units (movementUnit purpose unit)
+    Movement.planningOptions movementRules map projected.units (movementUnit purpose unit)
         |> IC.map withOptions
-
-
-{-| Apply deployment reservations to both displayed options and confirmation.
--}
-reserveDestinations : List Coordinate -> MovePlanning -> MovePlanning
-reserveDestinations reserved planning =
-    let
-        available : Movement.Option -> Bool
-        available option =
-            not (List.member option.destination reserved)
-    in
-    { planning
-        | options = List.filter available planning.options
-        , reservedDestinations = reserved
-    }
 
 
 traceTo :
@@ -149,20 +134,12 @@ setDestinationFeedback feedback planning =
     { planning | destinationFeedback = feedback }
 
 
-canStop :
-    MovePlanning
-    -> List Unit
-    -> Unit
-    -> List PlannedOrder
-    -> Movement.Option
-    -> Bool
-canStop planning units unit drafts option =
-    not (List.member option.destination planning.reservedDestinations)
-        && canStopAt planning.purpose
-            (PlannedTransport.occupancy units unit drafts)
-            (PlannedTransport.isDismounting units unit)
-            unit
-            option
+{-| A traced path can have a different cost from the suggested
+route, but it must end on a highlighted square.
+-}
+canStop : MovePlanning -> Coordinate -> Bool
+canStop planning destination =
+    List.any (\option -> option.destination == destination) planning.options
 
 
 {-| Resolve transport reservations once when filtering a unit's destinations.

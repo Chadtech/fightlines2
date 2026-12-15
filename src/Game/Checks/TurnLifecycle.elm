@@ -30,6 +30,7 @@ import Game.UnloadCargo as UnloadCargo
 import Game.UnloadPlanning as UnloadPlanning exposing (UnloadChoice, UnloadPlanning)
 import Game.UnloadingTruck as UnloadingTruck
 import Graphql.Document
+import Graphql.OptionalArgument as OptionalArgument
 import Graphql.SelectionSet as SS
 import InvariantCheck as IC exposing (InvariantCheck)
 import Json.Decode as JD
@@ -289,7 +290,6 @@ checks =
                                 { purpose = MovePlanning.NormalMove
                                 , preview = Movement.start { x = 1, y = 1 }
                                 , options = []
-                                , reservedDestinations = []
                                 , destinationFeedback = DestinationUnavailable
                                 }
                         }
@@ -562,7 +562,9 @@ factoryPurchaseChecks =
         submitted : String
         submitted =
             """
-            {"data":{"deployments":[],"purchases":[
+            {"data":{"deployments":[],"crateDeployments":[
+                {"factory":{"x":1,"y":1},"destination":{"x":1,"y":2}}
+            ],"purchases":[
                 {"factory":{"x":1,"y":1},"product":"SUPPLY_CRATE"},
                 {"factory":{"x":3,"y":1},"product":"TRUCK"},
                 {"factory":{"x":1,"y":1},"product":"SUPPLY_CRATE"}
@@ -581,6 +583,12 @@ factoryPurchaseChecks =
             , y = 1
             }
 
+        deployment : Plan.CrateDeployment
+        deployment =
+            { factory = west
+            , destination = { x = 1, y = 2 }
+            }
+
         decoder : JD.Decoder Plan
         decoder =
             Graphql.Document.decoder Plan.selection
@@ -597,6 +605,15 @@ factoryPurchaseChecks =
                        , Plan.Purchase west Plan.SupplyCrate
                        ]
                 )
+                ++ expect "a submitted crate placement survives refresh and resubmission"
+                    ((Plan.crateDeployments plan == [ deployment ])
+                        && ((Plan.toInput plan).crateDeployments
+                                == OptionalArgument.Present [ deployment ]
+                           )
+                        && ((Plan.toInput Plan.empty).crateDeployments
+                                == OptionalArgument.Absent
+                           )
+                    )
                 ++ expect "submitting a plan keeps duplicate crates in purchase order"
                     ((Plan.toInput plan).purchases
                         == [ { factory = west
@@ -623,6 +640,10 @@ factoryDraftChecks readyUnitId orders frames =
         factoryPlan =
             Plan.empty
                 |> Plan.addPurchase { factory = { x = 3, y = 1 }, product = Plan.UnitProduct UnitKind.Truck }
+                |> Plan.addCrateDeployment
+                    { factory = { x = 3, y = 1 }
+                    , destination = { x = 2, y = 1 }
+                    }
                 |> Plan.addDeployment
                     { unitId = readyUnitId
                     , destination = { x = 3, y = 2 }

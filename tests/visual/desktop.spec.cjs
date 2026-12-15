@@ -98,10 +98,31 @@ test('create a real lobby, choose a map, and start a game', async ({ page, reque
   await snapshot(page, 'map-picker');
   await page.getByRole('button', { name: 'use this map', exact: true }).click();
   const opponent = page.getByLabel('player 2');
-  await expect(opponent.locator('option')).toHaveText([
-    'human', 'ai easy', 'ai medium', 'ai hard',
-  ]);
-  await opponent.selectOption({ label: 'ai hard' });
+  const standardChoices = ['human', 'ai easy', 'ai medium', 'ai hard'];
+  await expect(opponent.locator('option')).toHaveText(standardChoices);
+  for (const checkpoint of ['040', '05h', '05b']) {
+    await test.step(`checkpoint ${checkpoint} is opt-in and retained while selected`, async () => {
+      const panel = page.getByRole('dialog', { name: 'dev panel', exact: true });
+      const flag = panel.getByRole('checkbox', { name: `ai checkpoint ${checkpoint}`, exact: true });
+      const label = `ai ${checkpoint}`;
+      await page.keyboard.press('Backquote');
+      await panel.getByRole('tab', { name: 'features', exact: true }).click();
+      await expect(flag).not.toBeChecked();
+      await flag.check();
+      await page.keyboard.press('Escape');
+      await page.reload();
+      await expect(opponent.locator('option')).toHaveText([...standardChoices, label]);
+      await opponent.selectOption({ label });
+      await expect(page.getByRole('button', { name: 'start game', exact: true })).toBeEnabled();
+      await page.keyboard.press('Backquote');
+      await panel.getByRole('tab', { name: 'features', exact: true }).click();
+      await flag.uncheck();
+      await page.keyboard.press('Escape');
+      await expect(opponent.locator('option:checked')).toHaveText(label);
+      await opponent.selectOption({ label: 'ai hard' });
+      await expect(opponent.locator('option')).toHaveText(standardChoices);
+    });
+  }
   await page.getByRole('button', { name: 'start game', exact: true }).click();
   await expect(page).toHaveURL(/\/game\/[0-9a-f]+$/);
   await expect(page.getByRole('group', { name: 'battlefield', exact: true })).toBeVisible();

@@ -58,9 +58,9 @@ defensive protection. Guns always take the ×2 exposed-defender multiplier,
 regardless of order or approach direction. Their firing direction, coverage,
 and tank interception still apply normally.
 Cardinal facing uses 90-degree front and rear sectors, including diagonal
-boundaries. Other bearings are flank hits. An attack mover fires on contact
-through its current front. At a right-angle turn, that front is diagonal for
-the last third of the incoming step and the first third of the outgoing step.
+boundaries. Other bearings are flank hits. At a right-angle turn, an attack
+mover faces diagonally for the last third of the incoming step and the
+first third of the outgoing step.
 A staircase of at least three alternating perpendicular steps uses a diagonal
 heading throughout. For a northeast advance, shots from north and east count
 as frontal and apply ×1.25 incoming damage. Shots from south and west are
@@ -78,6 +78,15 @@ firing reveals and can fire through intervening terrain within their firing area
 The infantry flank/rear ambush factor replaces the ordinary attack-mover ambush
 factor. Unready tanks do not receive the special factor. An exchange with an
 ambusher uses the applicable ambush and facing factors at full strength.
+
+An attack mover fires through its current front. When opponents claim the
+same square simultaneously, the attack mover can fire at the other claimant
+from any approach angle, regardless of who wins the square. After stopping,
+it can fire again on each later frontal collision. It uses its chosen final
+facing at the destination or its current heading if stopped short. Each new
+exchange uses the remaining HP and supplies from the previous one. Readiness
+is charged once per turn. Each shot requires enough supplies to cover both
+the shot and upkeep. Ambushes retain their one-shot limit.
 
 ## Example outcomes
 
@@ -122,9 +131,9 @@ use ambush shots. Readiness does not grant return fire by itself.
 | Ambushing infantry | Ready tank hit from the flank | 8 | 8 |
 | Ambushing infantry | Ready tank hit from behind | 10 | 6 |
 
-Hills and forests use the same damage reduction. An ordinary ambush or the
-forward check at the end of an attack move requires an enemy visible to the
-attacking side. The forward check behaves like a final step for combat. An
+Hills and forests use the same damage reduction. An ordinary ambush and the
+forward check on an uncontested arrival both require an enemy visible to
+the attacking side. The forward check acts like a final step for combat. An
 enemy still on attack move can fire back through its current front. A movement
 collision can engage a concealed enemy.
 Infantry without entrenchment remain exposed to heavy weapons even when ambushing. Ready tanks resist infantry fire particularly

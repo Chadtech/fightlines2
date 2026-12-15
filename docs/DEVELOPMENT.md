@@ -200,6 +200,27 @@ Open the dev panel with backtick and select **features** to toggle local feature
 Changes persist on this device, including across reloads and other open tabs.
 The **placeholder** flag exercises the switch and storage flow.
 
+Each AI checkpoint has its own switch. Enable a checkpoint, then create
+a lobby and choose the opponent in the other player's slot.
+
+- **ai checkpoint 040** adds **ai 040**. It uses the
+  [November 23 replay-feedback model](../src/ai/learned/checkpoint-040.json)
+  with the current game rules and shared tactical planner. It scores the
+  original 38 inputs and skips Hard's additional withdrawal and coordinated
+  resupply forecasts.
+- **ai checkpoint 05h** adds **ai 05h**, the generation five winner of the
+  industry league. It combines the 55-input evaluator inherited from 03f
+  with 05h's purchase forecasts, factory deployments and transport planning.
+  Choose a map with factories to see it buy and deploy reinforcements.
+- **ai checkpoint 05b** adds **ai 05b**, the Industry League II champion.
+  It retained [04e's network](../src/ai/learned/checkpoint-05b.json)
+  and balanced factory strategy. Run `make dev` and open a lobby on
+  localhost to try it on draft maps such as Locktown.
+
+Turning a switch off preserves an existing selection until you choose another
+opponent. Ongoing games and recordings keep their original opponent. Easy,
+Medium, Hard and matchmaking are unchanged.
+
 Army style switches change the current player's tank, truck, and unentrenched
 infantry sprites on the live board, including turn playback. Trucks also use
 their army style in the live combat theater. If several army styles are checked,

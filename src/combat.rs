@@ -118,14 +118,14 @@ pub struct CombatState {
     pub weapon: WeaponReadiness,
 }
 
-fn weapon_readiness(unit: &Unit, fired: bool) -> WeaponReadiness {
+fn weapon_readiness(unit: &Unit, order: UnitOrderKind, fired: bool) -> WeaponReadiness {
     if !unit.is_alive() {
         WeaponReadiness::Destroyed
     } else if unit.board_position().is_none() {
         WeaponReadiness::Aboard
     } else if rules(unit.kind()).range == 0 {
         WeaponReadiness::Unarmed
-    } else if fired {
+    } else if fired && order != UnitOrderKind::AttackMove {
         WeaponReadiness::AlreadyFired
     } else if unit.supplies().current()
         < unit.supplies().upkeep_per_turn() + rules(unit.kind()).shot_cost
@@ -138,7 +138,7 @@ fn weapon_readiness(unit: &Unit, fired: bool) -> WeaponReadiness {
 
 /// The same readiness decision drives damage and recorded-turn inspection.
 pub fn combat_state(unit: &Unit, order: UnitOrderKind, fired: bool) -> CombatState {
-    let availability = weapon_readiness(unit, fired);
+    let availability = weapon_readiness(unit, order, fired);
     let defense = match unit.kind() {
         UnitKind::Truck | UnitKind::FieldGun => DefenseReadiness::Exposed,
         UnitKind::Infantry | UnitKind::Tank => {
@@ -527,6 +527,31 @@ struct CombatPlan {
     action: CombatAction,
 }
 
+#[derive(Clone, Copy)]
+enum AttackMoveFacing {
+    UnitDirection,
+    Route(AdvanceFacing),
+}
+
+/// A simultaneous claim is a fight over the next square, even if the
+/// winner ends up beside the other claimant after movement settles.
+#[derive(Clone, Copy)]
+pub struct AttackContact {
+    pub shooter: UnitId,
+    pub target: UnitId,
+    pub contested_square: Option<Coordinate>,
+}
+
+impl AttackContact {
+    pub fn frontal(shooter: UnitId, target: UnitId) -> Self {
+        Self {
+            shooter,
+            target,
+            contested_square: None,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Combat {
     indirect_targets: BTreeMap<UnitId, Coordinate>,
@@ -534,9 +559,8 @@ pub struct Combat {
     standing_ground: BTreeSet<UnitId>,
     fired: BTreeSet<UnitId>,
     firing_reveals: BTreeSet<UnitId>,
-    attack_movers: BTreeSet<UnitId>,
+    attack_moves: BTreeMap<UnitId, AttackMoveFacing>,
     deferred_targets: BTreeMap<UnitId, BTreeSet<UnitId>>,
-    advance_facings: BTreeMap<UnitId, AdvanceFacing>,
 }
 
 impl Combat {
@@ -571,9 +595,8 @@ impl Combat {
             standing_ground: BTreeSet::new(),
             fired: BTreeSet::new(),
             firing_reveals: BTreeSet::new(),
-            attack_movers: BTreeSet::new(),
+            attack_moves: BTreeMap::new(),
             deferred_targets: BTreeMap::new(),
-            advance_facings: BTreeMap::new(),
         };
         for plan in plans {
             let Some(unit) = board
@@ -603,7 +626,9 @@ impl Combat {
                     combat.standing_ground.insert(plan.unit_id);
                 }
                 CombatAction::AttackMove => {
-                    combat.attack_movers.insert(plan.unit_id);
+                    combat
+                        .attack_moves
+                        .insert(plan.unit_id, AttackMoveFacing::UnitDirection);
                 }
                 CombatAction::IndirectFire(target) => {
                     combat.indirect_targets.insert(plan.unit_id, target);
@@ -631,7 +656,7 @@ impl Combat {
         let additional = Self::prepare(board, orders);
         self.ambushers.extend(additional.ambushers);
         self.standing_ground.extend(additional.standing_ground);
-        self.attack_movers.extend(additional.attack_movers);
+        self.attack_moves.extend(additional.attack_moves);
         self.indirect_targets.extend(additional.indirect_targets);
     }
 
@@ -639,43 +664,66 @@ impl Combat {
         self.firing_reveals.contains(&id)
     }
 
-    fn can_fire(&self, unit: &Unit) -> bool {
-        weapon_readiness(unit, self.fired.contains(&unit.unit_id())) == WeaponReadiness::CanFire
-    }
-
-    fn defensively_ready(&self, target: &Unit) -> bool {
-        let order = if self.standing_ground.contains(&target.unit_id()) {
+    fn state(&self, unit: &Unit) -> CombatState {
+        let id = unit.unit_id();
+        let order = if self.standing_ground.contains(&id) {
             UnitOrderKind::StandGround
-        } else if self.ambushers.contains(&target.unit_id()) {
+        } else if self.ambushers.contains(&id) {
             UnitOrderKind::Ambush
-        } else if self.attack_movers.contains(&target.unit_id()) {
+        } else if self.attack_moves.contains_key(&id) {
             UnitOrderKind::AttackMove
+        } else if self.indirect_targets.contains_key(&id) {
+            UnitOrderKind::IndirectFire
         } else {
             UnitOrderKind::Hold
         };
-        combat_state(target, order, self.fired.contains(&target.unit_id())).defense
-            == DefenseReadiness::Ready
+        combat_state(unit, order, self.fired.contains(&id))
+    }
+
+    fn can_fire(&self, unit: &Unit) -> bool {
+        self.state(unit).weapon == WeaponReadiness::CanFire
+    }
+
+    fn defensively_ready(&self, target: &Unit) -> bool {
+        self.state(target).defense == DefenseReadiness::Ready
     }
 
     pub fn set_advance_facing(&mut self, id: UnitId, facing: Option<AdvanceFacing>) {
-        if let Some(facing) = facing {
-            self.advance_facings.insert(id, facing);
-        } else {
-            self.advance_facings.remove(&id);
+        if let Some(state) = self.attack_moves.get_mut(&id) {
+            *state = match facing {
+                Some(heading) => AttackMoveFacing::Route(heading),
+                None => AttackMoveFacing::UnitDirection,
+            };
         }
     }
 
+    pub fn complete_attack_move(&mut self, mover: &mut Unit, facing: Option<Direction>) {
+        // Older orders keep the route's heading, including diagonal advances.
+        if let Some(direction) = facing {
+            mover.rotate(direction);
+            self.set_advance_facing(mover.unit_id(), None);
+        }
+    }
+
+    pub fn can_answer_collision(&self, resident: &Unit, incoming: &Unit) -> bool {
+        self.attack_moves.contains_key(&resident.unit_id())
+            && self.can_fire(resident)
+            && self.bearing(resident, incoming).aspect == AttackAspect::Front
+    }
+
     fn heading(&self, unit: &Unit) -> Option<AdvanceFacing> {
-        self.advance_facings
-            .get(&unit.unit_id())
-            .copied()
-            .or_else(|| unit.direction().map(AdvanceFacing::from))
+        match self.attack_moves.get(&unit.unit_id()) {
+            Some(AttackMoveFacing::Route(heading)) => Some(*heading),
+            Some(AttackMoveFacing::UnitDirection) | None => {
+                unit.direction().map(AdvanceFacing::from)
+            }
+        }
     }
 
     /// Record the same front that combat uses at this movement boundary.
     pub fn presentation_facing(&self, unit: &Unit) -> Option<CombatFacing> {
         let id = unit.unit_id();
-        let facing = if self.attack_movers.contains(&id) {
+        let facing = if self.attack_moves.contains_key(&id) {
             self.heading(unit).map(CombatFacing::AttackMove)
         } else if self.standing_ground.contains(&id) {
             unit.direction().map(CombatFacing::StandGround)
@@ -727,7 +775,7 @@ impl Combat {
             && self.flank_bonus(shooter, target, kind)
         {
             AmbushBonus::SuperAmbush
-        } else if self.attack_movers.contains(&target.unit_id()) {
+        } else if self.attack_moves.contains_key(&target.unit_id()) {
             AmbushBonus::Ambush
         } else {
             AmbushBonus::None
@@ -920,10 +968,10 @@ impl Combat {
         })
     }
 
-    /// Spend one shot and face its landing, whether or not a target is present.
+    /// A shot across a contested square must not turn the mover away from
+    /// its advance or its chosen final facing for subsequent encounters.
     fn fire(&mut self, board: &mut Scenario, launch: ShellLaunch) {
         self.fired.insert(launch.shooter);
-        self.advance_facings.remove(&launch.shooter);
         if let Some(unit) = board
             .units
             .iter_mut()
@@ -933,7 +981,16 @@ impl Combat {
             if self.has_firing_reveal(launch.shooter) {
                 unit.reveal_position();
             }
-            if let Some(direction) = Direction::between(launch.origin, launch.destination) {
+            let turns_to_shot = match self.attack_moves.get(&launch.shooter) {
+                None => true,
+                Some(AttackMoveFacing::UnitDirection) => false,
+                Some(AttackMoveFacing::Route(heading)) => {
+                    heading.bearing(launch.origin, launch.destination).aspect == AttackAspect::Front
+                }
+            };
+            if turns_to_shot
+                && let Some(direction) = Direction::between(launch.origin, launch.destination)
+            {
                 unit.rotate(direction);
             }
         }
@@ -1037,31 +1094,31 @@ impl Combat {
     fn attack_move_engagement(
         &self,
         board: &Scenario,
-        shooter_id: UnitId,
-        target_id: UnitId,
+        contact: AttackContact,
     ) -> Option<Engagement> {
         let shooter = board
             .units
             .iter()
-            .find(|unit| unit.unit_id() == shooter_id)?;
+            .find(|unit| unit.unit_id() == contact.shooter)?;
         let target = board
             .units
             .iter()
-            .find(|unit| unit.unit_id() == target_id)?;
+            .find(|unit| unit.unit_id() == contact.target)?;
         let origin = shooter.board_position()?;
         let destination = target.board_position()?;
         // Allied traffic can retract a participant's step before combat.
         Direction::between(origin, destination)?;
+        let won_contest = contact.contested_square == Some(origin);
         if !self.can_fire(shooter)
+            || (!won_contest && self.bearing(shooter, target).aspect != AttackAspect::Front)
             || !target.is_alive()
             || shooter.player_number() == target.player_number()
-            || self.bearing(shooter, target).aspect != AttackAspect::Front
         {
             return None;
         }
         Some(Engagement {
-            shooter: shooter_id,
-            target: target_id,
+            shooter: contact.shooter,
+            target: contact.target,
             shot: Shot {
                 kind: CombatKind::AttackMove,
                 origin,
@@ -1160,7 +1217,7 @@ impl Combat {
         board: &mut Scenario,
         stopped: &mut BTreeSet<UnitId>,
         frames: &mut Vec<TurnFrame>,
-        contacts: &[(UnitId, UnitId)],
+        contacts: &[AttackContact],
         arrived: &BTreeSet<UnitId>,
         next_attack_step: impl Fn(UnitId) -> Option<Coordinate>,
     ) {
@@ -1168,11 +1225,11 @@ impl Combat {
         self.volley(board, &interceptions, frames);
         let mut opening = Vec::new();
         let mut attacking = BTreeSet::new();
-        for &(shooter, target) in contacts {
-            if !attacking.contains(&shooter)
-                && let Some(engagement) = self.attack_move_engagement(board, shooter, target)
+        for &contact in contacts {
+            if !attacking.contains(&contact.shooter)
+                && let Some(engagement) = self.attack_move_engagement(board, contact)
             {
-                attacking.insert(shooter);
+                attacking.insert(contact.shooter);
                 opening.push(engagement);
             }
         }
@@ -1236,7 +1293,8 @@ impl Combat {
                         && unit.is_alive()
                         && unit.board_position() == Some(ambush.shot.destination)
                 })
-                && let Some(reply) = self.attack_move_engagement(board, mover, ambush.shooter)
+                && let Some(reply) = self
+                    .attack_move_engagement(board, AttackContact::frontal(mover, ambush.shooter))
             {
                 stopped.extend([mover, ambush.shooter]);
                 attacking.insert(mover);
@@ -1247,7 +1305,7 @@ impl Combat {
         opening.sort_by_key(|engagement| (engagement.shooter, engagement.target));
         for engagement in &opening {
             let continues_attack_move = engagement.shot.kind == CombatKind::Ambush
-                && self.attack_movers.contains(&engagement.target);
+                && self.attack_moves.contains_key(&engagement.target);
             if !continues_attack_move {
                 stopped.insert(engagement.target);
             }
@@ -1760,7 +1818,7 @@ mod tests {
                 &mut board,
                 &mut BTreeSet::new(),
                 &mut frames,
-                &[(attacker, defender)],
+                &[AttackContact::frontal(attacker, defender)],
                 &BTreeSet::new(),
                 |_| None,
             );
@@ -2212,7 +2270,7 @@ mod tests {
                     &mut board,
                     &mut BTreeSet::new(),
                     &mut frames,
-                    &[(tank_id, defender_id)],
+                    &[AttackContact::frontal(tank_id, defender_id)],
                     &BTreeSet::new(),
                     |_| None,
                 );
@@ -2248,7 +2306,7 @@ mod tests {
                 &mut board,
                 &mut BTreeSet::new(),
                 &mut frames,
-                &[(tank_id, gun_id)],
+                &[AttackContact::frontal(tank_id, gun_id)],
                 &BTreeSet::new(),
                 |_| None,
             );
@@ -2278,7 +2336,7 @@ mod tests {
             &mut board,
             &mut BTreeSet::new(),
             &mut frames,
-            &[(tank_id, gun_id)],
+            &[AttackContact::frontal(tank_id, gun_id)],
             &BTreeSet::new(),
             |_| None,
         );
@@ -2310,7 +2368,7 @@ mod tests {
             &mut board,
             &mut BTreeSet::new(),
             &mut frames,
-            &[(tank_id, gun_id)],
+            &[AttackContact::frontal(tank_id, gun_id)],
             &BTreeSet::new(),
             |_| None,
         );
@@ -2346,7 +2404,7 @@ mod tests {
                     &mut board,
                     &mut BTreeSet::new(),
                     &mut frames,
-                    &[(infantry_id, gun_id)],
+                    &[AttackContact::frontal(infantry_id, gun_id)],
                     &BTreeSet::new(),
                     |_| None,
                 );
@@ -3568,6 +3626,16 @@ mod tests {
             first_heading.directions(),
             [Direction::North, Direction::East]
         );
+        // Orders without an explicit final direction retain their staircase heading.
+        let final_heading = result
+            .frames
+            .last()
+            .fixture()?
+            .units
+            .iter()
+            .find(|unit| unit.unit_id() == mover_id)
+            .and_then(Unit::combat_facing);
+        assert_eq!(final_heading, Some(first_heading));
         assert!(
             result
                 .board
@@ -3850,7 +3918,7 @@ mod tests {
                     &mut board,
                     &mut BTreeSet::new(),
                     &mut frames,
-                    &[(attacker_id, defender_id)],
+                    &[AttackContact::frontal(attacker_id, defender_id)],
                     &BTreeSet::new(),
                     |_| None,
                 );
@@ -4048,7 +4116,7 @@ mod tests {
             &mut scenario,
             &mut BTreeSet::new(),
             &mut frames,
-            &[(attacker_id, defender_id)],
+            &[AttackContact::frontal(attacker_id, defender_id)],
             &BTreeSet::new(),
             |_| None,
         );

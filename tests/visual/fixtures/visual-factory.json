@@ -1,0 +1,14 @@
+{
+  "releaseStatus": "Released",
+  "description": "factory production and deployment with city sight and no units to draw supplies.",
+  "width": 9,
+  "height": 7,
+  "theme": "GreenForest",
+  "features": [],
+  "depots": [
+    { "kind": "Factory", "owner": "Player1", "position": { "x": 2, "y": 3 } },
+    { "kind": "City", "owner": "Player1", "position": { "x": 2, "y": 1 } },
+    { "kind": "Factory", "owner": "Player2", "position": { "x": 7, "y": 3 } }
+  ],
+  "units": []
+}

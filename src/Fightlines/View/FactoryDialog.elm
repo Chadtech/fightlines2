@@ -1,5 +1,6 @@
 module Fightlines.View.FactoryDialog exposing
-    ( DeploymentRow
+    ( CrateStatus(..)
+    , DeploymentRow
     , DeploymentStatus(..)
     , Details
     , Msg(..)
@@ -18,7 +19,7 @@ import Css
 import Game.Coordinate exposing (Coordinate)
 import Game.Direction as Direction
 import Game.Dollars as Dollars exposing (Dollars)
-import Game.Factory as Factory exposing (ProductionSlots)
+import Game.Factory as Factory exposing (Deployable, ProductionSlots)
 import Game.Factory.Plan as Plan
 import Game.Factory.Price as Price exposing (Price)
 import Game.Factory.QueuedUnit exposing (QueuedUnit)
@@ -32,6 +33,7 @@ import Html.Styled.Attributes as A
 import Style as S
 import Svg.Styled as Svg
 import Svg.Styled.Attributes as SA
+import Util.List as ListUtil
 import View.Aria as Aria
 import View.Button as Button exposing (Button)
 import View.Dialog as Dialog exposing (Dialog)
@@ -42,8 +44,9 @@ type Msg
     | Opened
     | BuyClicked Plan.Product
     | RevokePurchaseClicked Int
-    | DeployClicked UnitId
+    | DeployClicked Deployable
     | RevokeDeploymentClicked UnitId
+    | RevokeCrateDeploymentClicked Coordinate
 
 
 type alias DeploymentRow =
@@ -54,10 +57,23 @@ type alias DeploymentRow =
 
 type DeploymentStatus
     = Planned Coordinate
+    | BoardingTruck Coordinate
     | Ready
     | NeedsFuel Int
     | SquaresBlocked
     | LoadingOntoTruck
+
+
+type CrateStatus
+    = CratePlanned Plan.CrateDeployment
+    | CrateReady
+    | CrateSquaresBlocked
+    | CrateLoadingOntoTruck
+
+
+type DeployAction
+    = Available Msg
+    | Blocked String
 
 
 type alias Details =
@@ -67,11 +83,12 @@ type alias Details =
     , buildTurns : Int
     , catalog : List Price
     , cratePrice : Dollars
-    , crateStock : Int
     , slots : ProductionSlots
     , building : List QueuedUnit
+    , buildingCrates : List Int
     , purchases : List ( Int, Plan.Purchase )
     , ready : List DeploymentRow
+    , readyCrates : List CrateStatus
     , editable : Bool
     }
 
@@ -86,9 +103,14 @@ slotsHtmlId =
     "factory-unit-slots"
 
 
-deployButtonHtmlId : UnitId -> String
-deployButtonHtmlId id =
-    "factory-deploy-" ++ UnitId.toString id
+deployButtonHtmlId : Deployable -> String
+deployButtonHtmlId item =
+    case item of
+        Factory.StoredUnit id ->
+            "factory-deploy-" ++ UnitId.toString id
+
+        Factory.StoredCrate ->
+            "factory-crate-deploy"
 
 
 readout :
@@ -139,9 +161,26 @@ dialog details =
         purchases =
             List.map (purchaseRow details) details.purchases
 
-        inProduction : List (Html Msg)
-        inProduction =
-            List.map (productionRow details.player) details.building
+        buildingUnit : QueuedUnit -> Html Msg
+        buildingUnit unit =
+            productionRow details.player
+                (Plan.UnitProduct unit.kind)
+                unit.turnsLeft
+
+        buildingCrate : Int -> Html Msg
+        buildingCrate =
+            productionRow details.player Plan.SupplyCrate
+
+        production : List (Html Msg)
+        production =
+            List.map buildingUnit details.building
+                ++ List.map buildingCrate details.buildingCrates
+                ++ purchases
+
+        deployments : List (Html Msg)
+        deployments =
+            List.map (deploymentRow details) details.ready
+                ++ crateDeploymentRows details
 
         catalog : List (Html Msg)
         catalog =
@@ -209,11 +248,11 @@ dialog details =
                 ]
             ]
             [ column "purchase"
-                (turns details.buildTurns ++ " to build units")
+                (turns details.buildTurns ++ " to build")
                 "no products available"
                 catalog
-            , column "production" "" "no purchases or units in production" (inProduction ++ purchases)
-            , column "deploy" "" "no units ready" (List.map (deploymentRow details) details.ready)
+            , column "production" "" "nothing in production" production
+            , column "deploy" "" "nothing ready" deployments
             ]
         , H.div
             [ A.css [ S.row, S.justifyStart, S.shrink0 ] ]
@@ -319,29 +358,14 @@ catalogRow details product cost =
     in
     productRow details.player
         product
-        (catalogDetail details product cost)
+        (H.span
+            [ A.css [ S.textGray5 ] ]
+            [ H.text (Dollars.label cost) ]
+        )
         (action
             |> Button.accessibleLabel ("buy " ++ productLabel product ++ " for " ++ Dollars.label cost)
             |> Button.toHtml
         )
-
-
-catalogDetail : Details -> Plan.Product -> Dollars -> Html Msg
-catalogDetail details product cost =
-    let
-        label : String
-        label =
-            case product of
-                Plan.SupplyCrate ->
-                    Dollars.label cost
-                        ++ " · "
-                        ++ String.fromInt details.crateStock
-                        ++ " ready"
-
-                Plan.UnitProduct _ ->
-                    Dollars.label cost
-    in
-    H.span [ A.css [ S.textGray5 ] ] [ H.text label ]
 
 
 productLabel : Plan.Product -> String
@@ -381,9 +405,12 @@ cratePortrait =
         []
 
 
-productionRow : PlayerNumber -> QueuedUnit -> Html Msg
-productionRow player unit =
-    row player unit.kind (H.text (turns unit.turnsLeft ++ " left")) (H.text "")
+productionRow : PlayerNumber -> Plan.Product -> Int -> Html Msg
+productionRow player product turnsLeft =
+    productRow player
+        product
+        (H.text (turns turnsLeft ++ " left"))
+        (H.text "")
 
 
 purchaseRow : Details -> ( Int, Plan.Purchase ) -> Html Msg
@@ -397,12 +424,7 @@ purchaseRow details ( index, purchase ) =
                     |> Maybe.withDefault "draft"
 
             else
-                case purchase.product of
-                    Plan.SupplyCrate ->
-                        "ready next turn"
-
-                    Plan.UnitProduct _ ->
-                        "starting this turn"
+                "starting this turn"
 
         cost : Maybe Dollars
         cost =
@@ -433,70 +455,179 @@ deploymentRow details deployment =
         unit =
             deployment.unit
 
-        deploy : String -> Html Msg
-        deploy status =
-            let
-                action : Button Msg
-                action =
-                    if details.editable && (deployment.status == Ready) then
-                        Button.primary "deploy" (DeployClicked unit.id)
+        product : Plan.Product
+        product =
+            Plan.UnitProduct unit.kind
 
-                    else
-                        Button.disabled "deploy"
-            in
-            row
-                details.player
-                unit.kind
-                (H.text status)
-                (action
-                    |> Button.withHtmlId (deployButtonHtmlId unit.id)
-                    |> Button.accessibleLabel ("deploy " ++ UnitKind.label unit.kind)
-                    |> Button.toHtml
-                )
+        item : Deployable
+        item =
+            Factory.StoredUnit unit.id
+
+        deploy : DeployAction -> Html Msg
+        deploy =
+            deployRow details
+                product
+                (Just (deployButtonHtmlId item))
     in
     case deployment.status of
         Planned destination ->
-            let
-                square : String
-                square =
-                    case Direction.between unit.factory destination of
-                        Just direction ->
-                            Direction.label direction ++ " square"
+            plannedRow details
+                product
+                (squareLabel unit.factory destination)
+                (RevokeDeploymentClicked unit.id)
 
-                        Nothing ->
-                            "factory square"
-
-                action : Html Msg
-                action =
-                    if details.editable then
-                        Button.secondary "revoke" (RevokeDeploymentClicked unit.id)
-                            |> Button.accessibleLabel ("revoke " ++ UnitKind.label unit.kind ++ " deployment")
-                            |> Button.toHtml
-
-                    else
-                        H.text ""
-
-                status : String
-                status =
-                    if details.editable then
-                        square ++ " planned"
-
-                    else
-                        square ++ " submitted"
-            in
-            row details.player unit.kind (H.text status) action
+        BoardingTruck destination ->
+            plannedRow details
+                product
+                ("truck on " ++ squareLabel unit.factory destination)
+                (RevokeDeploymentClicked unit.id)
 
         Ready ->
-            deploy ""
+            deploy (Available (DeployClicked item))
 
         NeedsFuel required ->
-            deploy ("requires " ++ String.fromInt required ++ " fuel")
+            deploy
+                (Blocked
+                    ("requires " ++ String.fromInt required ++ " fuel")
+                )
 
         SquaresBlocked ->
-            deploy "deployment squares blocked"
+            deploy (Blocked "deployment squares blocked")
 
         LoadingOntoTruck ->
-            deploy "loading onto truck"
+            deploy (Blocked "loading onto truck")
+
+
+crateDeploymentRows : Details -> List (Html Msg)
+crateDeploymentRows details =
+    let
+        indexed : List ( Int, CrateStatus )
+        indexed =
+            List.indexedMap Tuple.pair details.readyCrates
+
+        -- Crates are interchangeable. Return focus to the first available one.
+        firstReady : Maybe Int
+        firstReady =
+            indexed
+                |> ListUtil.find (Tuple.second >> (==) CrateReady)
+                |> Maybe.map Tuple.first
+
+        crateRow : ( Int, CrateStatus ) -> Html Msg
+        crateRow ( index, status ) =
+            let
+                focusHtmlId : Maybe String
+                focusHtmlId =
+                    if firstReady == Just index then
+                        Just (deployButtonHtmlId Factory.StoredCrate)
+
+                    else
+                        Nothing
+
+                deploy : DeployAction -> Html Msg
+                deploy =
+                    deployRow details Plan.SupplyCrate focusHtmlId
+            in
+            case status of
+                CratePlanned placement ->
+                    plannedRow details
+                        Plan.SupplyCrate
+                        (squareLabel placement.factory placement.destination)
+                        (RevokeCrateDeploymentClicked placement.destination)
+
+                CrateReady ->
+                    deploy (Available (DeployClicked Factory.StoredCrate))
+
+                CrateSquaresBlocked ->
+                    deploy (Blocked "deployment squares blocked")
+
+                CrateLoadingOntoTruck ->
+                    deploy (Blocked "loading onto truck")
+    in
+    List.map crateRow indexed
+
+
+deployRow :
+    Details
+    -> Plan.Product
+    -> Maybe String
+    -> DeployAction
+    -> Html Msg
+deployRow details product focusHtmlId action =
+    let
+        ( status, button ) =
+            case action of
+                Available msg ->
+                    if details.editable then
+                        ( ""
+                        , Button.primary "deploy" msg
+                        )
+
+                    else
+                        ( ""
+                        , Button.disabled "deploy"
+                        )
+
+                Blocked reason ->
+                    ( reason
+                    , Button.disabled "deploy"
+                    )
+
+        withFocusTarget : Button Msg
+        withFocusTarget =
+            case focusHtmlId of
+                Just htmlId ->
+                    Button.withHtmlId htmlId button
+
+                Nothing ->
+                    button
+    in
+    productRow details.player
+        product
+        (H.text status)
+        (withFocusTarget
+            |> Button.accessibleLabel ("deploy " ++ productLabel product)
+            |> Button.toHtml
+        )
+
+
+squareLabel : Coordinate -> Coordinate -> String
+squareLabel factory destination =
+    case Direction.between factory destination of
+        Just direction ->
+            Direction.label direction ++ " square"
+
+        Nothing ->
+            "factory square"
+
+
+plannedRow :
+    Details
+    -> Plan.Product
+    -> String
+    -> Msg
+    -> Html Msg
+plannedRow details product square revoke =
+    let
+        action : Html Msg
+        action =
+            if details.editable then
+                Button.secondary "revoke" revoke
+                    |> Button.accessibleLabel
+                        ("revoke " ++ productLabel product ++ " deployment")
+                    |> Button.toHtml
+
+            else
+                H.text ""
+
+        status : String
+        status =
+            if details.editable then
+                square ++ " planned"
+
+            else
+                square ++ " submitted"
+    in
+    productRow details.player product (H.text status) action
 
 
 turns : Int -> String

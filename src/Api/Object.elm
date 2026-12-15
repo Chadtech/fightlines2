@@ -153,6 +153,10 @@ type FactoryCargo
     = FactoryCargo
 
 
+type FactoryCrateDeployment
+    = FactoryCrateDeployment
+
+
 type FactoryCrateStock
     = FactoryCrateStock
 

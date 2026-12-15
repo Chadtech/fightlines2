@@ -46,8 +46,6 @@ isAi =
     Object.selectionForField "Bool" "isAi" [] Decode.bool
 
 
-{-| The current lobby choice, when available. Replays also have a recorded roster.
--}
-controller : SelectionSet (Maybe Api.Enum.Controller.Controller) Api.Object.GamePlayerView
+controller : SelectionSet Api.Enum.Controller.Controller Api.Object.GamePlayerView
 controller =
-    Object.selectionForField "(Maybe Enum.Controller.Controller)" "controller" [] (Api.Enum.Controller.decoder |> Decode.nullable)
+    Object.selectionForField "Enum.Controller.Controller" "controller" [] Api.Enum.Controller.decoder

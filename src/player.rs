@@ -14,6 +14,14 @@ pub(crate) enum AiOpponent {
     Easy,
     ArtillerySpotters,
     Learned,
+    Checkpoint040,
+    Industry(IndustryCheckpoint),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IndustryCheckpoint {
+    Checkpoint05h,
+    Checkpoint05b,
 }
 
 impl PlayerController {
@@ -23,6 +31,13 @@ impl PlayerController {
             Self::Ai(AiOpponent::Easy) => Controller::Ai,
             Self::Ai(AiOpponent::ArtillerySpotters) => Controller::ArtillerySpotters,
             Self::Ai(AiOpponent::Learned) => Controller::Learned,
+            Self::Ai(AiOpponent::Checkpoint040) => Controller::Checkpoint040,
+            Self::Ai(AiOpponent::Industry(IndustryCheckpoint::Checkpoint05h)) => {
+                Controller::Checkpoint05h
+            }
+            Self::Ai(AiOpponent::Industry(IndustryCheckpoint::Checkpoint05b)) => {
+                Controller::Checkpoint05b
+            }
         }
     }
 
@@ -35,7 +50,7 @@ impl PlayerController {
 }
 
 /// A player's public control kind, without human session credentials.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, GraphQLEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, GraphQLEnum, Serialize, Deserialize)]
 pub enum Controller {
     Human,
     Ai,
@@ -43,6 +58,12 @@ pub enum Controller {
     ArtillerySpotters,
     #[graphql(name = "AI_HARD")]
     Learned,
+    #[graphql(name = "AI_CHECKPOINT_040")]
+    Checkpoint040,
+    #[graphql(name = "AI_CHECKPOINT_05H")]
+    Checkpoint05h,
+    #[graphql(name = "AI_CHECKPOINT_05B")]
+    Checkpoint05b,
 }
 
 impl Controller {
@@ -52,42 +73,9 @@ impl Controller {
             Self::Ai => Some(AiOpponent::Easy),
             Self::ArtillerySpotters => Some(AiOpponent::ArtillerySpotters),
             Self::Learned => Some(AiOpponent::Learned),
-        }
-    }
-}
-
-/// Archive and deployment records keep opponent identities across difficulty changes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, GraphQLEnum, Serialize, Deserialize)]
-pub enum RecordedController {
-    Human,
-    #[serde(alias = "AiMedium", alias = "AiHard", alias = "ScreenLateralSkirmish")]
-    Ai,
-    BreakContact,
-    ScreenedBattery,
-    FindTheBlindSide,
-    ArtillerySpotters,
-    Learned,
-}
-
-impl RecordedController {
-    pub(crate) fn current_controller(self) -> Option<Controller> {
-        match self {
-            Self::Human => Some(Controller::Human),
-            Self::Ai => Some(Controller::Ai),
-            Self::BreakContact | Self::ScreenedBattery | Self::FindTheBlindSide => None,
-            Self::ArtillerySpotters => Some(Controller::ArtillerySpotters),
-            Self::Learned => Some(Controller::Learned),
-        }
-    }
-}
-
-impl From<Controller> for RecordedController {
-    fn from(controller: Controller) -> Self {
-        match controller {
-            Controller::Human => Self::Human,
-            Controller::Ai => Self::Ai,
-            Controller::ArtillerySpotters => Self::ArtillerySpotters,
-            Controller::Learned => Self::Learned,
+            Self::Checkpoint040 => Some(AiOpponent::Checkpoint040),
+            Self::Checkpoint05h => Some(AiOpponent::Industry(IndustryCheckpoint::Checkpoint05h)),
+            Self::Checkpoint05b => Some(AiOpponent::Industry(IndustryCheckpoint::Checkpoint05b)),
         }
     }
 }

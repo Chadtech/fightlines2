@@ -2,7 +2,7 @@
 use super::{
     ForecastTurn, RouteSearch, StrategicGoal, advancing_orders, affordable_path,
     board::{self, BoardOrderFacts},
-    coordinate_input, defensive_orders, distance, hold, logistics,
+    coordinate_input, defensive_orders, distance, hold, industry, logistics,
     memory::{Contact, ContactOrderFacts, ContactPolicy, EnemyMemory},
     neighbors, non_supply_target, resource_target, tactics,
 };
@@ -15,6 +15,7 @@ use crate::{
     turns::UnitOrderInput,
     visibility,
 };
+use rand::{RngExt, SeedableRng, rngs::StdRng};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(test)]
@@ -209,6 +210,27 @@ pub(crate) fn plan(
 pub(super) enum PlanningMode {
     ArtillerySpotters,
     Learned,
+    Industry(industry::Profile),
+}
+
+impl PlanningMode {
+    fn uses_learned_replies(self) -> bool {
+        match self {
+            Self::ArtillerySpotters => false,
+            Self::Learned | Self::Industry(_) => true,
+        }
+    }
+
+    // Reproduce each league's stream per unit. Replanning the same turn
+    // yields identical decisions even when an earlier submission failed.
+    fn variation(self, turn: i32, index: usize) -> Option<StdRng> {
+        let Self::Industry(profile) = self else {
+            return None;
+        };
+        let mut rng =
+            StdRng::seed_from_u64(profile.seed ^ (turn as u64).rotate_left(31) ^ index as u64);
+        (rng.random_range(0..1000) < profile.variation()).then_some(rng)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -281,7 +303,7 @@ pub(super) fn plan_with_forecast_score(
         // Model opponent movement from the fog-limited board.
         // This board has already discarded hidden units and private resources.
         responses.push(advancing_orders(&observed, player.opponent())?);
-        if mode == PlanningMode::Learned {
+        if mode.uses_learned_replies() {
             let defense = responses.first().ok_or("the AI has no defensive reply.")?;
             if let Some(reply) = withdrawal::reply(&observed, player, defense)? {
                 responses.push(reply);
@@ -398,6 +420,7 @@ pub(super) fn plan_with_forecast_score(
         let baseline = evaluate(&orders, ForecastPurpose::Orders)?;
         let mut best_score =
             forecast_score(&baseline) + fog_readiness(&best) + tactical_preference(&best);
+        let mut variation = mode.variation(turn, index);
         for candidate in candidates {
             let readiness = fog_readiness(&candidate);
             if !counterplay && candidate.attack_move == Some(true) && readiness == 0 {
@@ -430,7 +453,10 @@ pub(super) fn plan_with_forecast_score(
             } else {
                 0
             };
-            let score = forecast_score(&forecasts) + readiness + preference + late_advance;
+            let jitter = variation
+                .as_mut()
+                .map_or(0, |rng| rng.random_range(-9_i64..=9) * score_scale);
+            let score = forecast_score(&forecasts) + readiness + preference + late_advance + jitter;
             if score > best_score {
                 best_score = score;
                 best = orders
@@ -486,7 +512,7 @@ pub(super) fn plan_with_forecast_score(
     };
     // Keep the dedicated last-chance route and leave contact tactics to the
     // ordinary search. The rendezvous compares already finalized orders.
-    if mode == PlanningMode::Learned
+    if mode.uses_learned_replies()
         && !counterplay
         && contacts.is_empty()
         && !kept_last_chance_refill

@@ -4,7 +4,7 @@ use crate::{
     map::{Coordinate, Terrain},
     movement,
     player_number::PlayerNumber,
-    scenario::{Entrenchment, ResourceKind, Scenario, Unit, UnitKind},
+    scenario::{BuildingKind, Entrenchment, ResourceKind, Scenario, Unit, UnitKind},
     visibility,
 };
 use std::{
@@ -133,6 +133,12 @@ struct Positioning {
     fuel_distance: i32,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Territory {
+    MapHalf,
+    NearestFactory,
+}
+
 struct Situation<'a> {
     board: &'a Scenario,
     player: PlayerNumber,
@@ -145,7 +151,32 @@ struct Situation<'a> {
 }
 
 impl Situation<'_> {
-    fn positioning(&self, own: &[&Unit]) -> Positioning {
+    fn enemy_half(&self, position: Coordinate, territory: Territory) -> bool {
+        if let Territory::NearestFactory = territory {
+            // League II uses the public starting sites, even when the
+            // current condition of a factory is concealed by fog.
+            let nearest_factory = |side| {
+                self.board
+                    .buildings
+                    .iter()
+                    .filter(|b| b.kind == BuildingKind::Factory && b.owner == Some(side))
+                    .map(|b| distance(position, b.position))
+                    .min()
+            };
+            if let (Some(home), Some(away)) = (
+                nearest_factory(self.player),
+                nearest_factory(self.player.opponent()),
+            ) {
+                return away < home;
+            }
+        }
+        match self.player {
+            PlayerNumber::Player1 => position.x() > self.center.x(),
+            PlayerNumber::Player2 => position.x() < self.center.x(),
+        }
+    }
+
+    fn positioning(&self, own: &[&Unit], territory: Territory) -> Positioning {
         let mut result = Positioning::default();
         for unit in own {
             let Some(position) = unit.board_position() else {
@@ -168,10 +199,7 @@ impl Situation<'_> {
             result.contact_distance += contact;
             result.supply_distance += nearest(position, &self.supply);
             result.center_distance += distance(position, self.center);
-            result.enemy_half += flag(match self.player {
-                PlayerNumber::Player1 => position.x() > self.center.x(),
-                PlayerNumber::Player2 => position.x() < self.center.x(),
-            });
+            result.enemy_half += flag(self.enemy_half(position, territory));
             for ally in own.iter().filter(|ally| ally.unit_id() != unit.unit_id()) {
                 if let Some(tile) = ally.board_position() {
                     let separation = distance(position, tile);
@@ -452,6 +480,7 @@ pub(super) fn values(
     recent_contacts: usize,
     turn: i32,
     purpose: ForecastPurpose,
+    territory: Territory,
 ) -> [f64; COUNT] {
     let mut friendly = Force::default();
     let mut enemy = Force::default();
@@ -487,7 +516,7 @@ pub(super) fn values(
         }
     }
     situation.observe_buildings(visible);
-    let positions = situation.positioning(&own);
+    let positions = situation.positioning(&own, territory);
     let resupply = match purpose {
         ForecastPurpose::Orders => Resupply::default(),
         ForecastPurpose::Resupply => Resupply::observe(board, player, visible, &own),
@@ -558,6 +587,56 @@ mod tests {
     };
 
     #[test]
+    fn league_territory_uses_public_factory_sites_on_vertical_maps() -> TestResult {
+        let mut board = MapDefinition::parse(
+            r#"{
+                "width": 9, "height": 13, "theme": "GreenForest", "features": [],
+                "depots": [
+                    {"kind": "Factory", "position": {"x": 4, "y": 0}, "owner": "Player1"},
+                    {"kind": "Factory", "position": {"x": 4, "y": 12}, "owner": "Player2"}
+                ],
+                "units": [
+                    {"id": 1, "position": {"x": 1, "y": 10}, "playerNumber": "Player1",
+                        "kind": "Infantry", "direction": "South"},
+                    {"id": 2, "position": {"x": 7, "y": 1}, "playerNumber": "Player2",
+                        "kind": "Infantry", "direction": "North"}
+                ]
+            }"#,
+        )
+        .fixture()?
+        .scenario()
+        .fixture()?;
+        let index = NAMES
+            .iter()
+            .position(|&name| name == "friendly_combat_in_enemy_half")
+            .fixture()?;
+        let count = |board: &Scenario, player, territory| {
+            values(
+                board,
+                player,
+                &BTreeSet::new(),
+                0,
+                1,
+                ForecastPurpose::Orders,
+                territory,
+            )
+            .get(index)
+            .copied()
+            .fixture()
+        };
+        for player in PlayerNumber::ALL {
+            assert_eq!(count(&board, player, Territory::MapHalf)?, 0.0);
+            assert_eq!(count(&board, player, Territory::NearestFactory)?, 1.0);
+        }
+        board.buildings.last_mut().fixture()?.damage = 3;
+        let player = PlayerNumber::Player1;
+        assert_eq!(count(&board, player, Territory::NearestFactory)?, 1.0);
+        board.buildings.pop().fixture()?;
+        assert_eq!(count(&board, player, Territory::NearestFactory)?, 0.0);
+        Ok(())
+    }
+
+    #[test]
     fn refill_features_detect_the_last_affordable_turn() -> TestResult {
         let mut board = MapDefinition::parse(
             r#"{
@@ -587,7 +666,15 @@ mod tests {
         let source_seen = BTreeSet::from([source]);
         let source_hidden = BTreeSet::new();
         let extract = |board: &Scenario, visible, turn| {
-            values(board, player, visible, 0, turn, ForecastPurpose::Resupply)
+            values(
+                board,
+                player,
+                visible,
+                0,
+                turn,
+                ForecastPurpose::Resupply,
+                Territory::MapHalf,
+            )
         };
         let infantry = board.units.first_mut().fixture()?;
         infantry.set_supplies_for_test(31);
@@ -597,7 +684,15 @@ mod tests {
         // Two forest steps cost 26 provisions plus 4 upkeep. The enemy on
         // the first forest step is hidden and cannot affect the estimate.
         assert_eq!(*refill, [1.0, 0.0, 1.0, 0.0, ratio(1, maximum)]);
-        let ordinary = values(&board, player, &source_seen, 0, 1, ForecastPurpose::Orders);
+        let ordinary = values(
+            &board,
+            player,
+            &source_seen,
+            0,
+            1,
+            ForecastPurpose::Orders,
+            Territory::MapHalf,
+        );
         let (ordinary_base, ordinary_refill) = ordinary.split_last_chunk::<5>().fixture()?;
         assert_eq!(ordinary_base, base);
         assert_eq!(*ordinary_refill, [0.0; 5]);
@@ -664,6 +759,7 @@ mod tests {
                 0,
                 turn,
                 ForecastPurpose::Resupply,
+                Territory::MapHalf,
             )
         };
 

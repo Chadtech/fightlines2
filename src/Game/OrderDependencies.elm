@@ -1,9 +1,12 @@
 module Game.OrderDependencies exposing
-    ( InvariantViolation(..)
+    ( DeploymentRevocations
+    , InvariantViolation(..)
+    , deploymentRevocations
     , revoke
     , revokeDependentDeployments
     )
 
+import Api.Enum.UnitKind as Kind
 import Game.Coordinate as Coordinate exposing (Coordinate)
 import Game.Factory as Factory
 import Game.Factory.Plan as Plan exposing (Plan)
@@ -23,6 +26,12 @@ import Util.List as ListUtil
 
 type InvariantViolation
     = OrderUnitNotFound UnitId
+
+
+type alias DeploymentRevocations =
+    { orders : List UnitId
+    , deployments : List UnitId
+    }
 
 
 
@@ -54,8 +63,36 @@ revoke units revokedIds drafts =
             IC.happy (revokeValidated units revokedIds drafts)
 
 
+{-| Boarding depends on the truck. Its route stands even when
+the last passenger cancels.
+-}
+deploymentRevocations :
+    List Unit
+    -> List PlannedOrder
+    -> Plan
+    -> Factory.Reinforcement
+    -> DeploymentRevocations
+deploymentRevocations units orders plan { unit, deployment } =
+    if unit.kind == Kind.Truck then
+        let
+            boarding : List UnitId
+            boarding =
+                otherDeployments plan deployment
+                    |> List.filter leavesExit
+                    |> List.map .unitId
+        in
+        { orders =
+            deploymentPartners units orders deployment
+                |> List.map .unitId
+        , deployments = unit.id :: boarding
+        }
+
+    else
+        { orders = [], deployments = [ unit.id ] }
+
+
 {-| A deployment can depend on an ally leaving a square or on
-a passenger meeting a newly deployed truck there.
+a truck meeting it there.
 -}
 revokeDependentDeployments :
     List Unit
@@ -81,33 +118,84 @@ revokeDependentDeployments units orders plan =
             retainedIds =
                 List.map .unitId orders.after
 
-            revoked : UnitId -> Bool
-            revoked id =
-                not (List.member id retainedIds)
+            revokedTruck : PlannedOrder -> Bool
+            revokedTruck order =
+                not (List.member order.unitId retainedIds)
+                    && List.any
+                        (\unit -> (unit.id == order.unitId) && (unit.kind == Kind.Truck))
+                        units
 
-            lostPassenger : Plan.Deployment -> Bool
-            lostPassenger deployment =
-                Factory.deploymentPassengers
-                    units
-                    orders.before
-                    deployment
-                    |> List.any revoked
-
-            canceledPickups : List Coordinate
+            canceledPickups : List PlannedOrder
             canceledPickups =
+                orders.before
+                    |> List.filter revokedTruck
+
+            lostTruck : Plan.Deployment -> Bool
+            lostTruck deployment =
+                let
+                    dependsOn : PlannedOrder -> Bool
+                    dependsOn truck =
+                        (Plan.finalPosition deployment == PlannedOrder.destination truck)
+                            && (leavesExit deployment || not (PlannedOrder.isMoving truck))
+                in
+                List.any dependsOn canceledPickups
+
+            canceledRiders : List UnitId
+            canceledRiders =
                 Plan.deployments plan
-                    |> List.filter lostPassenger
-                    |> List.map Plan.finalPosition
+                    |> List.filter lostTruck
+                    |> List.map .unitId
         in
-        Plan.revokeDeploymentsAt
-            (occupiedAgain ++ canceledPickups)
-            plan
+        List.foldl Plan.revokeDeployment
+            (Plan.revokeDeploymentsAt occupiedAgain plan)
+            canceledRiders
 
 
 
 ----------------------------------------------------------------
 -- HELPERS --
 ----------------------------------------------------------------
+
+
+{-| Only boarding orders share a saved deployment's destination.
+An aboard hold at the carrier's origin is not a boarding order.
+-}
+deploymentPartners :
+    List Unit
+    -> List PlannedOrder
+    -> Plan.Deployment
+    -> List PlannedOrder
+deploymentPartners units orders deployment =
+    let
+        destination : Coordinate
+        destination =
+            Plan.finalPosition deployment
+
+        meetsDeployment : PlannedOrder -> Bool
+        meetsDeployment order =
+            (PlannedOrder.destination order == destination)
+                && List.any (\unit -> (unit.id == order.unitId) && Unit.onMap unit) units
+    in
+    List.filter meetsDeployment orders
+
+
+{-| A unit waiting on an empty exit can stay if its pickup
+is canceled. A direct rider needs the truck parked at its exit.
+-}
+leavesExit : Plan.Deployment -> Bool
+leavesExit deployment =
+    Plan.finalPosition deployment /= deployment.destination
+
+
+otherDeployments : Plan -> Plan.Deployment -> List Plan.Deployment
+otherDeployments plan deployment =
+    let
+        meetsDeployment : Plan.Deployment -> Bool
+        meetsDeployment other =
+            (other.unitId /= deployment.unitId)
+                && (Plan.finalPosition other == Plan.finalPosition deployment)
+    in
+    List.filter meetsDeployment (Plan.deployments plan)
 
 
 movingOrigins : List Unit -> List PlannedOrder -> List Coordinate
@@ -151,6 +239,7 @@ revokeValidated units revokedIds drafts =
                 needsDestination =
                     PlannedOrder.isMoving plan && List.member (PlannedOrder.destination plan) occupiedAgain
 
+                -- Passengers need a free square. Freight can share one with an ally.
                 needsPassengerExit : Bool
                 needsPassengerExit =
                     List.any (\unload -> List.member unload.destination occupiedAgain) (PlannedOrder.unloads plan)
@@ -165,18 +254,15 @@ revokeValidated units revokedIds drafts =
 
                 boardingTarget : Unit -> Maybe Unit
                 boardingTarget unit =
-                    if (unit.cargoCapacity > 0) && not (PlannedOrder.isMoving plan) then
-                        -- A waiting truck can still hold if an incoming passenger cancels.
-                        Nothing
+                    if Unit.canRide unit then
+                        PlannedTransport.loadingTarget
+                            units
+                            unit
+                            (PlannedOrder.destination plan)
+                            drafts
 
                     else
-                        PlannedTransport.loadingTarget units unit (PlannedOrder.destination plan) drafts
-
-                needsCrateExit : Bool
-                needsCrateExit =
-                    List.any
-                        (\unload -> List.member unload.destination occupiedAgain)
-                        (PlannedOrder.crateUnloads plan)
+                        Nothing
 
                 needsDismount : Bool
                 needsDismount =
@@ -186,7 +272,6 @@ revokeValidated units revokedIds drafts =
             in
             needsDestination
                 || needsPassengerExit
-                || needsCrateExit
                 || needsTruck
                 || needsDismount
 

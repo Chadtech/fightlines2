@@ -349,7 +349,7 @@ fuel and the per-turn movement budget.
 ## Transport and unloading
 
 Trucks have two cargo berths shared by allied infantry, field guns, supply crates, and fuel drums; tanks cannot board.
-Loading is part of a move: move a truck onto a waiting unit, move a unit onto
+To pick up a unit on the map, move a truck onto a waiting unit, move a unit onto
 a waiting truck, or plan either unit’s move first and send the other to its destination.
 Compatible occupied squares appear alongside ordinary movement choices. The route preview and saved order warn when the move will pick up or board a unit.
 Loading happens only at the destination, after paying the moving unit's
@@ -364,7 +364,12 @@ destination. If you ordered the passenger first, revoke the truck’s automatic
 hold to start over.
 Boarding requires both units to reach the destination alive; interrupted routes
 use ordinary occupancy rules so failed rendezvous leave units on separate squares.
-Revoking a truck’s order also clears dependent boarding moves.
+Revoking a passenger’s boarding move keeps the truck’s route and any other
+passenger’s orders, even when the last rider cancels. Revoking the truck’s
+order clears dependent boarding moves. Both rules apply to factory deployments.
+If the truck is coming to a passenger’s current square, revoke the passenger’s
+automatic hold and move it away to skip the pickup. Without a new order it
+holds by default and can still board.
 Passengers disappear from the board and travel with the truck. They still pay
 turn upkeep but spend no walking supplies while riding, grant no sight, and need
 no separate hold order. Select a truck to see its cargo count and select a
@@ -643,8 +648,9 @@ immediately, including when it starts inside the firing area. Stepping directly
 out of the area is safe from that ambush. An enemy that stays on its starting
 square is checked after movement and transport, or in the same volley if it
 fires an attack-move shot from that square. Enemies emerging from concealment or
-unloading into the area can also trigger immediate fire. A unit fires at most
-once per turn, choosing the nearest eligible observable enemy in its firing area.
+unloading into the area can also trigger immediate fire. An ambusher fires
+at most once per turn, choosing the nearest eligible observable enemy in
+its firing area.
 Shared vision or a position reveal enables ambush fire through intervening
 forests, hills, and mountains.
 Terrain still blocks sight normally, and unrevealed enemies in forests remain
@@ -725,21 +731,32 @@ east edges and ×1.75 from its south and west edges while ready.
 Allies remain passable, but attack move cannot load or unload passengers.
 Enemy squares may be chosen as destinations.
 
-Rust resolves contact on the shared arrival timeline, including concealed enemies,
-opposing swaps, and simultaneous destination claims. An enemy can also trigger
-contact by trying to enter the attack mover's square from any direction while the
-mover still has steps remaining. At the first encounter, the unit stops and fires
-once if the enemy is in its current front. A diagonal front covers both of its
-forward edges. If an attack mover tries to enter an enemy-held square, it stops
-on the preceding square.
+During an advance, an enemy can stop your unit by trying to enter its
+square from any direction. Your unit fires if the enemy is in front. A
+diagonal front covers both forward edges. Trying to enter an enemy-held
+square or swap places with an enemy stops your unit on the preceding
+square. A collision can trigger combat even with a concealed enemy.
 
-At the end of an attack move, your unit checks the adjacent square in its
-chosen final facing as if taking one more step for combat. The unit stays in
-its destination square. After simultaneous arrivals, the enemy in the square
-ahead must be visible to your side for this encounter to trigger. The encounter
-interrupts the target's remaining movement. If the target is still attack
-moving and the attacker is in its current front, it can fire back in the same
-exchange.
+If an enemy contests your next square at the same instant, both units stop.
+The coin flip decides who enters the square. Your unit fires whether it
+wins or loses, even if the enemy approaches from the side.
+
+On reaching its destination without a collision, your unit checks one
+square ahead in its chosen final facing. It stays in place and fires if
+your side can see an enemy there after simultaneous arrivals. This stops
+the target's remaining movement. An enemy still advancing on attack move
+can fire back in the same exchange if your unit is in front of it.
+
+Once stopped, your unit can fire again each time an enemy tries to enter
+its square from the front that turn. It uses its chosen final facing at the
+destination and keeps its current heading if stopped short. An enemy that
+later stops one square away or tries to enter from the side or rear draws
+no fire.
+
+For example, a tank advancing east fires at an enemy coming from the south
+if both try to take the same square at once. If the tank gets there first
+and faces east, the same approach from the south is a flank. The tank can
+still fire at each new enemy trying to enter from the east.
 
 Following allies stop behind a unit halted by contact, preserving the column's
 order and the leading unit's attack. A leader on a normal move stops without firing.
@@ -751,12 +768,14 @@ before damage caps and rounding, and both routes stop for the turn. The same
 rule applies to the two forward edges of a diagonal advance.
 Ambushes, indirect fire, and shots outside a mutual frontal attack-move exchange
 use their usual factors.
-Only successful edges spend movement
-resources. Attack move and ambush both spend 4 readiness supplies per turn for
-infantry and 8 for tanks, even without an encounter.
-Planning reserves readiness, the shot cost, and
-upkeep; a route without an encounter spends no firing supplies. Combat events use the existing theater,
-with an `attack move` heading and the usual fog-safe encounter portraits.
+
+Planning reserves supplies for readiness, one shot, and upkeep. Only steps
+actually taken cost movement resources. Readiness costs 4 supplies for
+infantry or 8 for tanks once per turn, even without an encounter. Each shot
+costs another 4 supplies for infantry or 24 for tanks. A surviving unit can
+keep firing in later encounters as long as it can pay for the next shot
+and still cover upkeep. Each encounter has its own `attack move` scene in
+the combat theater, with health and supplies carrying over between battles.
 
 Unit losses pause playback with a `unit lost` dialog below the battlefield. The lost
 unit stays highlighted while the rest of the map and controls darken. The dialog
@@ -886,8 +905,10 @@ immediately. Units also reserve one slot each at that factory. Supply crates
 use no slots. Revoke a purchase in the production list before submitting to
 free the cash and any reserved slot.
 
-Each unit takes two turns to build, then frees its slot even if you leave it
-at the factory. You can stockpile ready units without a storage limit.
+Units and supply crates take two turns to build. A purchase on turn 1 shows
+one turn left in **production** on turn 2 and appears in **deploy** on turn 3.
+Finished units free their slots. You can stockpile ready units and crates
+without a storage limit.
 
 When a unit is ready, choose **deploy**, then select a highlighted square on
 the map. The factory square and its four orthogonal neighbors are eligible
@@ -899,24 +920,46 @@ submitting, you can revoke the deployment there or select the unit on the map
 and choose **revoke order**. The unit returns to its factory's deploy list,
 ready to deploy again.
 
+For ready infantry, you can also click a friendly truck parked immediately
+north, east, south, or west of the factory. The infantry start aboard and the
+truck stays parked. Each infantry needs a free berth. Revoke the deployment
+at the factory to free that berth. Revoking the truck's order cancels its
+direct pickups.
+
+If you've already ordered a truck to move to an empty square beside the
+factory, select that square to deploy one infantry there for pickup. The
+infantry wait on the map and board if the truck arrives. If the truck stops
+short or you revoke its move, the infantry stay on that square.
+
 Reinforcements deploy with full provisions before any units move. They start on
-the chosen square and move alongside the rest of the army. A newly deployed
-truck can move to pick up friendly infantry or a field gun already on the map.
-Choose a free deployment square first, then move the truck to the passenger’s
-square or planned destination. Reinforcement routes can end
-on an enemy's starting square, which they can enter if the enemy vacates it in
-time. They can be intercepted by enemy attack moves, spend movement resources
-along their route, and pay normal upkeep. If the deployment square is occupied
-at the start or both sides choose it, the unit stays ready at its factory. A
+the chosen square and move alongside the rest of the army. Newly deployed
+infantry and field guns can board a truck that same turn. Choose a free
+deployment square, then **move** onto the truck or its planned destination.
+You can also have the passenger hold or move first and send the truck to
+pick it up. This works even if both units deploy this turn. The truck needs
+a free berth, and an attack move cannot be used to board.
+
+Reinforcements can move to an enemy's starting square if the enemy leaves
+in time. They can be intercepted by enemy attack moves, spend movement resources
+along their route, and pay normal upkeep. Apart from boarding a parked truck,
+deploying onto an occupied or contested square leaves the unit at its factory. A
 destroyed factory loses its queued units and purchases.
 
-Supply crates cost $512 each and are ready after the purchase turn resolves.
-Each holds 256 supplies. Move a truck onto your factory or hold it there to
-open **load factory cargo** when cargo is ready and the truck has room. Select
-individual crates, ready infantry, or field guns from the scrollable list.
-Each takes one of the truck's two berths. A unit assigned to board cannot deploy separately that
-turn. The truck loads after moving and unloading. When freight is on the factory
-square, the same [loading rules](#supplies-and-replenishment) apply.
+Supply crates cost $512 each and hold 256 supplies. Choose **deploy** beside
+a ready crate, then select a highlighted square directly north, east, south,
+or west of the factory. The crate can share a square with a friendly unit.
+Each crate needs its own square clear of enemies and other freight. Reopen
+the factory to **revoke** a placement before submitting. Crates deploy before
+movement. A blocked or contested placement leaves the crate at the factory.
+
+You can also load ready crates directly onto a truck. Move a truck onto
+your factory or hold it there to open **load factory cargo** when cargo is
+ready and the truck has room. Select individual crates, ready infantry, or
+field guns from the scrollable list.
+Each takes one of the truck's two berths. Crates and units reserved for a
+truck cannot deploy separately that turn. The truck loads after moving and
+unloading. When freight is on the factory square, the same
+[loading rules](#supplies-and-replenishment) apply.
 Cargo stays at the factory if the truck fails to arrive. Destroying a factory
 destroys its remaining stock.
 

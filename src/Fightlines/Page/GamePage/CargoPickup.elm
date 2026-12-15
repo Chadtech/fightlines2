@@ -38,6 +38,7 @@ type alias Context =
     { units : List Unit
     , factory : Factory.Snapshot
     , factoryPlan : Plan
+    , reinforcements : List Factory.Reinforcement
     , supplyRules : Supply.Rules
     , fuelReserve : FuelReserve
     , fuelReservations : FuelReserve.Reservations
@@ -97,9 +98,13 @@ selection player context planning =
                 orders =
                     pickup.drafts.orders
 
+                projected : Factory.Transport
+                projected =
+                    Factory.transport context.reinforcements context.units orders
+
                 draft : Pickup
                 draft =
-                    { room = truckCargoRoom player context.units orders id
+                    { room = truckCargoRoom player projected.units projected.orders id
                     , selected = pickup.choices
                     }
             in
@@ -134,7 +139,7 @@ hasFactoryCargo factory plan orders position =
         options =
             factoryPickupOptions factory plan orders position
     in
-    (options.crates /= 0) || not (List.isEmpty options.passengers)
+    (options.crates > 0) || not (List.isEmpty options.passengers)
 
 
 isValid : CargoSelection -> List CargoChoice -> Bool
@@ -220,7 +225,7 @@ factoryPickupOptions factory plan orders position =
                 && (Plan.deploymentFor unit.id plan == Nothing)
                 && not (List.member unit.id reserved)
     in
-    { crates = Factory.crateCount position factory
+    { crates = (Factory.cratesAt position factory plan orders).available
     , passengers = List.filter readyPassenger factory.units
     }
 

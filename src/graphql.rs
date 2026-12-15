@@ -1985,6 +1985,21 @@ mod tests {
         assert_ai_lobby_authorization_and_turns("AI_HARD", "Learned").await
     }
 
+    #[actix_web::test]
+    async fn ai_checkpoint_040_lobby_authorization_and_turns_over_graphql() -> TestResult<()> {
+        assert_ai_lobby_authorization_and_turns("AI_CHECKPOINT_040", "Checkpoint040").await
+    }
+
+    #[actix_web::test]
+    async fn ai_checkpoint_05h_lobby_authorization_and_turns_over_graphql() -> TestResult<()> {
+        assert_ai_lobby_authorization_and_turns("AI_CHECKPOINT_05H", "Checkpoint05h").await
+    }
+
+    #[actix_web::test]
+    async fn ai_checkpoint_05b_lobby_authorization_and_turns_over_graphql() -> TestResult<()> {
+        assert_ai_lobby_authorization_and_turns("AI_CHECKPOINT_05B", "Checkpoint05b").await
+    }
+
     async fn assert_ai_lobby_authorization_and_turns(
         controller: &str,
         recorded_controller: &str,

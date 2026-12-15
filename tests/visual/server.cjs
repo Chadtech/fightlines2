@@ -14,6 +14,12 @@ for (const entry of readdirSync(join(repository, 'public'))) {
   }
 }
 cpSync(join(__dirname, 'fixtures/map-thumbnails'), join(frontend, 'map-thumbnails'), { recursive: true });
+// Keep extra session fixtures out of the shared map-picker snapshots.
+const maps = join(directory, 'maps');
+cpSync(join(__dirname, 'fixtures/maps'), maps, { recursive: true });
+if (process.argv.includes('--visual-factory')) {
+  cpSync(join(__dirname, 'fixtures/visual-factory.json'), join(maps, 'visual-factory.json'));
+}
 const environment = Object.fromEntries(
   Object.entries(process.env).filter(([key]) => !key.startsWith('FIGHTLINES_')),
 );
@@ -26,7 +32,7 @@ const server = spawn(join(repository, 'target/debug/fightlines-server'), [], {
     FIGHTLINES_ENV: 'development',
     FIGHTLINES_ADDR: `127.0.0.1:${port}`,
     FIGHTLINES_FRONTEND_DIR: frontend,
-    FIGHTLINES_MAP_DIR: join(__dirname, 'fixtures/maps'),
+    FIGHTLINES_MAP_DIR: maps,
     FIGHTLINES_GAME_LOG_DIR: join(directory, 'game-logs'),
     FIGHTLINES_SERVER_LOG_DIR: join(directory, 'server-logs'),
     FIGHTLINES_FEEDBACK_DIR: join(directory, 'feedback'),

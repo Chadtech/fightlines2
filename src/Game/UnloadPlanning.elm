@@ -7,6 +7,7 @@ module Game.UnloadPlanning exposing
     , canConfirm
     , canSelectCargo
     , confirm
+    , crateSquares
     , options
     , orders
     , saveDestination
@@ -17,6 +18,7 @@ module Game.UnloadPlanning exposing
 import Api.Enum.PlayerNumber exposing (PlayerNumber)
 import Game.Coordinate as Coordinate exposing (Coordinate)
 import Game.DestinationFeedback exposing (DestinationFeedback(..))
+import Game.Direction as Direction
 import Game.Map as Map exposing (Map)
 import Game.Movement as Movement
 import Game.PlannedOrder as PlannedOrder exposing (PlannedOrder)
@@ -36,11 +38,17 @@ import Util.List as ListUtil
 ----------------------------------------------------------------
 
 
+type alias ReservedExits =
+    { passengers : List Coordinate
+    , crates : List Coordinate
+    }
+
+
 type alias UnloadChoice =
     { truck : UnloadingTruck
     , otherOrders : List PlannedOrder
     , checked : List UnloadCargo
-    , reservedPassengerExits : List Coordinate
+    , reserved : ReservedExits
     }
 
 
@@ -51,7 +59,7 @@ type alias UnloadPlanning =
     , remaining : List UnloadCargo
     , options : List Movement.Option
     , destinationFeedback : DestinationFeedback
-    , reservedPassengerExits : List Coordinate
+    , reserved : ReservedExits
     }
 
 
@@ -82,7 +90,7 @@ startChoice truck drafts =
             (\order -> order.unitId /= UnloadingTruck.unitId truck)
             drafts
     , checked = []
-    , reservedPassengerExits = []
+    , reserved = { passengers = [], crates = [] }
     }
 
 
@@ -143,7 +151,7 @@ confirm exitOptions choice =
     next exitOptions
         choice.truck
         choice.otherOrders
-        choice.reservedPassengerExits
+        choice.reserved
         (List.reverse choice.checked)
 
 
@@ -159,7 +167,7 @@ saveDestination exitOptions destination planning =
         next exitOptions
             (UnloadCargo.saveExit destination planning.cargo planning.truck)
             planning.otherOrders
-            planning.reservedPassengerExits
+            planning.reserved
             planning.remaining
 
     else
@@ -255,7 +263,7 @@ options map units ownPlayer movementRules supplyCrates occupancy planning =
 
                             reserved : List Coordinate
                             reserved =
-                                planning.reservedPassengerExits ++ destinations.reserved
+                                planning.reserved.passengers ++ destinations.reserved
                         in
                         Movement.planningOptions movementRules map projectedUnits passenger
                             |> IC.mapError MovementInvariantViolated
@@ -277,7 +285,82 @@ options map units ownPlayer movementRules supplyCrates occupancy planning =
                     IC.violated (PassengerNotFound passengerId) []
 
         UnloadCargo.Crate _ ->
-            IC.happy (crateExitOptions map units ownPlayer supplyCrates planning drafts)
+            let
+                origin : Coordinate
+                origin =
+                    UnloadingTruck.destination planning.truck
+
+                option : Coordinate -> Movement.Option
+                option exit =
+                    { destination = exit
+                    , path = [ origin, exit ]
+                    , cost = 0
+                    }
+            in
+            crateSquares origin
+                { map = map
+                , units = units
+                , player = ownPlayer
+                , freight = supplyCrates
+                , orders = drafts
+                , deployments = planning.reserved.crates
+                }
+                |> List.map option
+                |> IC.happy
+
+
+{-| Truck unloads and factory crates can share ground with
+friendly units, but each piece of freight needs its own square.
+-}
+crateSquares :
+    Coordinate
+    ->
+        { map : Map
+        , units : List Unit
+        , player : PlayerNumber
+        , freight : List Supply.GroundCrate
+        , orders : List PlannedOrder
+        , deployments : List Coordinate
+        }
+    -> List Coordinate
+crateSquares origin context =
+    let
+        unloads : List Coordinate
+        unloads =
+            context.orders
+                |> List.concatMap PlannedOrder.crateUnloads
+                |> List.map .destination
+
+        reserved : List Coordinate
+        reserved =
+            context.deployments ++ unloads
+
+        available : Coordinate -> Bool
+        available exit =
+            let
+                insideMap : Bool
+                insideMap =
+                    (exit.x >= 0)
+                        && (exit.y >= 0)
+                        && (exit.x < context.map.width)
+                        && (exit.y < context.map.height)
+
+                blocksExit : Unit -> Bool
+                blocksExit unit =
+                    (unit.playerNumber /= context.player)
+                        && (Unit.mapPosition unit == Just exit)
+
+                occupied : Bool
+                occupied =
+                    List.member exit reserved
+                        || List.any blocksExit context.units
+                        || List.any (\crate -> crate.position == exit) context.freight
+            in
+            insideMap && not occupied
+    in
+    Direction.all
+        |> List.map (Direction.step origin)
+        |> List.filter available
 
 
 
@@ -295,10 +378,10 @@ next :
     (UnloadPlanning -> InvariantCheck error (List Movement.Option))
     -> UnloadingTruck
     -> List PlannedOrder
-    -> List Coordinate
+    -> ReservedExits
     -> List UnloadCargo
     -> InvariantCheck error Step
-next exitOptions truck otherOrders reservedPassengerExits cargoes =
+next exitOptions truck otherOrders reserved cargoes =
     case cargoes of
         [] ->
             IC.happy (Finished truck otherOrders)
@@ -313,7 +396,7 @@ next exitOptions truck otherOrders reservedPassengerExits cargoes =
                     , remaining = remaining
                     , options = []
                     , destinationFeedback = NoDestinationFeedback
-                    , reservedPassengerExits = reservedPassengerExits
+                    , reserved = reserved
                     }
 
                 withOptions : List Movement.Option -> Step
@@ -367,72 +450,3 @@ canComplete rawOptions step =
                                 |> IC.andThen tryRemaining
             in
             tryOptions planning.options
-
-
-crateExitOptions :
-    Map
-    -> List Unit
-    -> PlayerNumber
-    -> List Supply.GroundCrate
-    -> UnloadPlanning
-    -> List PlannedOrder
-    -> List Movement.Option
-crateExitOptions map units ownPlayer supplyCrates planning plans =
-    let
-        origin : Coordinate
-        origin =
-            UnloadingTruck.destination planning.truck
-
-        reserved : List Coordinate
-        reserved =
-            List.concatMap (PlannedOrder.crateUnloads >> List.map .destination) plans
-
-        available : Coordinate -> Bool
-        available exit =
-            let
-                insideMap : Bool
-                insideMap =
-                    (exit.x >= 0)
-                        && (exit.y >= 0)
-                        && (exit.x < map.width)
-                        && (exit.y < map.height)
-
-                blocksExit : Unit -> Bool
-                blocksExit unit =
-                    (unit.playerNumber /= ownPlayer) && Unit.mapPosition unit == Just exit
-
-                hasUnit : Bool
-                hasUnit =
-                    List.any blocksExit units
-
-                hasCrate : Bool
-                hasCrate =
-                    List.any (\crate -> crate.position == exit) supplyCrates
-            in
-            insideMap && not (List.member exit reserved) && not hasUnit && not hasCrate
-
-        option : Coordinate -> Movement.Option
-        option exit =
-            { destination = exit
-            , path =
-                [ origin
-                , exit
-                ]
-            , cost = 0
-            }
-    in
-    [ { x = origin.x
-      , y = origin.y - 1
-      }
-    , { x = origin.x + 1
-      , y = origin.y
-      }
-    , { x = origin.x
-      , y = origin.y + 1
-      }
-    , { x = origin.x - 1
-      , y = origin.y
-      }
-    ]
-        |> List.filter available
-        |> List.map option

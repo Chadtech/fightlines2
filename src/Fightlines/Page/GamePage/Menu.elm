@@ -12,7 +12,7 @@ import Fightlines.View.GameMenu as GameMenu
 import Fightlines.View.MobileBattlefield as MobileBattlefield
 import Fightlines.View.Settings as Settings
 import Game.Coordinate exposing (Coordinate)
-import Game.UnitId exposing (UnitId)
+import Game.Factory exposing (Deployable)
 import Game.View.TurnControls as TurnControls
 
 
@@ -30,7 +30,7 @@ type Menu
     | FeedbackMenu
     | AboutMenu
     | SettingsMenu Settings.Tab
-    | FactoryOpen Coordinate (Maybe UnitId)
+    | FactoryOpen Coordinate (Maybe Deployable)
 
 
 type ResignationDestination

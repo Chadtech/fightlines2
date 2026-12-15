@@ -104,13 +104,13 @@ description order =
             "stay on the current square, paying normal supply upkeep without movement costs or combat readiness. a loaded truck ordered to hold position can also choose cargo to unload beside its current square."
 
         Ambush ->
-            "keep a unit in place and choose the direction it watches in ambush. the highlighted firing area shows where it can intercept enemies during movement. ambush costs readiness supplies in addition to normal upkeep, and each shot spends more supplies. facing, terrain, health, and the opposing unit affect combat."
+            "keep a unit in place and choose the direction it watches in ambush. it can fire once this turn at an enemy in the highlighted area. ambush costs readiness supplies in addition to normal upkeep, and firing spends more supplies. facing, terrain, health, and the opposing unit affect combat."
 
         StandGround ->
             "keep infantry, a tank, or a field gun in place with combat readiness when attacked. it gains the same defensive readiness as an ambush, but does not fire or intercept enemies. this order costs normal supply upkeep plus readiness supplies."
 
         AttackMove ->
-            "send a unit along a route prepared to fight any enemy it encounters. choose the route first, then choose the final facing at its destination. on arrival, it can fire at a visible enemy one square ahead in that direction. the red arrow shows the chosen facing. combat will interrupt the route."
+            "choose a route, then a final facing shown by the red arrow. the unit stops on contact and fires at an enemy in front. it also fires when an enemy contests its next square, whoever wins. if it arrives unopposed, it fires at a visible enemy one square ahead. once stopped, it can fire again on each head-on collision while supplies last. the unit pays for readiness once and for each shot separately."
 
         IndirectFire ->
             "a devastating attack from a remote location. keep a field gun stationary and select any tile within its indirect range, including fog. this attack hits whoever occupies that tile, including allies."
