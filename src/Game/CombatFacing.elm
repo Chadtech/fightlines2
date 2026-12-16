@@ -21,11 +21,11 @@ selection =
         |> SS.with FacingApi.directions
 
 
-{-| A staircase starts diagonal on its first step. A single corner starts
-with a cardinal marker.
+{-| An attack in place starts with the chosen final facing. A staircase
+starts diagonally, and a single corner starts with a cardinal marker.
 -}
-openingDirections : List Coordinate -> List Direction
-openingDirections path =
+openingDirections : List Coordinate -> Direction -> List Direction
+openingDirections path finalFacing =
     case path of
         start :: first :: second :: third :: _ ->
             let
@@ -50,7 +50,10 @@ openingDirections path =
                 |> Maybe.map List.singleton
                 |> Maybe.withDefault []
 
-        _ ->
+        [ _ ] ->
+            [ finalFacing ]
+
+        [] ->
             []
 
 

@@ -189,7 +189,7 @@ dialog config help =
                 BuildingHpHelp ->
                     H.p
                         []
-                        [ H.text "each indirect-fire shell removes one hp or destroys a refinery outright. occupying infantry can destroy this building in one turn with sabotage. the condition shown in fog was last observed." ]
+                        [ H.text "each indirect-fire shell removes one hp. occupying infantry can destroy this building in one turn with sabotage. the condition shown in fog was last observed." ]
 
                 DepotStockHelp kind ->
                     H.p
@@ -412,12 +412,12 @@ in any engagement it finds itself in. trucks can carry supply crates, fuel drums
 
 supplyExplanation : String
 supplyExplanation =
-    "units use supplies for attacking and they also consume a small amount of supplies each turn. they consume more supplies per turn when engaged in an attacking move, compared to sitting idle or moving. some units, such as infantry, consume supplies by moving as well. at 0 supplies, units become exhausted and cannot fight. after two turns of exhaustion, units perish. units can replenish their supplies on or beside a supply depot or ground crate, or beside a friendly truck carrying crates."
+    "units spend 4 supplies per turn on upkeep. a friendly city gives units on its square 1 supply before upkeep, so resting there costs 3. combat costs extra. infantry and field guns also spend supplies to move. at 0 supplies, units become exhausted and cannot fight. they perish after two more turns at zero. resupply on or beside a supply depot or ground crate, or beside a friendly truck carrying crates."
 
 
 fuelExplanation : String
 fuelExplanation =
-    "tanks and trucks consume fuel by moving. when these units run out of fuel, they cannot move. vehicles can replenish fuel on or beside a fuel depot, ground drums, or a friendly refinery. friendly trucks carrying drums also refuel themselves and nearby friendly vehicles."
+    "tanks and trucks spend fuel to move. an empty tank can still attack in place with enough supplies. vehicles can replenish fuel on or beside a fuel depot, ground drums, or a friendly refinery. friendly trucks carrying drums also refuel themselves and nearby friendly vehicles."
 
 
 terrainDescription : Terrain -> String

@@ -3210,6 +3210,22 @@
     },
     {
       "position": {
+        "x": 5,
+        "y": 2
+      },
+      "kind": "Refinery",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 2
+      },
+      "kind": "Refinery",
+      "owner": "Player2"
+    },
+    {
+      "position": {
         "x": 24,
         "y": 2
       },
@@ -3265,6 +3281,22 @@
     },
     {
       "position": {
+        "x": 5,
+        "y": 4
+      },
+      "kind": "Refinery",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 4
+      },
+      "kind": "Refinery",
+      "owner": "Player2"
+    },
+    {
+      "position": {
         "x": 25,
         "y": 4
       },
@@ -3297,8 +3329,40 @@
     },
     {
       "position": {
+        "x": 5,
+        "y": 6
+      },
+      "kind": "Refinery",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 6
+      },
+      "kind": "Refinery",
+      "owner": "Player2"
+    },
+    {
+      "position": {
         "x": 25,
         "y": 6
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 5,
+        "y": 8
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 8
       },
       "kind": "City",
       "owner": "Player2"
@@ -3315,6 +3379,38 @@
       "position": {
         "x": 23,
         "y": 11
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 2,
+        "y": 13
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 7,
+        "y": 13
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 21,
+        "y": 13
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 26,
+        "y": 13
       },
       "kind": "City",
       "owner": "Player2"

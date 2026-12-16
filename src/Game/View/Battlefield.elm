@@ -29,6 +29,7 @@ module Game.View.Battlefield exposing
     , wheelScrolledDecoder
     )
 
+import Api.Enum.BuildingKind as BuildingKind
 import Api.Enum.Direction exposing (Direction)
 import Api.Enum.PlayerNumber exposing (PlayerNumber)
 import Api.Enum.ResourceKind as ResourceKind exposing (ResourceKind)
@@ -55,6 +56,7 @@ import Game.TurnPlayback as TurnPlayback
 import Game.Unit as Unit exposing (Unit)
 import Game.UnitId as UnitId exposing (UnitId)
 import Game.View.Ambush as Ambush
+import Game.View.BattlefieldBadge as BattlefieldBadge
 import Game.View.CombatEffects as CombatEffects
 import Game.View.CombatFacing as CombatFacingView
 import Game.View.DepotStock as DepotStock
@@ -170,6 +172,7 @@ type Msg
 inspection : OrdersView
 inspection =
     { saved = emptySavedOverlays
+    , readyFactories = []
     , interaction = Inspecting
     }
 
@@ -464,6 +467,26 @@ preventDefault msg =
     ( msg, True )
 
 
+{-| Reuse the board's facing and coverage markers for a deployment
+without a travel segment. The factory plan owns the submitted order.
+-}
+stationaryFactoryAttack : FactoryDeployment -> Maybe PlannedOrder
+stationaryFactoryAttack deployment =
+    case ( deployment.path, deployment.attackDirection ) of
+        ( [ position ], Just direction ) ->
+            Just
+                { unitId = deployment.unit.id
+                , action =
+                    PlannedOrder.AttackMove
+                        { move = Movement.start position
+                        , direction = direction
+                        }
+                }
+
+        _ ->
+            Nothing
+
+
 plannedStationaryFacing : List PlannedOrder -> Unit -> Maybe PlannedOrder.Rotation
 plannedStationaryFacing orders unit =
     case ListUtil.find (\order -> order.unitId == unit.id) orders of
@@ -474,6 +497,16 @@ plannedStationaryFacing orders unit =
 
                 PlannedOrder.StandGround facing ->
                     Just facing
+
+                PlannedOrder.AttackMove attack ->
+                    if PlannedOrder.isMoving order then
+                        Nothing
+
+                    else
+                        Just
+                            { position = attack.move.destination
+                            , direction = attack.direction
+                            }
 
                 _ ->
                     Nothing
@@ -847,7 +880,7 @@ freightUnloadMarker :
     -> ResourceKind
     -> Coordinate
     -> Svg Msg
-freightUnloadMarker passengerExitKeys stage kind destination =
+freightUnloadMarker raisedGlyphKeys stage kind destination =
     let
         markerAttribute : String
         markerAttribute =
@@ -901,7 +934,7 @@ freightUnloadMarker passengerExitKeys stage kind destination =
 
         glyphTransform : String
         glyphTransform =
-            if Set.member (Coordinate.key destination) passengerExitKeys then
+            if Set.member (Coordinate.key destination) raisedGlyphKeys then
                 "translate(8 2.4) scale(0.9)"
 
             else
@@ -957,8 +990,8 @@ plannedFreightUnloadMarker :
     Set Coordinate.Key
     -> FreightUnload
     -> Svg Msg
-plannedFreightUnloadMarker passengerExitKeys unload =
-    freightUnloadMarker passengerExitKeys
+plannedFreightUnloadMarker raisedGlyphKeys unload =
+    freightUnloadMarker raisedGlyphKeys
         (PlannedExit unload.origin)
         unload.kind
         unload.destination
@@ -968,7 +1001,7 @@ previewFreightUnloads :
     Set Coordinate.Key
     -> Interaction
     -> List (Svg Msg)
-previewFreightUnloads passengerExitKeys boardInteraction =
+previewFreightUnloads raisedGlyphKeys boardInteraction =
     case boardInteraction of
         ChoosingDestination { purpose, options } ->
             case purpose of
@@ -976,7 +1009,7 @@ previewFreightUnloads passengerExitKeys boardInteraction =
                     let
                         preview : Movement.Option -> Svg Msg
                         preview option =
-                            freightUnloadMarker passengerExitKeys
+                            freightUnloadMarker raisedGlyphKeys
                                 AvailableExit
                                 kind
                                 option.destination
@@ -1049,6 +1082,7 @@ type alias ReviewView =
 
 type alias OrdersView =
     { saved : SavedOverlays
+    , readyFactories : List Coordinate
     , interaction : Interaction
     }
 
@@ -1148,6 +1182,10 @@ toSvg args =
         paths =
             saved.orders
 
+        facingOrders : List PlannedOrder
+        facingOrders =
+            paths ++ List.filterMap stationaryFactoryAttack saved.factoryDeployments
+
         deployedUnits : List Unit
         deployedUnits =
             List.map .unit saved.factoryDeployments
@@ -1161,11 +1199,13 @@ toSvg args =
         unloads =
             saved.unloadRoutes
 
-        passengerExitKeys : Set Coordinate.Key
-        passengerExitKeys =
+        -- A passenger diamond or refinery counter needs room below the glyph.
+        raisedGlyphKeys : Set Coordinate.Key
+        raisedGlyphKeys =
             unloads
                 |> List.map (unloadRouteDestination >> Coordinate.key)
                 |> Set.fromList
+                |> Set.union refineryBadgeKeys
 
         plannedFreightExitKeys : Set Coordinate.Key
         plannedFreightExitKeys =
@@ -1196,38 +1236,114 @@ toSvg args =
                 (Set.member (Coordinate.key crate.position) visiblePositions)
                 crate
 
+        readyFactories : List Coordinate
+        readyFactories =
+            case args.presentation of
+                Viewing view ->
+                    view.readyFactories
+
+                _ ->
+                    []
+
+        factoryBadge : Coordinate -> Svg Msg
+        factoryBadge position =
+            at position
+                [ StyledSvg.toUnstyled BattlefieldBadge.factoryReady
+                ]
+
+        deploymentAvailable : Coordinate -> Bool
+        deploymentAvailable position =
+            List.member position readyFactories
+
+        refineryBadgeKey : Building -> Maybe Coordinate.Key
+        refineryBadgeKey building =
+            case ( building.kind, building.stock ) of
+                ( BuildingKind.Refinery, Just _ ) ->
+                    Just (Coordinate.key building.position)
+
+                _ ->
+                    Nothing
+
+        refineryBadgeKeys : Set Coordinate.Key
+        refineryBadgeKeys =
+            Set.fromList (List.filterMap refineryBadgeKey args.buildings)
+
+        badgeLayout : Coordinate -> BattlefieldBadge.Layout
+        badgeLayout position =
+            if deploymentAvailable position then
+                BattlefieldBadge.BesideFactoryBadge
+
+            else if Set.member (Coordinate.key position) refineryBadgeKeys then
+                BattlefieldBadge.BesideRefineryBadge
+
+            else
+                BattlefieldBadge.NoBuildingBadge
+
         depotView : Building -> Svg Msg
         depotView depot =
-            SvgLazy.lazy2 boardDepot (terrainFilter depot.position) depot
+            SvgLazy.lazy3 boardDepot
+                (terrainFilter depot.position)
+                (deploymentAvailable depot.position)
+                depot
+
+        -- Direction choices cover the map beneath the stock graphics.
+        stockInteraction : Coordinate -> List (Svg.Attribute Msg)
+        stockInteraction position =
+            case rotationPreview of
+                Just _ ->
+                    [ SA.pointerEvents "none"
+                    , Aria.svgRole Aria.Image
+                    ]
+
+                Nothing ->
+                    [ SA.class "fightlines-depot-stock-target"
+                    , HA.attribute "tabindex" "0"
+                    , Aria.svgRole Aria.Button
+                    , Ev.onMouseOver (MouseOverDepot position)
+                    , Ev.on "focus"
+                        (Decode.succeed (FocusedBoardTile position))
+                    , Ev.on "blur" (Decode.succeed TargetPreviewLeft)
+                    , onClickWithDetail (ClickedDepotStock position)
+                    , onMapActivationKeyDown
+                        { pressedEnter = PressedEnterOnDepotStock position
+                        , pressedSpace = PressedSpaceOnDepotStock position
+                        }
+                    ]
 
         depotStockView : Building -> Maybe (Svg Msg)
         depotStockView depot =
             let
                 stockView : Supply.Stock -> Svg Msg
                 stockView stock =
+                    let
+                        target : DepotStock.Bounds
+                        target =
+                            DepotStock.bounds depot.kind
+
+                        label : String
+                        label =
+                            DepotStock.label depot stock
+
+                        stockAttributes : List (Svg.Attribute Msg)
+                        stockAttributes =
+                            [ SA.x target.x
+                            , SA.y target.y
+                            , SA.width target.width
+                            , SA.height target.height
+                            , SA.fill "transparent"
+                            , Aria.svgLabel label
+                            ]
+
+                        interactionAttributes : List (Svg.Attribute Msg)
+                        interactionAttributes =
+                            stockInteraction depot.position
+                    in
                     at depot.position
-                        [ DepotStock.toSvg stock
+                        [ DepotStock.toSvg depot.kind stock
                             |> StyledSvg.toUnstyled
                         , Svg.rect
-                            [ SA.x "0.4"
-                            , SA.y "12.4"
-                            , SA.width "15.2"
-                            , SA.height "3.4"
-                            , SA.fill "transparent"
-                            , SA.class "fightlines-depot-stock-target"
-                            , HA.attribute "tabindex" "0"
-                            , Aria.svgRole Aria.Button
-                            , Aria.svgLabel (DepotStock.label depot stock)
-                            , Ev.onMouseOver (MouseOverDepot depot.position)
-                            , Ev.on "focus" (Decode.succeed (FocusedBoardTile depot.position))
-                            , Ev.on "blur" (Decode.succeed TargetPreviewLeft)
-                            , onClickWithDetail (ClickedDepotStock depot.position)
-                            , onMapActivationKeyDown
-                                { pressedEnter = PressedEnterOnDepotStock depot.position
-                                , pressedSpace = PressedSpaceOnDepotStock depot.position
-                                }
-                            ]
-                            [ Svg.title [] [ Svg.text (DepotStock.label depot stock) ]
+                            (stockAttributes ++ interactionAttributes)
+                            [ Svg.title [] [ Svg.text label ]
                             ]
                         ]
             in
@@ -1238,7 +1354,7 @@ toSvg args =
             let
                 savedFacing : Unit
                 savedFacing =
-                    plannedStationaryFacing paths unit
+                    plannedStationaryFacing facingOrders unit
                         |> Maybe.map (\facing -> Unit.faceDirection (Just facing.direction) unit)
                         |> Maybe.withDefault unit
             in
@@ -1327,7 +1443,9 @@ toSvg args =
                     let
                         directions : List Direction
                         directions =
-                            CombatFacing.openingDirections attack.move.path
+                            CombatFacing.openingDirections
+                                attack.move.path
+                                attack.direction
                     in
                     List.head attack.move.path
                         |> Maybe.map
@@ -1370,7 +1488,7 @@ toSvg args =
                             unit
 
                     Nothing ->
-                        case ListUtil.find (\order -> order.unitId == unit.id) paths of
+                        case ListUtil.find (\order -> order.unitId == unit.id) facingOrders of
                             Just order ->
                                 plannedFacingCue unit order.action
 
@@ -1398,7 +1516,7 @@ toSvg args =
             let
                 savedPosition : Maybe Coordinate
                 savedPosition =
-                    case plannedStationaryFacing paths unit of
+                    case plannedStationaryFacing facingOrders unit of
                         Just facing ->
                             Just facing.position
 
@@ -1539,7 +1657,7 @@ toSvg args =
                         [ SA.opacity (String.fromFloat (TurnPlayback.unitOpacity animation unit.id))
                         , SA.transform (unitTransform unit position)
                         ]
-                        [ SvgLazy.lazy7 boardUnit
+                        [ SvgLazy.lazy8 boardUnit
                             unit
                             (previewedUnit unit).spriteFacing
                             facingLabel
@@ -1547,6 +1665,7 @@ toSvg args =
                             passengerCount
                             (AnimationFrame.unitColumn args.frame unit.id)
                             armyStyle
+                            (badgeLayout position)
                         ]
             in
             Maybe.map atPosition (Unit.mapPosition unit)
@@ -1581,7 +1700,10 @@ toSvg args =
 
                 markerPoints : String
                 markerPoints =
-                    if emphasizeWithLargerDiamond then
+                    if Set.member (Coordinate.key destination) refineryBadgeKeys then
+                        "11.5,5 14.5,8 11.5,11 8.5,8"
+
+                    else if emphasizeWithLargerDiamond then
                         "8,3 13,8 8,13 3,8"
 
                     else
@@ -1662,7 +1784,8 @@ toSvg args =
 
         facingCoverage : List (Svg Msg)
         facingCoverage =
-            savedCoverage dimensions args.units paths ++ directionCoverage dimensions boardInteraction
+            savedCoverage dimensions args.units facingOrders
+                ++ directionCoverage dimensions boardInteraction
 
         targetPreview : List (Svg Msg)
         targetPreview =
@@ -1782,15 +1905,16 @@ toSvg args =
             , List.filterMap unitView unitsWithFacing
             , facingCoverage
             , [ unloadOverlay ]
-            , List.map (plannedFreightUnloadMarker passengerExitKeys) saved.freightUnloads
+            , List.map (plannedFreightUnloadMarker raisedGlyphKeys) saved.freightUnloads
             , List.map factoryDeploymentOverlay saved.factoryDeployments
-            , previewFreightUnloads passengerExitKeys boardInteraction
+            , previewFreightUnloads raisedGlyphKeys boardInteraction
             , [ shotOverlay ]
             , [ recordedOrders ]
             , selection
             , rotationOverlay
             , facingOverlay
             , List.filterMap depotStockView args.buildings
+            , List.map factoryBadge readyFactories
             , [ indirectFireOverlay ]
             , targetPreview
             , [ collisionOverlay ]
@@ -1898,8 +2022,17 @@ buildingHtmlId position =
     "building-" ++ tileHtmlId position
 
 
-boardDepot : String -> Building -> Svg Msg
-boardDepot filter depot =
+boardDepot : String -> Bool -> Building -> Svg Msg
+boardDepot filter deploymentAvailable depot =
+    let
+        label : String
+        label =
+            if deploymentAvailable then
+                Building.label depot ++ ", deployment available"
+
+            else
+                Building.label depot
+    in
     at depot.position
         [ Svg.image
             [ SA.width "16"
@@ -1917,7 +2050,7 @@ boardDepot filter depot =
             , SA.fill "transparent"
             , HA.attribute "tabindex" "0"
             , Aria.svgRole Aria.Button
-            , Aria.svgLabel (Building.label depot)
+            , Aria.svgLabel label
             , Ev.onMouseOver (MouseOverDepot depot.position)
             , Ev.on "focus" (Decode.succeed (FocusedBoardTile depot.position))
             , Ev.on "blur" (Decode.succeed TargetPreviewLeft)
@@ -1929,7 +2062,7 @@ boardDepot filter depot =
             ]
             [ Svg.title
                 []
-                [ Svg.text (Building.label depot)
+                [ Svg.text label
                 ]
             ]
         ]
@@ -1967,8 +2100,9 @@ boardUnit :
     -> Int
     -> Int
     -> Maybe ArmyStyle
+    -> BattlefieldBadge.Layout
     -> Svg Msg
-boardUnit unit facing combatFacingLabel ordered passengerCount column armyStyle =
+boardUnit unit facing combatFacingLabel ordered passengerCount column armyStyle layout =
     let
         freightCount : Int
         freightCount =
@@ -2039,9 +2173,9 @@ boardUnit unit facing combatFacingLabel ordered passengerCount column armyStyle 
                     ]
                 , UnitCargo.toSvg passengerCount
                     |> StyledSvg.toUnstyled
-                , UnitCargo.freightToSvg freight
+                , UnitCargo.freightToSvg layout passengerCount freight
                     |> StyledSvg.toUnstyled
-                , UnitWarnings.toSvg unit
+                , UnitWarnings.toSvg layout unit
                     |> StyledSvg.toUnstyled
                 ]
 

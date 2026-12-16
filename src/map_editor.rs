@@ -649,6 +649,7 @@ mod tests {
             "buildings": [
                 {"position": {"x": 0, "y": 0}, "kind": "FACTORY", "owner": "PLAYER1"},
                 {"position": {"x": 1, "y": 0}, "kind": "FACTORY", "owner": "PLAYER2"},
+                {"position": {"x": 0, "y": 1}, "kind": "CITY", "owner": "PLAYER1"},
                 {"position": {"x": 1, "y": 1}, "kind": "CITY", "owner": "PLAYER2"}
             ],
             "units": []

@@ -9,10 +9,6 @@ use crate::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::iter;
 
-fn owns_city(building: &Building, player: PlayerNumber) -> bool {
-    building.kind == BuildingKind::City && building.owner == Some(player)
-}
-
 fn building_condition_visible(
     building: &Building,
     player: PlayerNumber,
@@ -102,10 +98,15 @@ impl PlayerObservation {
         }
     }
 
-    pub fn apply_building_memory(&self, buildings: &mut [Building]) {
+    pub fn apply_building_memory(
+        &self,
+        buildings: &mut [Building],
+        player: PlayerNumber,
+        visible: &BTreeSet<Coordinate>,
+    ) {
         for building in buildings
             .iter_mut()
-            .filter(|building| !building.stock_visible)
+            .filter(|building| !building_condition_visible(building, player, visible))
         {
             if let Some(damage) = self.building_damage.get(&building.position) {
                 building.damage = *damage;
@@ -183,16 +184,22 @@ pub fn visible_tiles(scenario: &Scenario, player_number: PlayerNumber) -> BTreeS
     {
         visible.extend(terrain_sight(&scenario.map, origin, unit.kind()));
     }
-    for city in scenario
+    for building in scenario
         .buildings
         .iter()
-        .filter(|building| owns_city(building, player_number) && !building.is_destroyed())
+        .filter(|building| building.owner == Some(player_number) && !building.is_destroyed())
     {
-        visible.extend(terrain_sight(
-            &scenario.map,
-            city.position,
-            UnitKind::Infantry,
-        ));
+        match building.kind {
+            BuildingKind::City => visible.extend(terrain_sight(
+                &scenario.map,
+                building.position,
+                UnitKind::Infantry,
+            )),
+            BuildingKind::Factory | BuildingKind::Refinery => {
+                visible.insert(building.position);
+            }
+            BuildingKind::Supply | BuildingKind::Fuel | BuildingKind::Fortress => {}
+        }
     }
     // Revealed positions contribute only their occupied tile.
     visible.extend(
@@ -283,7 +290,6 @@ pub fn observed_scenario(
 ) -> Scenario {
     let mut observed = scenario.clone();
     observed.conceal_opponent_purse(player_number);
-    observed.conceal_opponent_fuel_reserve(player_number);
     observed.conceal_opponent_factory_inventory(player_number);
     observed.units.retain(|unit| {
         unit.player_number() == player_number || unit_observable(&scenario.map, visible, unit)
@@ -291,12 +297,23 @@ pub fn observed_scenario(
     for unit in &mut observed.units {
         if unit.player_number() != player_number {
             unit.conceal_resources();
+        } else if unit.kind() == UnitKind::FieldGun {
+            // The defender sees a damaging gun. Its owner cannot use that
+            // reveal as confirmation that a shell landed on a hidden target.
+            unit.finish_position_reveal(false);
         }
     }
     for building in &mut observed.buildings {
-        building.stock_visible = building_condition_visible(building, player_number, visible);
-        if !building.stock_visible {
+        let condition_visible = building_condition_visible(building, player_number, visible);
+        if !condition_visible {
             building.damage = 0;
+        }
+        // Seeing an opposing refinery reveals its condition, never its private fuel.
+        let private_fuel =
+            building.kind == BuildingKind::Refinery && building.owner != Some(player_number);
+        building.stock_visible = condition_visible && !private_fuel;
+        if private_fuel {
+            building.stock.current = 0;
         }
     }
     observed
@@ -515,12 +532,21 @@ fn observed_frames(
                 indirect_impacts: frame
                     .indirect_impacts
                     .iter()
-                    .filter(|impact| {
-                        impact.player_number == player_number || known_endpoint(impact.destination)
-                    })
-                    .map(|impact| {
+                    .filter_map(|impact| {
+                        // Owners know damage to their buildings even when the tile
+                        // and any unit occupying it are outside their sight.
+                        let own_building = impact
+                            .building
+                            .as_ref()
+                            .is_some_and(|building| building.owner == Some(player_number));
+                        if impact.player_number != player_number
+                            && !own_building
+                            && !known_endpoint(impact.destination)
+                        {
+                            return None;
+                        }
                         let mut projected = impact.clone();
-                        if !visible.contains(&impact.destination) {
+                        if !own_building && !visible.contains(&impact.destination) {
                             projected.building = None;
                         }
                         // Known target health survives concealed-gun filtering.
@@ -545,7 +571,7 @@ fn observed_frames(
                                     .any(|unit| unit.unit_id() == attacker.unit.unit_id())
                             })
                             .cloned();
-                        projected
+                        Some(projected)
                     })
                     .collect(),
                 buildings: observed.buildings,
@@ -700,9 +726,25 @@ mod tests {
         board.buildings = vec![city];
         assert_eq!(visible_tiles(&board, player), infantry_sight);
         assert!(visible_tiles(&board, player.opponent()).is_empty());
+        Ok(())
+    }
 
-        board.buildings = vec![Building::new(BuildingKind::Factory, position, Some(player))];
-        assert!(visible_tiles(&board, player).is_empty());
+    #[test]
+    fn surviving_factories_and_refineries_see_only_their_own_square() -> TestResult<()> {
+        let owner = PlayerNumber::Player1;
+        let hill = Coordinate::new(1, 1);
+        let mut board = scenario(UnitKind::Infantry, "...\n.%.\n...")?;
+        board.units.clear();
+        for kind in [BuildingKind::Factory, BuildingKind::Refinery] {
+            let mut building = Building::new(kind, hill, Some(owner));
+            building.take_structural_hit();
+            board.buildings = vec![building];
+            assert_eq!(visible_tiles(&board, owner), BTreeSet::from([hill]));
+            assert!(visible_tiles(&board, owner.opponent()).is_empty());
+
+            board.buildings.first_mut().fixture()?.sabotage();
+            assert!(visible_tiles(&board, owner).is_empty());
+        }
         Ok(())
     }
 
@@ -742,7 +784,7 @@ mod tests {
 
         let visible = visible_tiles(&board, player);
         let mut snapshot = observed_scenario(&board, player, &visible);
-        observation.apply_building_memory(&mut snapshot.buildings);
+        observation.apply_building_memory(&mut snapshot.buildings, player, &visible);
         assert_eq!(snapshot.units.len(), 1);
         assert!(snapshot.buildings.first().fixture()?.is_destroyed());
         Ok(())
@@ -859,7 +901,7 @@ mod tests {
         assert!(!frame.buildings.first().fixture()?.stock_visible);
         let visible = visible_tiles(&board, PlayerNumber::Player1);
         let mut snapshot = observed_scenario(&board, PlayerNumber::Player1, &visible);
-        observation.apply_building_memory(&mut snapshot.buildings);
+        observation.apply_building_memory(&mut snapshot.buildings, PlayerNumber::Player1, &visible);
         assert!(snapshot.buildings.first().fixture()?.is_destroyed());
         assert_eq!(snapshot.buildings.first().fixture()?.owner, owner);
         Ok(())
@@ -1064,6 +1106,18 @@ mod tests {
         let mut board = Scenario::combined_arms_fixture().fixture()?;
         board.map = Map::from_ascii(".....").fixture()?;
         let unit_count = board.units.len();
+        board.buildings = vec![
+            Building::new(
+                BuildingKind::Refinery,
+                Coordinate::new(1, 0),
+                Some(PlayerNumber::Player1),
+            ),
+            Building::new(
+                BuildingKind::Refinery,
+                Coordinate::new(2, 0),
+                Some(PlayerNumber::Player2),
+            ),
+        ];
         for unit in &mut board.units {
             if unit.kind() == UnitKind::Truck {
                 unit.supply_cargo
@@ -1108,7 +1162,7 @@ mod tests {
                 juniper::EmptySubscription::<()>::new(),
             );
             let (data, errors) = juniper::execute_sync(
-                "{ scenario { units { playerNumber kind resources { hitPoints { current maximum } supplies { current maximum upkeepPerTurn movementPerTile } fuel { current maximum } supplyCargo { kind current maximum } } } } resolution { frames { units { playerNumber kind resources { hitPoints { current } supplies { current } fuel { current } supplyCargo { kind current maximum } } } } } }",
+                "{ scenario { buildings { owner stock { current maximum } } units { playerNumber kind resources { hitPoints { current maximum } supplies { current maximum upkeepPerTurn movementPerTile } fuel { current maximum } supplyCargo { kind current maximum } } } } resolution { frames { buildings { owner stock { current maximum } } units { playerNumber kind resources { hitPoints { current } supplies { current } fuel { current } supplyCargo { kind current maximum } } } } } }",
                 None,
                 &schema,
                 &juniper::Variables::new(),
@@ -1116,17 +1170,23 @@ mod tests {
             )?;
             assert!(errors.is_empty());
             let json = serde_json::to_value(data)?;
-            for units in [
-                json["scenario"]["units"].as_array().fixture()?,
-                json["resolution"]["frames"][0]["units"]
-                    .as_array()
-                    .fixture()?,
-            ] {
+            let own_player_number = match player_number {
+                PlayerNumber::Player1 => "PLAYER1",
+                PlayerNumber::Player2 => "PLAYER2",
+            };
+            for snapshot in [&json["scenario"], &json["resolution"]["frames"][0]] {
+                let buildings = snapshot["buildings"].as_array().fixture()?;
+                assert_eq!(buildings.len(), 2);
+                for refinery in buildings {
+                    if refinery["owner"] == own_player_number {
+                        assert_eq!(refinery["stock"]["current"], 256);
+                        assert_eq!(refinery["stock"]["maximum"], 4096);
+                    } else {
+                        assert!(refinery["stock"].is_null());
+                    }
+                }
+                let units = snapshot["units"].as_array().fixture()?;
                 assert_eq!(units.len(), unit_count);
-                let own_player_number = match player_number {
-                    PlayerNumber::Player1 => "PLAYER1",
-                    PlayerNumber::Player2 => "PLAYER2",
-                };
                 for unit in units {
                     let resources = &unit["resources"];
                     let own_unit = unit["playerNumber"] == own_player_number;

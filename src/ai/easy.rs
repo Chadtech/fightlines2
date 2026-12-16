@@ -1,16 +1,15 @@
 //! Standard opponent.
 use super::{
     ForecastTurn, RouteSearch, StrategicGoal, advancing_orders, coordinate_input, defensive_orders,
-    distance, hold, logistics, neighbors, non_supply_target, resource_target,
+    distance, hold, logistics, memory::GunReveals, neighbors, non_supply_target, resource_target,
 };
 use crate::{
     combat,
     map::{Coordinate, Terrain},
     player_number::PlayerNumber,
     scenario::{Direction, Entrenchment, Scenario, Unit, UnitId, UnitKind},
-    supplies::ResourceStock,
     turns::UnitOrderInput,
-    visibility,
+    visibility::{self, PlayerObservation},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -28,32 +27,36 @@ fn strategic_goal(scenario: &Scenario, unit: &Unit) -> Result<StrategicGoal, &'s
     StrategicGoal::new(scenario, unit, target, desired_distance)
 }
 
+#[cfg(test)]
 pub(crate) fn plan(
     scenario: &Scenario,
     player: PlayerNumber,
     turn: i32,
     collision_seed: u64,
 ) -> Result<Vec<UnitOrderInput>, &'static str> {
+    let observation = PlayerObservation::new(scenario, player);
+    plan_with_observation(scenario, player, turn, collision_seed, &observation)
+}
+
+pub(crate) fn plan_with_observation(
+    scenario: &Scenario,
+    player: PlayerNumber,
+    turn: i32,
+    collision_seed: u64,
+    observation: &PlayerObservation,
+) -> Result<Vec<UnitOrderInput>, &'static str> {
     let forecast_turn = ForecastTurn {
         number: turn,
         collision_seed,
     };
     let visible = visibility::visible_tiles(scenario, player);
-    let mut observed = visibility::observed_scenario(scenario, player, &visible);
-    // Projection hides gauges in GraphQL but retains their underlying values.
-    // Replace them before any search, including combat and replenishment.
-    for unit in &mut observed.units {
-        if unit.player_number() != player {
-            unit.assume_full_resources();
-        }
-    }
-    for depot in &mut observed.buildings {
-        if !depot.stock_visible
-            && let Some(kind) = depot.kind.resource_kind()
-        {
-            depot.stock = ResourceStock::depot(kind);
-        }
-    }
+    let gun_reveals = observation
+        .last_resolution
+        .as_ref()
+        .map_or_else(GunReveals::default, |projected| {
+            GunReveals::from_projection(player, projected)
+        });
+    let observed = forecast_turn.planning_board(scenario, player, &visible, &gun_reveals);
     let own: Vec<_> = observed
         .units
         .iter()

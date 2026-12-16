@@ -195,7 +195,10 @@ async function main() {
   assert.notEqual(mixer.voices.at(-1).buffer, receivedBuffer, 'sending uses a distinct recording');
   await mixer.audio.handleEvent({ play: 'chatSent' });
   assert.equal(mixer.voices.length, beforeSend + 1, 'rapid duplicate send cues are coalesced');
-  for (const play of ['lobbyPlayerJoined', 'lobbyPlayerLeft', 'matchMakingReady']) {
+  for (const play of [
+    'invalid', 'factoryPurchase', 'factoryDeploy',
+    'lobbyPlayerJoined', 'lobbyPlayerLeft', 'matchMakingReady',
+  ]) {
     const beforeCue = mixer.voices.length;
     await mixer.audio.handleEvent({ play });
     assert.equal(mixer.voices.length, beforeCue + 1, `${play} starts a voice`);
@@ -255,10 +258,13 @@ async function main() {
   await timedOutResume.audio.handleEvent(moving);
   assert.equal(timedOutResume.voices.length, 1, 'the next movement snapshot starts after audio recovers');
 
-  assert.deepEqual(app.requests, [
+  const preloadedFiles = [
     'audio/ui-affirm-switch-v1.ogg',
     'audio/ui-cancel-switch-v1.ogg',
     'audio/ui-confirm-switch-v1.ogg',
+    'audio/ui-invalid-buzzer-v1.ogg',
+    'audio/factory-purchase-v1.ogg',
+    'audio/factory-deploy-v1.ogg',
     'audio/chat-received-radio-v1.ogg',
     'audio/chat-sent-radio-v1.ogg',
     'audio/lobby-player-joined-pager-v1.ogg',
@@ -285,8 +291,13 @@ async function main() {
     'audio/movement/tank-monosfera-6s.ogg',
     'audio/movement/infantry-stib-2x.ogg',
     'audio/combat/infantry-fire-heavy-v1.ogg',
-  ]);
-  assert.equal(app.contexts[0].decodes, 29);
+  ];
+  assert.deepEqual(app.requests, preloadedFiles);
+  for (const file of preloadedFiles) {
+    const bytes = readFileSync(join('public', file));
+    assert.equal(bytes.subarray(0, 4).toString(), 'OggS', `${file} is packaged as Ogg`);
+  }
+  assert.equal(app.contexts[0].decodes, preloadedFiles.length);
 
   const stalledAudio = boot({ firstLoadHangs: true });
   await stalledAudio.gesture();
@@ -302,7 +313,7 @@ async function main() {
   }
   assert.equal(app.voices.length, 5);
   assert.equal(app.voices[0].stopped, true, 'voice limit replaces the oldest voice');
-  assert.equal(app.contexts[0].decodes, 29, 'decoded buffers are reused');
+  assert.equal(app.contexts[0].decodes, preloadedFiles.length, 'decoded buffers are reused');
   app.voices[1].finish();
   assert.equal(app.voices[1].disconnected, true);
   app.audio.setVolume(0);
@@ -324,11 +335,17 @@ async function main() {
 
   const cues = boot();
   await cues.gesture();
-  for (const name of ['affirm', 'cancel', 'confirm', 'chatReceived']) {
-    await cues.audio.handleEvent({ play: name });
+  const distinctCues = [
+    'affirm', 'cancel', 'confirm', 'chatReceived', 'invalid',
+    'factoryPurchase', 'factoryDeploy',
+  ];
+  for (const play of distinctCues) {
+    await cues.audio.handleEvent({ play });
   }
-  assert.equal(cues.voices.length, 4, 'distinct cues do not suppress one another');
-  assert.equal(new Set(cues.voices.map(voice => voice.buffer)).size, 4, 'each cue uses its own recording');
+  assert.equal(cues.voices.length, distinctCues.length, 'distinct cues do not suppress one another');
+  assert.equal(new Set(cues.voices.map(voice => voice.buffer)).size, distinctCues.length, 'each cue has its own buffer');
+  await cues.audio.handleEvent({ play: 'invalid' });
+  assert.equal(cues.voices.length, distinctCues.length, 'rapid duplicate invalid cues produce one buzz');
   assert.equal(cues.warnings.length, 0);
 
   const muted = boot();
@@ -336,6 +353,9 @@ async function main() {
   await muted.gesture();
   assert.equal(muted.contexts[0].master.gain.value, 0, 'muting before the first gesture starts silent');
   await muted.audio.handleEvent({ play: 'confirm' });
+  await muted.audio.handleEvent({ play: 'invalid' });
+  await muted.audio.handleEvent({ play: 'factoryPurchase' });
+  await muted.audio.handleEvent({ play: 'factoryDeploy' });
   await muted.audio.handleEvent({ play: 'chatReceived' });
   await muted.audio.handleEvent({ play: 'chatSent' });
   await muted.audio.handleEvent({ play: 'lobbyPlayerJoined' });
@@ -420,7 +440,7 @@ async function main() {
   await ambience.audio.handleEvent({ ambience: [plains] });
   assert.equal(ambience.contexts.length, 0, 'ambience cannot unlock the context');
   await ambience.gesture();
-  assert.equal(ambience.requests.length, 29, 'ambience loads only when the theater needs it');
+  assert.equal(ambience.requests.length, preloadedFiles.length, 'ambience loads only when the theater needs it');
   await ambience.audio.handleEvent({ ambience: [plains, forest] });
   assert.equal(ambience.voices.length, 2);
   assert.ok(ambience.voices.every(voice => voice.loop && voice.started));

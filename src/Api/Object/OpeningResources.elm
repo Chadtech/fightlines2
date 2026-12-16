@@ -27,13 +27,3 @@ purse =
 cashIncomeEstimate : SelectionSet (Maybe Int) Api.Object.OpeningResources
 cashIncomeEstimate =
     Object.selectionForField "(Maybe Int)" "cashIncomeEstimate" [] (Decode.int |> Decode.nullable)
-
-
-fuelReserve : SelectionSet (Maybe Int) Api.Object.OpeningResources
-fuelReserve =
-    Object.selectionForField "(Maybe Int)" "fuelReserve" [] (Decode.int |> Decode.nullable)
-
-
-refineryIncomeEstimate : SelectionSet (Maybe Int) Api.Object.OpeningResources
-refineryIncomeEstimate =
-    Object.selectionForField "(Maybe Int)" "refineryIncomeEstimate" [] (Decode.int |> Decode.nullable)

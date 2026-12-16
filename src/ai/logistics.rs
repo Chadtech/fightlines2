@@ -1,4 +1,4 @@
-//! Shared freight and fuel-reserve planning on the already projected board.
+//! Freight and refueling plans on the already projected board.
 //! Ordinary settlement performs transfers from trucks and ground freight.
 use super::{affordable_path, coordinate_input, distance, hold, transport};
 use crate::{
@@ -280,7 +280,7 @@ fn refinery_targets(
     player: PlayerNumber,
 ) -> impl Iterator<Item = Destination> {
     scenario.buildings.iter().filter_map(move |building| {
-        supplies::refinery_fuel_available(scenario, building, player)
+        supplies::refinery_fuel_available(building, player)
             .filter(|stock| *stock > 0)
             .map(|_| Destination {
                 position: building.position,
@@ -410,16 +410,7 @@ fn freight_plan(
     } else {
         pickup_targets(scenario, resource)
     };
-    let available_fuel = if !carrying && resource == ResourceKind::Fuel {
-        let reserved: i32 = orders.iter().filter_map(|order| order.refinery_fuel).sum();
-        scenario
-            .fuel_reserve(truck.player_number())
-            .map(|balance| balance - reserved)
-            .filter(|available| *available > 0)
-    } else {
-        None
-    };
-    if available_fuel.is_some() {
+    if !carrying && resource == ResourceKind::Fuel {
         targets.extend(refinery_targets(scenario, truck.player_number()));
     }
     let blocked = blocked_tiles(scenario, truck, orders)?;
@@ -476,9 +467,10 @@ fn freight_plan(
         }
         if room > 0 && order.pickup_ground_freight.is_none() {
             let capacity = supplies::rules().cargo_capacity(resource);
-            if let Some(available) = available_fuel
-                && supplies::refinery_fuel_at(scenario, destination, truck.player_number())
-                    .is_some()
+            if resource == ResourceKind::Fuel
+                && let Some(available) =
+                    supplies::refinery_fuel_at(scenario, destination, truck.player_number())
+                && available > 0
             {
                 order.refinery_fuel = Some(available.min(room as i32 * capacity));
             }
@@ -547,26 +539,34 @@ fn provisions_plan(
     }))
 }
 
-fn fuel_sources(
+pub(super) fn stationary_fuel_sources(
     scenario: &Scenario,
-    vehicle: &Unit,
-    orders: &[UnitOrderInput],
-) -> Result<Vec<Destination>, &'static str> {
-    let player = vehicle.player_number();
+    player: PlayerNumber,
+) -> Vec<Destination> {
     let mut sources = pickup_targets(scenario, ResourceKind::Fuel);
     for source in &mut sources {
         source.range = 1;
     }
     // Refineries produce before automatic refueling, so even an empty
-    // opening reserve can supply vehicles. Drum loading happens earlier.
+    // refinery can supply vehicles. Drum loading happens earlier.
     for building in &scenario.buildings {
-        if supplies::refinery_fuel_available(scenario, building, player).is_some() {
+        if supplies::refinery_fuel_available(building, player).is_some() {
             sources.push(Destination {
                 position: building.position,
                 range: 1,
             });
         }
     }
+    sources
+}
+
+fn fuel_sources(
+    scenario: &Scenario,
+    vehicle: &Unit,
+    orders: &[UnitOrderInput],
+) -> Result<Vec<Destination>, &'static str> {
+    let player = vehicle.player_number();
+    let mut sources = stationary_fuel_sources(scenario, player);
     for truck in scenario.units.iter().filter(|unit| {
         unit.player_number() == player
             && unit.kind() == UnitKind::Truck
@@ -950,13 +950,8 @@ mod tests {
             ]
         }"#).fixture()?.scenario().fixture()?;
         let player = PlayerNumber::Player1;
-        scenario
-            .buildings
-            .first_mut()
-            .fixture()?
-            .take_structural_hit();
-        let reserve = scenario.fuel_reserve(player).fixture()?;
-        scenario.debit_fuel_reserve(player, reserve)?;
+        scenario.buildings.first_mut().fixture()?.sabotage();
+        scenario.buildings.get_mut(1).fixture()?.stock.current = 0;
 
         // Both can just reach the friendly refinery's neighbors. The truck
         // would otherwise spend its last fuel heading for the supply depot.
@@ -970,8 +965,8 @@ mod tests {
         let truck = scenario.units.get(1).fixture()?;
         assert_eq!(tank.board_position(), Some(Coordinate::new(2, 1)));
         assert_eq!(truck.board_position(), Some(Coordinate::new(1, 2)));
-        assert_eq!(tank.fuel().fixture()?.current, 128);
-        assert_eq!(truck.fuel().fixture()?.current, 128);
+        assert_eq!(tank.fuel().fixture()?.current, 64);
+        assert_eq!(truck.fuel().fixture()?.current, 64);
         Ok(())
     }
 
@@ -1003,15 +998,15 @@ mod tests {
             .fixture()?;
         let drum = truck.supply_cargo.first().fixture()?;
         assert_eq!(drum.kind, ResourceKind::Fuel);
-        assert!(drum.current > 0 && drum.current <= 512);
-        assert_eq!(scenario.fuel_reserve(player), Some(256));
-        assert_eq!(scenario.fuel_reserve(player.opponent()), Some(768));
+        assert!(drum.current > 0 && drum.current <= 256);
+        assert_eq!(scenario.buildings.first().fixture()?.stock.current, 128);
+        assert_eq!(scenario.buildings.get(1).fixture()?.stock.current, 384);
         Ok(())
     }
 
     #[test]
-    fn trucks_plan_against_one_refinery_reserve() -> TestResult {
-        let scenario = MapDefinition::parse(r#"{
+    fn trucks_reserve_only_the_stock_at_their_own_destinations() -> TestResult {
+        let mut scenario = MapDefinition::parse(r#"{
             "width": 12, "height": 5, "theme": "GreenForest", "features": [],
             "depots": [
                 {"position": {"x": 1, "y": 1}, "kind": "Refinery", "owner": "Player1"},
@@ -1026,19 +1021,15 @@ mod tests {
             ]
         }"#).fixture()?.scenario().fixture()?;
         let player = PlayerNumber::Player1;
+        scenario.buildings.get_mut(1).fixture()?.stock.current = 41;
         let orders = easy::plan(&scenario, player, 1, 0)?;
-        let loads: Vec<_> = orders
-            .iter()
-            .filter_map(|order| order.refinery_fuel)
-            .collect();
-        assert_eq!(loads, [1024]);
-        assert_eq!(
-            orders
-                .iter()
-                .filter_map(|order| order.load_crates)
-                .sum::<i32>(),
-            1
-        );
+        let first = orders.iter().find(|order| order.unit_id == "2").fixture()?;
+        let second = orders.iter().find(|order| order.unit_id == "4").fixture()?;
+        assert_eq!(first.refinery_fuel, Some(256));
+        assert_eq!(second.refinery_fuel, Some(41));
+        assert_eq!(first.load_crates, Some(1));
+        assert_eq!(second.load_crates, Some(1));
+        Turns::default().submit(&mut scenario, player, 1, orders)?;
         Ok(())
     }
 

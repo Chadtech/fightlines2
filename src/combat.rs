@@ -51,7 +51,7 @@ pub fn rules(kind: UnitKind) -> CombatRules {
             UnitKind::Infantry | UnitKind::Tank | UnitKind::Truck => AmbushShape::Line,
         },
         damage,
-        dig_in_cost: if kind == UnitKind::Infantry { 16 } else { 0 },
+        dig_in_cost: if kind == UnitKind::Infantry { 4 } else { 0 },
         readiness_cost: match kind {
             UnitKind::Infantry => 4,
             UnitKind::Tank | UnitKind::FieldGun | UnitKind::Truck => 8,
@@ -187,6 +187,15 @@ pub struct Shot {
     pub target: Unit,
     pub attacker_health: CombatHealth,
     pub target_health: CombatHealth,
+}
+
+impl Shot {
+    pub(crate) fn revealed_attacker(&self) -> Option<&Unit> {
+        let health = self.target_health;
+        let enemy = self.attacker.player_number() != self.target.player_number();
+        let damaged_enemy = enemy && health.after.current() < health.before.current();
+        (self.kind != CombatKind::IndirectFire || damaged_enemy).then_some(&self.attacker)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, GraphQLEnum, Serialize, Deserialize)]
@@ -453,6 +462,14 @@ pub struct IndirectImpact {
     pub player_number: PlayerNumber,
     pub destination: Coordinate,
     pub target: Option<IndirectFireTarget>,
+}
+
+impl IndirectImpact {
+    pub(crate) fn gun_revealed_by_building_hit(&self) -> Option<&Unit> {
+        let building = self.building.as_ref()?;
+        let attacker = self.attacker.as_ref()?;
+        (building.owner == Some(self.player_number.opponent())).then_some(&attacker.unit)
+    }
 }
 
 #[graphql_object]
@@ -836,10 +853,8 @@ impl Combat {
         } else {
             1.0 - 0.3 * self.bearing(shooter, target).exposure
         };
-        let cover = match target
-            .board_position()
-            .and_then(|position| board.map.tile_at(position))
-        {
+        let target_position = target.board_position();
+        let terrain_cover = match target_position.and_then(|tile| board.map.tile_at(tile)) {
             Some(Terrain::Hills | Terrain::Forest) => 0.85,
             Some(
                 Terrain::Plain
@@ -861,10 +876,16 @@ impl Combat {
         } else {
             1.0
         };
-        let fortified = board.buildings.iter().any(|building| {
-            building.kind == BuildingKind::Fortress
-                && !building.is_destroyed()
-                && Some(building.position) == target.board_position()
+        let occupied_building = board
+            .buildings
+            .iter()
+            .find(|building| Some(building.position) == target_position);
+        // City cover reduces raw damage, while fortress protection applies after the cap.
+        let in_friendly_city = occupied_building
+            .is_some_and(|building| building.is_friendly_city(target.player_number()));
+        let city_cover = if in_friendly_city { 0.75 } else { 1.0 };
+        let fortified = occupied_building.is_some_and(|building| {
+            building.kind == BuildingKind::Fortress && !building.is_destroyed()
         });
         let fortification = if fortified { 0.25 } else { 1.0 };
         DamageFactors {
@@ -874,7 +895,7 @@ impl Combat {
             readiness,
             defender_facing: facing,
             attacker_aim: aim,
-            cover,
+            cover: terrain_cover * city_cover,
             ambush,
             entrenchment,
             fortification,
@@ -1007,16 +1028,12 @@ impl Combat {
         }
         let shots = theater_shots(board, engagements);
         let losses = unit_loss::combat(&shots, &board.units);
-        // Use the same killing shot that receives credit for the loss.
+        // Each damaging shell reveals its gun, even when several share a target.
         self.firing_reveals.extend(
             shots
                 .iter()
-                .filter(|shot| {
-                    let lethal_enemy_hit = shot.target_health.is_lethal()
-                        && shot.attacker.player_number() != shot.target.player_number();
-                    shot.kind != CombatKind::IndirectFire || lethal_enemy_hit
-                })
-                .map(|shot| shot.attacker.unit_id()),
+                .filter_map(Shot::revealed_attacker)
+                .map(Unit::unit_id),
         );
         let mut damage = BTreeMap::<UnitId, i32>::new();
         for engagement in engagements {
@@ -1296,20 +1313,14 @@ impl Combat {
                 && let Some(reply) = self
                     .attack_move_engagement(board, AttackContact::frontal(mover, ambush.shooter))
             {
-                stopped.extend([mover, ambush.shooter]);
                 attacking.insert(mover);
                 opening.push(reply);
             }
             opening.push(ambush.clone());
         }
         opening.sort_by_key(|engagement| (engagement.shooter, engagement.target));
-        for engagement in &opening {
-            let continues_attack_move = engagement.shot.kind == CombatKind::Ambush
-                && self.attack_moves.contains_key(&engagement.target);
-            if !continues_attack_move {
-                stopped.insert(engagement.target);
-            }
-        }
+        // Choose all simultaneous replies before an ambush ends the target's route.
+        stopped.extend(opening.iter().map(|engagement| engagement.target));
         self.volley(board, &opening, frames);
         stopped.extend(
             board
@@ -1407,6 +1418,9 @@ impl Combat {
                     before,
                     after: building.hit_points(),
                 });
+                if let Some(gun) = impact.gun_revealed_by_building_hit() {
+                    self.firing_reveals.insert(gun.unit_id());
+                }
             }
         }
         for launch in &misses {
@@ -1630,6 +1644,79 @@ mod tests {
                 assert_eq!(tank_hit.damage, 16);
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn friendly_city_cover_reduces_attack_move_damage_before_the_cap() -> TestResult<()> {
+        let position = Coordinate::new(4, 3);
+        for (attacker, defender, expected) in [
+            (UnitKind::Infantry, UnitKind::Infantry, 5),
+            (UnitKind::Tank, UnitKind::Tank, 6),
+            (UnitKind::Tank, UnitKind::Infantry, 15),
+            (UnitKind::Infantry, UnitKind::FieldGun, 16),
+            (UnitKind::Infantry, UnitKind::Truck, 16),
+        ] {
+            let (mut board, mut orders) = fixture(attacker, defender, position)?;
+            board.buildings = vec![Building::new(
+                BuildingKind::City,
+                position,
+                Some(PlayerNumber::Player2),
+            )];
+            let advance = orders.first_mut().fixture()?;
+            advance.action = CombatAction::AttackMove;
+            advance.path.push(position);
+            if defender != UnitKind::Truck {
+                orders.get_mut(1).fixture()?.action = CombatAction::StandGround(Direction::West);
+            }
+            let result = resolve_completed_movement(&board, &orders, 1)?;
+            let hits = shots(&result);
+            let hit = hits.first().fixture()?;
+            assert_eq!(hit.damage, expected, "{attacker:?} against {defender:?}");
+            assert_eq!(hit.target_health.after.current(), 16 - expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn only_friendly_occupants_receive_city_cover_in_addition_to_terrain() -> TestResult<()> {
+        let position = Coordinate::new(4, 3);
+        let (mut board, orders) = fixture(UnitKind::Infantry, UnitKind::Infantry, position)?;
+        board.map = Map::new(9, 9, Terrain::Hills, BTreeMap::new()).fixture()?;
+        let owner = PlayerNumber::Player2;
+        for (tile, player, expected) in [
+            (position, owner, 9),
+            (position, owner.opponent(), 12),
+            (Coordinate::new(4, 4), owner, 12),
+        ] {
+            board.buildings = vec![Building::new(BuildingKind::City, tile, Some(player))];
+            let result = resolve_completed_movement(&board, &orders, 1)?;
+            assert_eq!(shots(&result).first().fixture()?.damage, expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn city_cover_lasts_through_the_volley_that_destroys_the_city() -> TestResult<()> {
+        let position = Coordinate::new(4, 3);
+        let (mut board, mut orders) = fixture(UnitKind::FieldGun, UnitKind::Infantry, position)?;
+        let mut city = Building::new(BuildingKind::City, position, Some(PlayerNumber::Player2));
+        city.take_structural_hit();
+        city.take_structural_hit();
+        board.buildings = vec![city];
+        orders.first_mut().fixture()?.action = CombatAction::IndirectFire(position);
+        orders.get_mut(1).fixture()?.action = CombatAction::StandGround(Direction::West);
+
+        let first = resolve_completed_movement(&board, &orders, 1)?;
+        assert!(first.board.buildings.first().fixture()?.is_destroyed());
+        assert_eq!(shots(&first).first().fixture()?.damage, 14);
+        assert_eq!(
+            first.board.units.get(1).fixture()?.hit_points().current(),
+            2
+        );
+
+        let second = resolve_completed_movement(&first.board, &orders, 2)?;
+        assert_eq!(shots(&second).first().fixture()?.damage, 16);
         Ok(())
     }
 
@@ -2019,7 +2106,7 @@ mod tests {
             board.units.get(1).fixture()?.entrenchment(),
             Entrenchment::Exposed
         );
-        assert_eq!(board.units.get(1).fixture()?.supplies().current(), 176);
+        assert_eq!(board.units.get(1).fixture()?.supplies().current(), 188);
         assert_eq!(
             combat.damage(
                 &board,
@@ -3707,7 +3794,7 @@ mod tests {
     }
 
     #[test]
-    fn infantry_flank_ambush_damages_a_passing_tank_without_return_fire() -> TestResult<()> {
+    fn infantry_flank_ambush_stops_a_passing_tank_without_return_fire() -> TestResult<()> {
         let (scenario, mut orders) =
             fixture(UnitKind::Infantry, UnitKind::Tank, Coordinate::new(4, 2))?;
         let tank_order = orders.get_mut(1).fixture()?;
@@ -3727,93 +3814,100 @@ mod tests {
         let tank = units.get(1).fixture()?;
         assert_eq!(infantry.hit_points().current(), 16);
         assert_eq!(tank.hit_points().current(), 8);
-        assert_eq!(tank.board_position(), Some(Coordinate::new(4, 4)));
-        assert!(!result.stopped.contains(&tank.unit_id()));
-        assert_eq!(
-            result.paths.get(&tank.unit_id()).fixture()?,
-            &orders.get(1).fixture()?.path
-        );
+        assert_eq!(tank.board_position(), Some(hit.destination));
+        assert!(result.stopped.contains(&tank.unit_id()));
         Ok(())
     }
 
     #[test]
-    fn ambushed_attack_move_continues_only_if_it_survives() -> TestResult<()> {
+    fn ambush_ends_attack_move_at_the_hit_even_if_the_mover_survives() -> TestResult<()> {
+        let start = Coordinate::new(4, 2);
+        let crossing = Coordinate::new(4, 3);
         for initial_damage in [0, 8] {
-            let (mut scenario, mut orders) =
-                fixture(UnitKind::Tank, UnitKind::Tank, Coordinate::new(4, 2))?;
-            scenario.units[1].take_damage(initial_damage);
-            orders[1].action = CombatAction::AttackMove;
-            orders[1]
-                .path
-                .extend([Coordinate::new(4, 3), Coordinate::new(4, 4)]);
+            let (mut scenario, mut orders) = fixture(UnitKind::Tank, UnitKind::Tank, start)?;
+            let tank = scenario.units.get_mut(1).fixture()?;
+            tank.take_damage(initial_damage);
+            let supplies = tank.supplies().current();
+            let advance = orders.get_mut(1).fixture()?;
+            advance.action = CombatAction::AttackMove;
+            advance.path.extend([crossing, Coordinate::new(4, 4)]);
             let result = resolve_completed_movement(&scenario, &orders, 1)?;
             let target = result.frames.last().fixture()?.units.get(1).fixture()?;
             let survived = initial_damage == 0;
-            let expected_path = if survived {
-                orders[1].path.clone()
-            } else {
-                orders[1].path[..2].to_vec()
-            };
             assert_eq!(
-                result.paths.get(&orders[1].unit_id).fixture()?,
-                &expected_path
+                result.paths.get(&target.unit_id()).fixture()?,
+                &[start, crossing]
             );
-            assert_eq!(result.stopped.contains(&orders[1].unit_id), !survived);
+            assert!(result.stopped.contains(&target.unit_id()));
             assert_eq!(target.is_alive(), survived);
             assert_eq!(target.hit_points().current(), if survived { 2 } else { 0 });
-            assert_eq!(
-                target.fuel().fixture()?.current,
-                if survived { 456 } else { 484 }
-            );
+            assert_eq!(target.fuel().fixture()?.current, 484);
             assert_eq!(
                 target.supplies().current(),
-                scenario.units[1].supplies().current() - rules(target.kind()).readiness_cost
+                supplies - rules(target.kind()).readiness_cost
             );
-            assert_eq!(shots(&result).len(), 1);
-            assert_eq!(shots(&result)[0].kind, CombatKind::Ambush);
-            assert_eq!(shots(&result)[0].destination, Coordinate::new(4, 3));
+            let hits = shots(&result);
+            assert_eq!(hits.len(), 1);
+            let hit = hits.first().fixture()?;
+            assert_eq!(hit.kind, CombatKind::Ambush);
+            assert_eq!(hit.destination, crossing);
         }
         Ok(())
     }
 
     #[test]
-    fn ambushed_attack_move_can_reach_and_attack_an_enemy_later() -> TestResult<()> {
+    fn ambushed_attack_mover_only_fires_on_later_frontal_contact() -> TestResult<()> {
         let (mut scenario, mut orders) =
             fixture(UnitKind::Tank, UnitKind::Tank, Coordinate::new(4, 2))?;
-        let mut defender = Scenario::armored_combat_fixture()
+        let ambusher_id = orders.first().fixture()?.unit_id;
+        let mut enemy = Scenario::armored_combat_fixture()
             .fixture()?
             .units
             .into_iter()
             .find(|unit| {
                 unit.player_number() == PlayerNumber::Player1
                     && unit.kind() == UnitKind::Tank
-                    && unit.unit_id() != orders[0].unit_id
+                    && unit.unit_id() != ambusher_id
             })
             .fixture()?;
-        defender.move_to(Coordinate::new(4, 5));
-        let defender_id = defender.unit_id();
-        scenario.units.push(defender);
-        orders[1].action = CombatAction::AttackMove;
-        orders[1]
-            .path
-            .extend([Coordinate::new(4, 3), Coordinate::new(4, 4)]);
+        let crossing = Coordinate::new(4, 3);
+        let destination = Coordinate::new(4, 4);
+        let enemy_start = Coordinate::new(4, 5);
+        enemy.move_to(enemy_start);
+        let enemy_id = enemy.unit_id();
+        scenario.units.push(enemy);
+        let advance = orders.get_mut(1).fixture()?;
+        let mover_id = advance.unit_id;
+        advance.action = CombatAction::AttackMove;
+        advance.path.extend([crossing, destination]);
+
+        let stationary = resolve_completed_movement(&scenario, &orders, 1)?;
+        let hits = shots(&stationary);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits.first().fixture()?.kind, CombatKind::Ambush);
+
+        // The same enemy now tries to enter the stopped mover's square from the front.
+        orders.push(CombatFixture {
+            unit_id: enemy_id,
+            action: CombatAction::Unprepared,
+            path: vec![enemy_start, destination, crossing],
+        });
         let result = resolve_completed_movement(&scenario, &orders, 1)?;
-        assert_eq!(
-            result.paths.get(&orders[1].unit_id).fixture()?,
-            &orders[1].path
-        );
-        let shots = shots(&result);
-        assert_eq!(shots.len(), 2);
-        assert_eq!(shots[0].kind, CombatKind::Ambush);
-        assert_eq!(shots[1].kind, CombatKind::AttackMove);
-        assert_eq!(shots[1].attacker.unit_id(), orders[1].unit_id);
-        assert_eq!(shots[1].target.unit_id(), defender_id);
-        assert_eq!(shots[1].attacker_health.before.current(), 2);
-        assert_eq!(shots[1].target_health.after.current(), 15);
-        assert!(result.stopped.contains(&orders[1].unit_id));
+        let hits = shots(&result);
+        let [ambush, defense] = hits.as_slice() else {
+            return Err("expected an ambush followed by a defensive shot".into());
+        };
+        assert_eq!(ambush.kind, CombatKind::Ambush);
+        assert_eq!(defense.kind, CombatKind::AttackMove);
+        assert_eq!(defense.origin, crossing);
+        assert_eq!(defense.attacker.unit_id(), mover_id);
+        assert_eq!(defense.target.unit_id(), enemy_id);
+        assert_eq!(defense.attacker_health.before.current(), 2);
+        assert_eq!(defense.target_health.after.current(), 15);
+        assert!(result.stopped.contains(&mover_id));
         let mover = result.frames.last().fixture()?.units.get(1).fixture()?;
         assert_eq!(mover.supplies().current(), 96);
-        assert_eq!(mover.fuel().fixture()?.current, 456);
+        assert_eq!(mover.fuel().fixture()?.current, 484);
         Ok(())
     }
 

@@ -11,7 +11,6 @@ import Game.BattlefieldSnapshot as BattlefieldSnapshot
 import Game.Coordinate as Coordinate
 import Game.Factory as Factory
 import Game.Finances as Finances exposing (Finances)
-import Game.FuelReserve as FuelReserve exposing (FuelReserve)
 import Game.Inactivity as Inactivity exposing (Inactivity)
 import Game.PlannedOrder exposing (PlannedOrder)
 import Game.Supply as Supply
@@ -30,7 +29,6 @@ import Graphql.SelectionSet as SS exposing (SelectionSet)
 type alias Snapshot =
     { inactivity : Inactivity
     , finances : Finances
-    , fuelReserve : FuelReserve
     , factory : Factory.Observation
     , battlefield : BattlefieldSnapshot.Snapshot
     , supplyRules : Supply.Rules
@@ -51,7 +49,6 @@ selection =
     SS.succeed Snapshot
         |> SS.with Inactivity.selection
         |> SS.with Finances.selection
-        |> SS.with FuelReserve.selection
         |> SS.with (SnapshotApi.factory Factory.selection)
         |> SS.with BattlefieldSnapshot.selection
         |> SS.with (SnapshotApi.scenario (Scenario.supplyRules Supply.rulesSelection))

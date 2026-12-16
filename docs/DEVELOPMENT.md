@@ -137,15 +137,13 @@ The evaluator checks the feature layout, neural layer dimensions, and finite
 parameters. After installing a candidate, update the reference scores in the
 evaluator test and run `cargo test --bin fightlines-server ai::learned::`.
 
-The local archive at `output/fightlines-ml/iterative-tournament-2026-11-24/`
-contains the last tournament's frozen engine, `tournament_game.rs` for collecting
-training positions, `warm_start.py` for fitting, and the checkpoints and results.
-These files live outside Git. To start a new campaign, freeze the current engine
-and maps in a separate run directory. The archived `prepare.py` patches an older
-planner revision, so adapt it to the current source and use the active checkpoint
-as the incumbent. Pair games with sides swapped on identical starts and evaluate
-on maps or starting formations held out from fitting. Keep the seeds,
-checkpoints, and per-game results so candidates can be compared again later.
+The November 24 tournament used a frozen engine and local scripts to collect
+training positions and fit candidates. Those tools lived outside Git.
+To start a new campaign, freeze the current engine and maps in a separate run
+directory and use the active checkpoint as the incumbent. Pair games with sides
+swapped on identical starts and evaluate on maps or starting formations held
+out from fitting. Keep the seeds, checkpoints, and per-game results so candidates
+can be compared again later.
 
 ### Check in workflow
 
@@ -200,26 +198,14 @@ Open the dev panel with backtick and select **features** to toggle local feature
 Changes persist on this device, including across reloads and other open tabs.
 The **placeholder** flag exercises the switch and storage flow.
 
-Each AI checkpoint has its own switch. Enable a checkpoint, then create
-a lobby and choose the opponent in the other player's slot.
+Enable **ai checkpoint 05b**, then choose **ai 05b** in the other player's
+lobby slot. This Industry League II champion combines
+[04e's network](../src/ai/learned/checkpoint-05b.json) with a balanced
+factory strategy. Choose a map with factories to see it buy and deploy
+reinforcements. Run `make dev` to try draft maps such as Locktown on localhost.
 
-- **ai checkpoint 040** adds **ai 040**. It uses the
-  [November 23 replay-feedback model](../src/ai/learned/checkpoint-040.json)
-  with the current game rules and shared tactical planner. It scores the
-  original 38 inputs and skips Hard's additional withdrawal and coordinated
-  resupply forecasts.
-- **ai checkpoint 05h** adds **ai 05h**, the generation five winner of the
-  industry league. It combines the 55-input evaluator inherited from 03f
-  with 05h's purchase forecasts, factory deployments and transport planning.
-  Choose a map with factories to see it buy and deploy reinforcements.
-- **ai checkpoint 05b** adds **ai 05b**, the Industry League II champion.
-  It retained [04e's network](../src/ai/learned/checkpoint-05b.json)
-  and balanced factory strategy. Run `make dev` and open a lobby on
-  localhost to try it on draft maps such as Locktown.
-
-Turning a switch off preserves an existing selection until you choose another
-opponent. Ongoing games and recordings keep their original opponent. Easy,
-Medium, Hard and matchmaking are unchanged.
+Turning the switch off preserves an existing selection until you choose
+another opponent. Easy, Medium, Hard and matchmaking are unchanged.
 
 Army style switches change the current player's tank, truck, and unentrenched
 infantry sprites on the live board, including turn playback. Trucks also use
@@ -360,14 +346,18 @@ Missing values preserve the existing mix (50% master, 100% per channel); malform
 mixes use that default and retain a diagnostic. `Audio.SetVolumes` updates master
 and channel gain buses without restarting active voices or changing playback timing.
 
-Updates can request audio with `E.audio Audio.affirm`, `Audio.cancel`, or
-`Audio.confirm`; `Audio.none` produces no sound. The apps share a JavaScript
-manager that loads and caches clips, unlocks
-audio after player interaction, and stops playback when the page is hidden.
-The three UI cues use physical switch recordings: a desk-lamp switch press for
-affirm, its release for cancel, and the approved old-switch audition A for
-confirm. They last 230ms, 230ms, and 300ms respectively; source credit and
-extraction details are in `public/audio/README.md`.
+Updates can request audio with `E.audio Audio.affirm`, `Audio.cancel`,
+`Audio.confirm`, or `Audio.invalid`. `Audio.none` produces no sound.
+The apps share a JavaScript manager that loads and caches clips, unlocks audio
+after player interaction, and stops playback when the page is hidden.
+Affirm uses a desk-lamp switch press (230ms), cancel uses its release (230ms),
+and confirm uses an old switch (300ms). Invalid uses a single synthesized buzz
+(145ms). See `public/audio/README.md` for sources and processing.
+`Audio.factoryPurchase` plays the register when a purchase enters the draft.
+`Audio.factoryDeploy` plays the garage door when the player places a unit or
+crate on a valid square, including infantry boarding a parked truck. Both
+use the interface channel. Saving a subsequent order, submitting the turn,
+and restoring the plan do not repeat the factory cues.
 `Audio.chatReceived` plays the approved 233.5ms recorded radio beep and crackle
 on the interface channel. Live lobby/game polls emit it once for new messages
 from another sender. `Audio.chatSent` plays a higher recorded beep with the same
@@ -380,10 +370,15 @@ use the interface channel, including AI additions/removals. Initial loading,
 unchanged rosters, side swaps, and started-game snapshots stay silent. Human
 membership currently persists when a browser tab closes; audio follows roster
 changes rather than browser connectivity.
-Live-game messages select their UI cue in `GamePage.playAudio`, including nested
-view and playback messages. Opening menus, selecting objects, adjusting discrete
-camera controls, and choosing orders play `affirm`. Saving orders, confirming
-cargo choices, submitting, resigning, and continuing dialogs play `confirm`.
+`GamePage.playAudio` uses the message and the models before and after the
+update to select a UI cue. The original state identifies the action and
+filters out stale input. The resulting state distinguishes accepted picks
+from unavailable move destinations, unload squares, factory placements,
+indirect-fire targets, and reverse attack-move facing. Each rejected pick
+plays `invalid`, even when retrying the same square.
+Opening menus, selecting objects, adjusting discrete camera controls, and
+choosing orders play `affirm`. Saving a facing, confirming cargo choices,
+submitting, resigning, and continuing dialogs play `confirm`.
 Closing, backing out, and declining cargo choices play `cancel`.
 Keyboard actions use the same cue categories. Hover, focus, continuous pointer
 input, automatic playback controls, and other server responses remain silent.

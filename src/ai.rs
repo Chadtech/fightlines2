@@ -6,6 +6,7 @@ use crate::{
     movement,
     player_number::PlayerNumber,
     scenario::{Direction, ResourceKind, Scenario, Unit, UnitKind},
+    supplies::ResourceStock,
     turns::{CoordinateInput, Turns, UnitOrderInput},
     visibility,
 };
@@ -19,6 +20,7 @@ pub(crate) mod learned;
 mod logistics;
 mod memory;
 pub(crate) use memory::EnemyMemory;
+use memory::GunReveals;
 mod tactics;
 mod transport;
 
@@ -29,6 +31,34 @@ struct ForecastTurn {
 }
 
 impl ForecastTurn {
+    /// Both the search and the simulated opponent must start with the
+    /// same information available to the player before submitting orders.
+    fn planning_board(
+        self,
+        scenario: &Scenario,
+        player: PlayerNumber,
+        visible: &BTreeSet<Coordinate>,
+        gun_reveals: &GunReveals,
+    ) -> Scenario {
+        let mut observed = visibility::observed_scenario(scenario, player, visible);
+        // Projection hides gauges in GraphQL but retains their underlying values.
+        for unit in &mut observed.units {
+            if unit.player_number() != player {
+                unit.assume_full_resources();
+            } else if gun_reveals.active(unit, &observed.map, self.number) {
+                unit.reveal_position();
+            }
+        }
+        for depot in &mut observed.buildings {
+            if !depot.stock_visible
+                && let Some(kind) = depot.kind.resource_kind()
+            {
+                depot.stock = ResourceStock::depot(kind);
+            }
+        }
+        observed
+    }
+
     fn simulate(
         self,
         scenario: &Scenario,

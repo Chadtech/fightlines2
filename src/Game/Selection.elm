@@ -1,8 +1,10 @@
 module Game.Selection exposing
-    ( OrderMenuState(..)
+    ( Menu
+    , OrderMenuState(..)
     , SelectedUnit
     , Selection(..)
     , UnitInteraction(..)
+    , openOrderMenu
     , setInteraction
     , toInspection
     )
@@ -40,14 +42,25 @@ type UnitInteraction
 
 
 type OrderMenuState
-    = ChoosingOrder (Maybe UnitOrder.MenuOption)
-    | ReadingGuide (Maybe UnitOrder.MenuOption)
+    = ChoosingOrder Menu
+    | ReadingGuide Menu
+
+
+type alias Menu =
+    { focused : Maybe UnitOrder.MenuOption
+    , choices : Maybe (List UnitOrder.Choice)
+    }
 
 
 
 ----------------------------------------------------------------
 -- API --
 ----------------------------------------------------------------
+
+
+openOrderMenu : UnitInteraction
+openOrderMenu =
+    OrderMenu (ChoosingOrder { focused = Nothing, choices = Nothing })
 
 
 setInteraction : UnitInteraction -> SelectedUnit -> SelectedUnit

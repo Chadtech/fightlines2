@@ -89,10 +89,7 @@ impl AcceptedUnitOrder {
     }
 
     fn pickup_ground_freight(&self) -> Option<ResourceKind> {
-        match self.order.supply() {
-            Some(SupplyOrder::PickUpGroundFreight { kind, .. }) => Some(*kind),
-            _ => None,
-        }
+        self.order.supply().and_then(SupplyOrder::ground_freight)
     }
 
     fn factory_cargo(&self) -> Option<&FactoryCargo> {

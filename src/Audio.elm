@@ -21,7 +21,10 @@ module Audio exposing
     , encodeEvent
     , encodeMutePreference
     , encodeVolumesPreference
+    , factoryDeploy
+    , factoryPurchase
     , fieldGunFire
+    , invalid
     , loadMutePreference
     , loadVolumesPreference
     , lobbyPlayerJoined
@@ -285,6 +288,9 @@ type Audio
     = Affirm
     | Cancel
     | Confirm
+    | Invalid
+    | FactoryPurchase
+    | FactoryDeploy
     | ChatReceived
     | ChatSent
     | LobbyPlayerJoined
@@ -315,6 +321,21 @@ cancel =
 confirm : Event
 confirm =
     e Confirm
+
+
+invalid : Event
+invalid =
+    e Invalid
+
+
+factoryPurchase : Event
+factoryPurchase =
+    e FactoryPurchase
+
+
+factoryDeploy : Event
+factoryDeploy =
+    e FactoryDeploy
 
 
 chatReceived : Event
@@ -383,6 +404,15 @@ audioToName audio =
 
         Confirm ->
             "confirm"
+
+        Invalid ->
+            "invalid"
+
+        FactoryPurchase ->
+            "factoryPurchase"
+
+        FactoryDeploy ->
+            "factoryDeploy"
 
         ChatReceived ->
             "chatReceived"

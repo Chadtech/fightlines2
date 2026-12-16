@@ -1,4 +1,4 @@
-//! Industrial decisions of tournament entrants 05h and 05b. The learned planner supplies
+//! Industrial decisions for 05b. The learned planner supplies
 //! the starting orders. Every change is checked against the projected board.
 mod checkpoint_05b;
 mod production;
@@ -6,12 +6,15 @@ mod production;
 mod tests;
 mod transport;
 
-use super::{coordinate_input, distance, hold, logistics, route};
+use super::{
+    coordinate_input, distance, hold,
+    logistics::{self, Destination},
+    neighbors, route,
+};
 use crate::{
     combat,
     factory::{self, FactoryCargoInput, FactoryOrdersInput},
     map::Coordinate,
-    player::IndustryCheckpoint,
     player_number::PlayerNumber,
     scenario::{Building, BuildingKind, Direction, Scenario, Unit, UnitId, UnitKind},
     supplies,
@@ -21,19 +24,17 @@ use crate::{
 use rand::{RngExt, SeedableRng, rngs::StdRng};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The same tournament entry and decision seed govern tactics and production.
+// Percentage of the original tactical and purchasing variation.
+pub(super) const VARIATION_PERCENT: i32 = 88;
+
+/// The same decision seed governs tactics and production.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Profile {
-    pub(super) checkpoint: IndustryCheckpoint,
     pub(super) seed: u64,
 }
 
 impl Profile {
-    pub(crate) fn for_game(
-        checkpoint: IndustryCheckpoint,
-        player: PlayerNumber,
-        collision_seed: u64,
-    ) -> Self {
+    pub(crate) fn for_game(player: PlayerNumber, collision_seed: u64) -> Self {
         // A stable personality per game using the league's side salts.
         // Replanning a turn never advances the collision RNG.
         let seed = collision_seed.rotate_left(17)
@@ -41,20 +42,11 @@ impl Profile {
                 PlayerNumber::Player1 => 0xbad3_ce31_055c_bbef,
                 PlayerNumber::Player2 => 0x7822_610b_bbc2_8fc1,
             };
-        Self { checkpoint, seed }
-    }
-
-    // Percentage of the original tactical and purchasing variation.
-    pub(super) fn variation(self) -> i32 {
-        match self.checkpoint {
-            IndustryCheckpoint::Checkpoint05h => 110,
-            IndustryCheckpoint::Checkpoint05b => 88,
-        }
+        Self { seed }
     }
 }
 
 struct Policy {
-    profile: Profile,
     infantry: i32,
     reserve: i32,
     armor: i32,
@@ -67,25 +59,14 @@ impl Policy {
     // The personality is stable while the independent turn RNG advances.
     fn for_turn(profile: Profile, turn: i32) -> Self {
         let mut rng = StdRng::seed_from_u64(profile.seed);
-        let mut change = |base: i32| base + rng.random_range(-7..=7) * profile.variation() / 100;
+        let mut change = |base: i32| base + rng.random_range(-7..=7) * VARIATION_PERCENT / 100;
         let turn_seed = profile.seed ^ (turn as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        match profile.checkpoint {
-            IndustryCheckpoint::Checkpoint05h => Self {
-                profile,
-                infantry: change(127),
-                reserve: change(100),
-                armor: change(82),
-                aggression: change(115),
-                rng: StdRng::seed_from_u64(turn_seed),
-            },
-            IndustryCheckpoint::Checkpoint05b => Self {
-                profile,
-                infantry: change(106),
-                reserve: change(118),
-                armor: change(124),
-                aggression: change(119),
-                rng: StdRng::seed_from_u64(turn_seed),
-            },
+        Self {
+            infantry: change(106),
+            reserve: change(118),
+            armor: change(124),
+            aggression: change(119),
+            rng: StdRng::seed_from_u64(turn_seed),
         }
     }
 }
@@ -103,12 +84,77 @@ pub(crate) struct Memory {
     progress: Option<checkpoint_05b::Progress>,
 }
 
+impl Memory {
+    fn reconcile_targets(
+        &mut self,
+        player: PlayerNumber,
+        visible: &BTreeSet<Coordinate>,
+        observation: &PlayerObservation,
+    ) {
+        self.targets.retain(|position, estimate| {
+            if visible.contains(position) {
+                return false;
+            }
+            let Some(projected) = &observation.last_resolution else {
+                return true;
+            };
+            // Remembered damage includes the last visible frame's impacts.
+            // Only our blind shots after that sighting are still estimates.
+            let mut shots = 0;
+            for frame in projected.frames.iter().rev() {
+                if frame.visible_tiles.contains(position) {
+                    estimate.shots = shots;
+                    estimate.last_turn = projected.turn_number;
+                    return shots > 0;
+                }
+                shots += frame
+                    .indirect_impacts
+                    .iter()
+                    .filter(|impact| {
+                        impact.player_number == player && impact.destination == *position
+                    })
+                    .count() as i32;
+            }
+            true
+        });
+    }
+}
+
 fn coordinate(input: &CoordinateInput) -> Coordinate {
     Coordinate::new(input.x as u16, input.y as u16)
 }
 
 fn destination(order: &UnitOrderInput) -> Option<Coordinate> {
     order.path.last().map(coordinate)
+}
+
+fn in_fuel_range(sources: &[Destination], position: Coordinate) -> bool {
+    sources
+        .iter()
+        .any(|source| distance(source.position, position) <= source.range)
+}
+
+fn refinery_supplies_factory(board: &Scenario, player: PlayerNumber, factory: Coordinate) -> bool {
+    board.buildings.iter().any(|building| {
+        supplies::refinery_fuel_available(building, player).is_some()
+            && factory::refinery_in_range(factory, building.position)
+    })
+}
+
+/// Assess the factory's potential exits independent of temporary occupancy.
+pub(super) fn has_refueling_exit(
+    board: &Scenario,
+    player: PlayerNumber,
+    sources: &[Destination],
+    factory: Coordinate,
+    kind: UnitKind,
+) -> bool {
+    let supplied = refinery_supplies_factory(board, player, factory);
+    neighbors(factory)
+        .chain(std::iter::once(factory))
+        .any(|exit| {
+            (supplied || in_fuel_range(sources, exit)) && factory::passable(board, kind, exit)
+        })
 }
 
 struct Planner<'a> {
@@ -121,7 +167,7 @@ struct Planner<'a> {
 
 impl Planner<'_> {
     fn jitter(&mut self, width: i32) -> i32 {
-        self.policy.rng.random_range(-width..=width) * self.policy.profile.variation() / 100
+        self.policy.rng.random_range(-width..=width) * VARIATION_PERCENT / 100
     }
 
     fn enemy_factory(&self, origin: Coordinate) -> Option<Coordinate> {
@@ -189,15 +235,10 @@ impl Planner<'_> {
                 {
                     return false;
                 }
-                // Use a single shell on refineries. Recheck long-unseen factories in
-                // case a gun was lost before firing or an attempted shot failed.
-                let needed = if b.kind == BuildingKind::Refinery {
-                    1
-                } else {
-                    b.hit_points().current
-                };
+                // Recheck long-unseen buildings in case a gun was lost
+                // before firing or an attempted shot failed.
                 if self.memory.targets.get(&b.position).is_some_and(|record| {
-                    record.shots >= needed && self.turn - record.last_turn < 18
+                    record.shots >= b.hit_points().current && self.turn - record.last_turn < 18
                 }) {
                     return false;
                 }
@@ -287,7 +328,12 @@ impl Planner<'_> {
         });
         let distance_to_factory = distance(origin, target);
         if gun {
-            if supply < 104 && self.board.fuel_reserve(self.player).is_none() {
+            let refinery_map = self
+                .board
+                .buildings
+                .iter()
+                .any(|building| building.kind == BuildingKind::Refinery);
+            if supply < 104 && !refinery_map {
                 return Ok(None);
             }
             if combat::within_indirect_range(origin, target, rule.indirect_range) {
@@ -325,11 +371,6 @@ impl Planner<'_> {
     }
 
     fn coordinate(&mut self, orders: &mut [UnitOrderInput]) -> Result<(), &'static str> {
-        for b in &self.board.buildings {
-            if b.stock_visible {
-                self.memory.targets.remove(&b.position);
-            }
-        }
         // Consider replacements in the original unit order to preserve the
         // reservation priorities and the sequence of the tournament RNG.
         for index in 0..orders.len() {
@@ -386,8 +427,9 @@ pub(crate) fn plan(
         return Ok(FactoryOrdersInput::default());
     }
     let visible = visibility::visible_tiles(scenario, player);
+    memory.reconcile_targets(player, &visible, observation);
     let mut board = visibility::observed_scenario(scenario, player, &visible);
-    observation.apply_building_memory(&mut board.buildings);
+    observation.apply_building_memory(&mut board.buildings, player, &visible);
     let mut planner = Planner {
         board: &board,
         player,
@@ -395,25 +437,18 @@ pub(crate) fn plan(
         policy: Policy::for_turn(profile, turn),
         memory,
     };
-    if profile.checkpoint == IndustryCheckpoint::Checkpoint05b {
-        planner.observe_progress();
-    }
+    planner.observe_progress();
     planner.coordinate(orders)?;
     planner.expeditions(orders)?;
     let mut output = FactoryOrdersInput::default();
     planner.deploy(orders, &mut output)?;
-    if profile.checkpoint == IndustryCheckpoint::Checkpoint05b {
-        planner.drop_supplies(orders, &mut output);
-    }
+    planner.drop_supplies(orders, &mut output);
     planner.buy(&mut output);
-    if profile.checkpoint == IndustryCheckpoint::Checkpoint05b {
-        // Preserve purchase order if a long game exhausts this seat's unit IDs.
-        let mut available =
-            scenario.available_factory_unit_ids(factory::factory_id_seat(player))?;
-        output
-            .purchases
-            .retain(|p| p.product.unit_kind().is_none() || available.next().is_some());
-    }
+    // Preserve purchase order if a long game exhausts this seat's unit IDs.
+    let mut available = scenario.available_factory_unit_ids(factory::factory_id_seat(player))?;
+    output
+        .purchases
+        .retain(|p| p.product.unit_kind().is_none() || available.next().is_some());
     AcceptedTurnPlan::validate(scenario, player, orders.to_vec(), output.clone())?;
     Ok(output)
 }

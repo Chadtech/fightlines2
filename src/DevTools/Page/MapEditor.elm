@@ -2158,7 +2158,7 @@ idleStatus : Model -> String
 idleStatus model =
     case model.current.saved of
         Nothing ->
-            "new map draft · give each player a combat unit or a factory that can deploy infantry"
+            "new map draft · give each player a combat unit or both a city and a factory that can deploy infantry"
 
         Just saved ->
             if model.current.draft /= saved then

@@ -2,6 +2,7 @@ module Game.PlannedTransport exposing
     ( DismountedInfantry
     , InvariantViolation(..)
     , Occupancy
+    , attackReservations
     , boardingPassengers
     , cargoRoom
     , dismountedInfantry
@@ -78,6 +79,31 @@ occupancy units unit drafts =
     { reserved = reservedDestinations units unit drafts
     , units = destinationUnits units drafts
     }
+
+
+{-| Attack moves never board. Other allied destinations and passenger
+exits block a stop regardless of truck capacity or pickup eligibility.
+-}
+attackReservations : List Unit -> Unit -> List PlannedOrder -> List Coordinate
+attackReservations units unit drafts =
+    let
+        otherAlly : Unit -> Bool
+        otherAlly other =
+            (other.playerNumber == unit.playerNumber) && (other.id /= unit.id)
+
+        occupied : List Coordinate
+        occupied =
+            destinationUnits units drafts
+                |> List.filter otherAlly
+                |> List.filterMap Unit.mapPosition
+
+        arrivals : List Coordinate
+        arrivals =
+            drafts
+                |> List.filter (\order -> order.unitId /= unit.id)
+                |> List.map PlannedOrder.destination
+    in
+    occupied ++ arrivals ++ passengerExits unit drafts
 
 
 {-| Project an infantry's planned dismount for local order planning. The board and cargo
@@ -704,22 +730,20 @@ reservedDestinations units unit drafts =
                 |> List.filter unavailableReceiver
                 |> List.filterMap Unit.mapPosition
 
-        savedDestinations : List Coordinate
-        savedDestinations =
-            destinations ++ passengerExits
-
         destinations : List Coordinate
         destinations =
             List.map PlannedOrder.destination (List.filter reserves drafts)
+    in
+    destinations ++ passengerExits unit drafts ++ unavailableReceivers
 
+
+passengerExits : Unit -> List PlannedOrder -> List Coordinate
+passengerExits unit drafts =
+    let
         otherPassengerExits : PlannedOrder -> List Coordinate
         otherPassengerExits order =
             PlannedOrder.unloads order
                 |> List.filter (\exit -> exit.unitId /= unit.id)
                 |> List.map .destination
-
-        passengerExits : List Coordinate
-        passengerExits =
-            List.concatMap otherPassengerExits drafts
     in
-    savedDestinations ++ unavailableReceivers
+    List.concatMap otherPassengerExits drafts

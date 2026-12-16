@@ -11,7 +11,6 @@ import Api.Enum.ResourceKind exposing (ResourceKind)
 import Css
 import Game.Building as Building
 import Game.CargoChoice exposing (CargoChoice)
-import Game.FuelReserve as FuelReserve
 import Game.Supply as Supply
 import Game.Unit as Unit exposing (Unit)
 import Game.UnitKind as UnitKind
@@ -41,7 +40,7 @@ type alias Freight =
 
 type Source
     = Depot Building.LoadingSource
-    | Refinery FuelReserve.Reservations
+    | Refinery Supply.Stock
 
 
 type alias Details =
@@ -95,32 +94,21 @@ dialog events details =
                         Nothing ->
                             "depot"
 
-                Just (Refinery fuel) ->
-                    if fuel.available == 0 then
-                        "shared fuel reserve · no fuel available"
-
-                    else
-                        "shared fuel reserve · "
-                            ++ String.fromInt fuel.available
-                            ++ " fuel available"
+                Just (Refinery stock) ->
+                    "refinery · "
+                        ++ String.fromInt stock.current
+                        ++ " fuel available"
 
                 Nothing ->
                     ""
 
         notice : Html msg
         notice =
-            case details.source of
-                Just (Refinery fuel) ->
-                    FuelReserve.reservationLabel fuel
-                        |> Maybe.withDefault ""
-                        |> H.text
+            if List.isEmpty details.choices then
+                H.p [] [ H.text "no cargo available" ]
 
-                _ ->
-                    if List.isEmpty details.choices then
-                        H.p [] [ H.text "no cargo available" ]
-
-                    else
-                        H.text ""
+            else
+                H.text ""
 
         footer : Html msg
         footer =

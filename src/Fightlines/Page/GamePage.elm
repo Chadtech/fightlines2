@@ -22,7 +22,7 @@ import Api.Enum.InactivityRenewalReason as RenewalReason exposing (InactivityRen
 import Api.Enum.PlayerNumber as PlayerNumberEnum exposing (PlayerNumber)
 import Api.Enum.ResourceKind as ResourceKind
 import Api.Enum.TurnEventKind as TurnEventKind
-import Api.Enum.UnitKind as UnitKind exposing (UnitKind)
+import Api.Enum.UnitKind as UnitKind
 import Api.Mutation
 import Api.Object
 import Api.Object.GameEntry as GameEntryApi
@@ -92,7 +92,6 @@ import Game.Factory as Factory
 import Game.Factory.Plan as Plan exposing (Plan)
 import Game.Factory.QueuedUnit as QueuedUnit exposing (QueuedUnit)
 import Game.Finances as Finances exposing (Finances)
-import Game.FuelReserve as FuelReserve exposing (FuelReserve)
 import Game.Inactivity as Inactivity
 import Game.IndirectFirePlanning as IndirectFirePlanning
 import Game.Inspection as Inspection exposing (Inspection(..))
@@ -211,7 +210,6 @@ type alias Model =
     , mapType : MapId
     , matchup : Matchup
     , finances : Finances
-    , fuelReserve : FuelReserve
     , factory : Factory.Snapshot
     , map : Map
     , units : List Unit
@@ -431,7 +429,6 @@ init shared origin flags =
             , mapType = flags.snapshot.battlefield.mapType
             , matchup = flags.matchup
             , finances = flags.snapshot.finances
-            , fuelReserve = flags.snapshot.fuelReserve
             , factory = flags.snapshot.factory.stock
             , map = flags.snapshot.battlefield.map
             , units = flags.snapshot.battlefield.units
@@ -739,10 +736,14 @@ acknowledgeTurnIntroduction model =
         |> resumeChatOverlay (showTurnIntroduction model)
 
 
-loadingAtFactory : UnitId -> Model -> Bool
-loadingAtFactory id model =
-    plannedOrders model
-        |> List.any (PlannedOrder.factoryPassengers >> List.member id)
+loadingAtFactory : List PlannedOrder -> UnitId -> Bool
+loadingAtFactory orders id =
+    let
+        passengers : List UnitId
+        passengers =
+            List.concatMap PlannedOrder.factoryPassengers orders
+    in
+    List.member id passengers
 
 
 factoryCrates : Coordinate -> Model -> Factory.Crates
@@ -793,8 +794,6 @@ cargoSelection model =
             , factoryPlan = shownFactoryPlan model
             , reinforcements = reinforcements model
             , supplyRules = model.supplyRules
-            , fuelReserve = model.fuelReserve
-            , fuelReservations = fuelReservations model
             , unitStats = model.unitStats
             }
     in
@@ -841,17 +840,15 @@ skipEmptyPickup model planning =
 
 finishCargoPickup : Model -> ( Model, Eff Msg )
 finishCargoPickup model =
-    let
-        stock : OrderPlanning.RefineryStock
-        stock =
-            { available = (fuelReservations model).available
-            , drumCapacity = model.supplyRules.fuelDrumCapacity
-            }
-    in
     model
         |> mapCheckedPlanning
-            (OrderPlanning.confirmCargoPickup stock
-                >> IC.andThen (OrderPlanning.promptDismountedOrders model.map model.units)
+            (OrderPlanning.confirmCargoPickup
+                model.supplyRules.fuelDrumCapacity
+                >> IC.andThen
+                    (OrderPlanning.promptDismountedOrders
+                        model.map
+                        model.units
+                    )
             )
         |> resetMobileTab (selectedUnitId model)
         |> centerDismountOrder (selectedUnitId model)
@@ -901,6 +898,7 @@ mapCheckedPlanning transition model =
         applyChecked violation currentTurn =
             model
                 |> setCurrentTurn currentTurn
+                |> prepareOrderMenu model
                 |> recordPlanningViolation violation
     in
     IC.resolve applyChecked checked
@@ -1417,28 +1415,59 @@ orderMenuFor model menuUnit =
     let
         choices : OrderPlanning.Model -> Maybe OrderMenu.Choices
         choices planning =
-            menuUnit planning
-                |> Maybe.map (orderMenuChoices model planning)
+            Maybe.map2 OrderMenu.Choices
+                (menuUnit planning)
+                (OrderPlanning.orderMenu planning |> Maybe.andThen .choices)
     in
     TurnLifecycle.planning model.currentTurn.phase
         |> Maybe.andThen choices
 
 
-orderMenuChoices :
-    Model
-    -> OrderPlanning.Model
-    -> Unit
-    -> OrderMenu.Choices
-orderMenuChoices model planning unit =
-    { unit = unit
-    , orders =
-        OrderPlanning.availableOrders
-            (reinforcements model)
-            model.units
-            model.buildings
-            unit
-            planning
-    }
+{-| Resolve choices after a planning edit has reconciled deployments.
+Focus changes, guide toggles and redraws reuse the open menu.
+-}
+prepareOrderMenu : Model -> Model -> Model
+prepareOrderMenu before model =
+    case ( TurnLifecycle.planning model.currentTurn.phase, orderMenuUnit model ) of
+        ( Just planning, Just unit ) ->
+            let
+                needsChoices : Bool
+                needsChoices =
+                    ((OrderPlanning.orderMenu planning |> Maybe.andThen .choices) == Nothing)
+                        || (plannedOrders before /= plannedOrders model)
+                        || (shownFactoryPlan before /= shownFactoryPlan model)
+            in
+            if needsChoices then
+                let
+                    storeChoices :
+                        Maybe OrderPlanning.InvariantViolation
+                        -> List UnitOrder.Choice
+                        -> Model
+                    storeChoices violation choices =
+                        model
+                            |> mapCurrentTurn
+                                (CurrentTurn.mapPhase
+                                    (TurnLifecycle.mapPlanning
+                                        (OrderPlanning.setOrderChoices choices)
+                                    )
+                                )
+                            |> recordPlanningViolation violation
+                in
+                OrderPlanning.orderChoices
+                    (reinforcements model)
+                    model.map
+                    model.units
+                    model.movementRules
+                    model.buildings
+                    unit
+                    planning
+                    |> IC.resolve storeChoices
+
+            else
+                model
+
+        _ ->
+            model
 
 
 dismountOrderProgress : Model -> Maybe OrderPlanning.DismountOrderProgress
@@ -1585,12 +1614,6 @@ applyTurnSnapshot lobbyId snapshot currentTurn model =
 
                     else
                         model.finances
-                , fuelReserve =
-                    if snapshotMatchesTurn then
-                        snapshot.fuelReserve
-
-                    else
-                        model.fuelReserve
                 , menu =
                     if turnFinished then
                         Menu.closeFactory model.menu
@@ -1730,18 +1753,27 @@ choosingDirection model =
         |> Maybe.withDefault False
 
 
+canSaveDirection : Model -> Bool
+canSaveDirection model =
+    not (planningLocked model) && choosingDirection model
+
+
 saveDirection : Direction -> Model -> Model
 saveDirection direction model =
-    model
-        |> mapCheckedPlanning
-            (OrderPlanning.saveDirection
-                model.map
-                model.units
-                (ownPlayerNumber model)
-                direction
-            )
-        |> resetMobileTab (selectedUnitId model)
-        |> centerDismountOrder (selectedUnitId model)
+    if canSaveDirection model then
+        model
+            |> mapCheckedPlanning
+                (OrderPlanning.saveDirection
+                    model.map
+                    model.units
+                    (ownPlayerNumber model)
+                    direction
+                )
+            |> resetMobileTab (selectedUnitId model)
+            |> centerDismountOrder (selectedUnitId model)
+
+    else
+        model
 
 
 rotationSelection : Model -> Maybe RotationSelection
@@ -1833,6 +1865,37 @@ pathPreview model =
         |> Maybe.andThen OrderPlanning.pathPreview
 
 
+choosingAttackRoute : Model -> Bool
+choosingAttackRoute model =
+    TurnLifecycle.planning model.currentTurn.phase
+        |> Maybe.andThen OrderPlanning.movementPlanning
+        |> Maybe.map MovePlanning.purpose
+        |> (==) (Just MovePlanning.AttackMove)
+
+
+canAttackInPlace : Model -> Bool
+canAttackInPlace model =
+    TurnLifecycle.planning model.currentTurn.phase
+        |> Maybe.andThen OrderPlanning.movementPlanning
+        |> Maybe.map MovePlanning.canAttackInPlace
+        |> Maybe.withDefault False
+
+
+aimingInPlace : Model -> Bool
+aimingInPlace model =
+    case currentSelection model of
+        Just (UnitSelection { interaction }) ->
+            case interaction of
+                ChoosingDirection (DirectionPlanning.AttackMove move _) ->
+                    List.length move.path == 1
+
+                _ ->
+                    False
+
+        _ ->
+            False
+
+
 clearSelection : Model -> Model
 clearSelection model =
     setSelection Nothing model
@@ -1867,13 +1930,18 @@ selectBattlefieldUnit id model =
             choosingRoute : Bool
             choosingRoute =
                 pathPreview model /= Nothing
+
+            cancelRoute : Bool
+            cancelRoute =
+                choosingRoute
+                    && (selectedUnitId model == Just id)
+                    && not (choosingAttackRoute model)
         in
-        if choosingRoute && (selectedUnitId model == Just id) then
+        if cancelRoute then
             cancelFactoryDeployment model
 
         else if (factoryDeploymentSquares model /= Nothing) || choosingRoute then
-            model.units
-                |> ListUtil.find (\candidate -> candidate.id == id)
+            battlefieldUnit id model
                 |> Maybe.andThen Unit.mapPosition
                 |> Maybe.map (\position -> selectBattlefieldTile position model)
                 |> Maybe.withDefault model
@@ -2061,8 +2129,10 @@ shownFactoryPlan model =
 
 
 mapFactoryPlan : (Plan -> Plan) -> Model -> Model
-mapFactoryPlan edit =
-    mapCurrentTurn (CurrentTurn.mapPhase (TurnLifecycle.mapFactoryPlan edit))
+mapFactoryPlan edit model =
+    model
+        |> mapCurrentTurn (CurrentTurn.mapPhase (TurnLifecycle.mapFactoryPlan edit))
+        |> prepareOrderMenu model
 
 
 factoryPlanning :
@@ -2129,32 +2199,23 @@ startUnitDeployment :
 startUnitDeployment position id model planning =
     case QueuedUnit.findReady position id model.factory.units of
         Just unit ->
-            let
-                shortage : Maybe Int
-                shortage =
-                    factoryFuelShortage
-                        model.unitStats
-                        (factoryFuel model)
-                        unit.kind
+            if loadingAtFactory (plannedOrders model) unit.id then
+                Nothing
 
-                canDeploy : Bool
-                canDeploy =
-                    (shortage == Nothing)
-                        && not (loadingAtFactory unit.id model)
-            in
-            case ( canDeploy, factoryUnitPreview model unit ) of
-                ( True, Just preview ) ->
-                    OrderPlanning.startFactoryDeployment
-                        model.map
-                        model.units
-                        model.movementRules
-                        (reinforcements model)
-                        unit
-                        preview
-                        planning
+            else
+                case factoryUnitPreview model unit of
+                    Just preview ->
+                        OrderPlanning.startFactoryDeployment
+                            model.map
+                            model.units
+                            model.movementRules
+                            (reinforcements model)
+                            unit
+                            preview
+                            planning
 
-                _ ->
-                    Nothing
+                    Nothing ->
+                        Nothing
 
         Nothing ->
             Nothing
@@ -2204,60 +2265,11 @@ factoryAvailableCash model =
         (shownFactoryPlan model)
 
 
-fuelReservations : Model -> FuelReserve.Reservations
-fuelReservations model =
-    let
-        deployments : Int
-        deployments =
-            Factory.reservedFuel
-                model.unitStats
-                model.factory.units
-                (shownFactoryPlan model)
-    in
-    FuelReserve.reservations
-        model.fuelReserve
-        deployments
-        (plannedOrders model)
-
-
-factoryFuel : Model -> Maybe FuelReserve.Reservations
-factoryFuel model =
-    if FuelReserve.usesRefineries model.fuelReserve then
-        Just (fuelReservations model)
-
-    else
-        Nothing
-
-
 factoryUnitPreview : Model -> QueuedUnit -> Maybe Unit
 factoryUnitPreview model =
     Factory.previewUnit
         (ownPlayerNumber model)
         model.unitStats
-        model.fuelReserve
-
-
-factoryFuelShortage :
-    List UnitStats
-    -> Maybe FuelReserve.Reservations
-    -> UnitKind
-    -> Maybe Int
-factoryFuelShortage stats fuel kind =
-    case fuel of
-        Just reserved ->
-            let
-                required : Int
-                required =
-                    Factory.fuelRequired stats kind
-            in
-            if required > reserved.available then
-                Just required
-
-            else
-                Nothing
-
-        Nothing ->
-            Nothing
 
 
 centerFactory : Coordinate -> Model -> Model
@@ -2328,6 +2340,11 @@ extendPath direction model =
                 )
 
 
+canConfirmPath : Model -> Bool
+canConfirmPath model =
+    not (planningLocked model) && (pathPreview model /= Nothing)
+
+
 confirmPath : Model -> Model
 confirmPath model =
     model
@@ -2369,10 +2386,8 @@ focusAdjacentOrder arrangeOptions current model =
             let
                 orders : List UnitOrder.MenuOption
                 orders =
-                    choices.orders
-                        |> List.filter (UnitOrder.canUse model.map model.buildings choices.unit)
-                        |> List.map UnitOrder.OrderOption
-                        |> (\available -> arrangeOptions (available ++ [ UnitOrder.CancelOption ]))
+                    UnitOrder.enabledOptions choices.orders
+                        |> arrangeOptions
 
                 adjacent : Maybe UnitOrder.MenuOption
                 adjacent =
@@ -3149,8 +3164,7 @@ superUpdate lobbyId msg model =
         |> update lobbyId msg
         |> E.andThen (recordUserInteraction lobbyId msg)
         |> E.andThen (withLayoutMeasurement (workspaceLayout model))
-        |> E.and (E.audio (playAudio msg model))
-        |> E.andThen (withPlaybackAudio model)
+        |> withAudio msg model
 
 
 handleSessionResponse :
@@ -3633,8 +3647,8 @@ handleFactoryDialogMsg position focusDeployButton msg model =
                             (cost <= balance)
                                 && (availability /= Factory.SlotsFull)
 
-                        purchaseEffect : Eff Msg
-                        purchaseEffect =
+                        purchaseFocus : Eff Msg
+                        purchaseFocus =
                             if availability == Factory.LastSlot then
                                 E.focus
                                     { htmlId = FactoryDialog.slotsHtmlId }
@@ -3654,7 +3668,7 @@ handleFactoryDialogMsg position focusDeployButton msg model =
                                 , product = product
                                 }
                             )
-                            purchaseEffect
+                            purchaseFocus
                             model
 
                     else
@@ -3837,9 +3851,7 @@ update lobbyId msg model =
             in
             if choseDeploymentSquare then
                 ( next
-                , E.focus
-                    { htmlId = OrderMenu.optionHtmlId (UnitOrder.OrderOption UnitOrder.Move) }
-                    FocusCompleted
+                , focusAdjacentOrder identity Nothing next
                 )
 
             else
@@ -4173,9 +4185,7 @@ update lobbyId msg model =
                 |> E.withOut
 
         DirectionKeyPressed direction ->
-            model
-                |> saveDirection direction
-                |> E.withOut
+            E.withOut (saveDirection direction model)
 
         PathDirectionKeyPressed direction ->
             model
@@ -4183,9 +4193,11 @@ update lobbyId msg model =
                 |> E.withOut
 
         PathEnterPressed ->
-            model
-                |> confirmPath
-                |> E.withOut
+            if canConfirmPath model then
+                E.withOut (confirmPath model)
+
+            else
+                E.withOut model
 
         CancelOrderClicked ->
             if orderingFactoryDeployment model then
@@ -4381,34 +4393,42 @@ update lobbyId msg model =
 
 handleBattlefieldMsg : Battlefield.Msg -> Model -> Model
 handleBattlefieldMsg msg model =
+    let
+        click : { detail : Int } -> (Model -> Model) -> Model
+        click details action =
+            if suppressesBattlefieldClick details model then
+                model
+
+            else
+                action model
+
+        navigate :
+            (BattlefieldNavigation.Model -> BattlefieldNavigation.Model)
+            -> Model
+        navigate change =
+            navigateBattlefield change model
+    in
     case msg of
         Battlefield.PanLeftClicked ->
-            model
-                |> navigateBattlefield BattlefieldNavigation.panLeft
+            navigate BattlefieldNavigation.panLeft
 
         Battlefield.PanRightClicked ->
-            model
-                |> navigateBattlefield BattlefieldNavigation.panRight
+            navigate BattlefieldNavigation.panRight
 
         Battlefield.PanUpClicked ->
-            model
-                |> navigateBattlefield BattlefieldNavigation.panUp
+            navigate BattlefieldNavigation.panUp
 
         Battlefield.PanDownClicked ->
-            model
-                |> navigateBattlefield BattlefieldNavigation.panDown
+            navigate BattlefieldNavigation.panDown
 
         Battlefield.ZoomInClicked ->
-            model
-                |> navigateBattlefield BattlefieldNavigation.zoomIn
+            navigate BattlefieldNavigation.zoomIn
 
         Battlefield.ZoomOutClicked ->
-            model
-                |> navigateBattlefield BattlefieldNavigation.zoomOut
+            navigate BattlefieldNavigation.zoomOut
 
         Battlefield.ResetViewClicked ->
-            model
-                |> navigateBattlefield BattlefieldNavigation.resetViewport
+            navigate BattlefieldNavigation.resetViewport
 
         Battlefield.RotationChoicesMsg rotationMsg ->
             case rotationMsg of
@@ -4428,19 +4448,15 @@ handleBattlefieldMsg msg model =
                     else
                         saveDirection direction model
 
-        Battlefield.ClickedUnit id click ->
-            if suppressesBattlefieldClick click model then
-                model
-
-            else
-                selectUnit id model
+        Battlefield.ClickedUnit id details ->
+            click details (selectUnit id)
 
         Battlefield.PressedEnterOnUnit id ->
             let
                 confirmsSelectedUnitPreview : Bool
                 confirmsSelectedUnitPreview =
                     (pathPreview model /= Nothing)
-                        && (Maybe.map .id (selectedUnit model) == Just id)
+                        && (selectedUnitId model == Just id)
             in
             if confirmsSelectedUnitPreview then
                 confirmPath model
@@ -4449,26 +4465,19 @@ handleBattlefieldMsg msg model =
                 selectUnit id model
 
         Battlefield.PressedSpaceOnUnit id ->
-            model
-                |> selectUnit id
+            selectUnit id model
 
         Battlefield.MouseOverUnit id ->
             previewUnit id model
 
-        Battlefield.ClickedDepot position click ->
-            if suppressesBattlefieldClick click model then
-                model
-
-            else
-                selectTile position model
+        Battlefield.ClickedDepot position details ->
+            click details (selectTile position)
 
         Battlefield.PressedEnterOnDepot position ->
-            model
-                |> selectTile position
+            selectTile position model
 
         Battlefield.PressedSpaceOnDepot position ->
-            model
-                |> selectTile position
+            selectTile position model
 
         Battlefield.MouseOverDepot position ->
             if planningLocked model then
@@ -4477,12 +4486,8 @@ handleBattlefieldMsg msg model =
             else
                 previewTile position model
 
-        Battlefield.ClickedDepotStock position click ->
-            if suppressesBattlefieldClick click model then
-                model
-
-            else
-                selectDepotStock position model
+        Battlefield.ClickedDepotStock position details ->
+            click details (selectDepotStock position)
 
         Battlefield.PressedEnterOnDepotStock position ->
             selectDepotStock position model
@@ -4490,20 +4495,14 @@ handleBattlefieldMsg msg model =
         Battlefield.PressedSpaceOnDepotStock position ->
             selectDepotStock position model
 
-        Battlefield.ClickedTile position click ->
-            if suppressesBattlefieldClick click model then
-                model
-
-            else
-                selectTile position model
+        Battlefield.ClickedTile position details ->
+            click details (selectTile position)
 
         Battlefield.PressedEnterOnTile position ->
-            model
-                |> selectTile position
+            selectTile position model
 
         Battlefield.PressedSpaceOnTile position ->
-            model
-                |> selectTile position
+            selectTile position model
 
         Battlefield.FocusedBoardUnit id ->
             if choosingIndirectFire model then
@@ -4542,11 +4541,13 @@ handleBattlefieldMsg msg model =
                     (BattlefieldNavigation.scroll anchor delta)
 
         Battlefield.HomePressed ->
-            model
-                |> navigateBattlefield BattlefieldNavigation.resetViewport
+            navigate BattlefieldNavigation.resetViewport
 
 
-handleBattlefieldTouch : BattlefieldNavigation.TouchInput -> Model -> Model
+handleBattlefieldTouch :
+    BattlefieldNavigation.TouchInput
+    -> Model
+    -> Model
 handleBattlefieldTouch input model =
     let
         mode : BattlefieldNavigation.DragMode
@@ -4565,7 +4566,10 @@ handleBattlefieldTouch input model =
         next =
             navigateBattlefield (always touched.navigation) model
 
-        traceContact : BattlefieldNavigation.TouchRoute -> Model -> Model
+        traceContact :
+            BattlefieldNavigation.TouchRoute
+            -> Model
+            -> Model
         traceContact contact =
             case contact of
                 BattlefieldNavigation.TraceAt point ->
@@ -4593,20 +4597,55 @@ touchRouteCoordinate model viewport contact =
             )
 
 
+touchRouteTile : Point -> Model -> Maybe Coordinate
+touchRouteTile point model =
+    case ( pathPreview model, model.battlefieldViewport ) of
+        ( Just _, Just viewport ) ->
+            touchRouteCoordinate model viewport point
+
+        _ ->
+            Nothing
+
+
 applyTouchRoute :
     (Coordinate -> Model -> Model)
     -> Point
     -> Model
     -> Model
 applyTouchRoute action point model =
-    case ( pathPreview model, model.battlefieldViewport ) of
-        ( Just _, Just viewport ) ->
-            touchRouteCoordinate model viewport point
-                |> Maybe.map (\position -> action position model)
-                |> Maybe.withDefault model
+    touchRouteTile point model
+        |> Maybe.map (\position -> action position model)
+        |> Maybe.withDefault model
+
+
+{-| Project the release against the original board. Selecting the
+destination can close the preview or move the camera to another unit.
+-}
+touchPickedTile :
+    BattlefieldNavigation.TouchInput
+    -> { before : Model, after : Model }
+    -> Bool
+touchPickedTile input { before, after } =
+    let
+        pickedTile : BattlefieldNavigation.TouchRoute -> Bool
+        pickedTile contact =
+            case contact of
+                BattlefieldNavigation.TraceAt _ ->
+                    False
+
+                BattlefieldNavigation.ReleaseAt point ->
+                    touchRouteTile point before /= Nothing
+    in
+    case input of
+        BattlefieldNavigation.TouchEnded _ ->
+            BattlefieldNavigation.touchRoute input
+                { before = before.navigation
+                , after = after.navigation
+                }
+                |> List.any pickedTile
 
         _ ->
-            model
+            False
 
 
 routeEdgePan :
@@ -5299,23 +5338,10 @@ handleOrderMsg lobbyId orderMsg model =
                 |> E.withOut
 
         OrderMenu.OrderPicked unitId order ->
-            let
-                activeMenu : Maybe UnitId
-                activeMenu =
-                    TurnLifecycle.planning model.currentTurn.phase
-                        |> Maybe.andThen OrderPlanning.orderMenuUnitId
-
-                canPickOrder : Bool
-                canPickOrder =
-                    (activeMenu == Just unitId)
-                        && not (planningLocked model)
-                        && not (hasDialog model)
-            in
-            if canPickOrder then
+            if canPickOrder unitId model then
                 model
                     |> applyOrder order
                     |> recordPlayerActivity lobbyId
-                    |> E.and (E.audio (orderPickAudio order))
 
             else
                 E.withOut model
@@ -5331,32 +5357,17 @@ handleOrderMsg lobbyId orderMsg model =
             )
 
 
-orderPickAudio : UnitOrder.Order -> Audio.Event
-orderPickAudio order =
-    case order of
-        UnitOrder.StandGround ->
-            Audio.affirm
-
-        UnitOrder.HoldPosition ->
-            Audio.confirm
-
-        UnitOrder.Move ->
-            Audio.affirm
-
-        UnitOrder.AttackMove ->
-            Audio.affirm
-
-        UnitOrder.IndirectFire ->
-            Audio.affirm
-
-        UnitOrder.Sabotage ->
-            Audio.confirm
-
-        UnitOrder.DigIn ->
-            Audio.confirm
-
-        UnitOrder.Ambush ->
-            Audio.affirm
+canPickOrder : UnitId -> Model -> Bool
+canPickOrder unitId model =
+    let
+        activeMenu : Maybe UnitId
+        activeMenu =
+            TurnLifecycle.planning model.currentTurn.phase
+                |> Maybe.andThen OrderPlanning.orderMenuUnitId
+    in
+    (activeMenu == Just unitId)
+        && not (planningLocked model)
+        && not (hasDialog model)
 
 
 recordUserInteraction : LobbyId -> Msg -> Model -> ( Model, Eff Msg )
@@ -5704,12 +5715,14 @@ battlefieldMsgCountsAsInteraction msg =
 ----------------------------------------------------------------
 
 
-{-| Classify message intent for UI feedback. Continuous input and background
-work stay silent; focus and release notifications do not duplicate an action cue.
-Clicks ignored after panning also stay silent.
+{-| Use the original interaction to identify the action and the
+resulting state to distinguish accepted and rejected choices.
 -}
-playAudio : Msg -> Model -> Audio.Event
-playAudio msg model =
+playAudio :
+    Msg
+    -> { before : Model, after : Model }
+    -> Audio.Event
+playAudio msg ({ before, after } as transition) =
     case msg of
         InspectedFactoryClicked _ ->
             Audio.affirm
@@ -5721,6 +5734,18 @@ playAudio msg model =
 
                 FactoryDialog.Closed ->
                     Audio.cancel
+
+                FactoryDialog.BuyClicked _ ->
+                    let
+                        purchases : Model -> List Plan.Purchase
+                        purchases =
+                            shownFactoryPlan >> Plan.purchases
+                    in
+                    if purchases before /= purchases after then
+                        Audio.factoryPurchase
+
+                    else
+                        Audio.none
 
                 _ ->
                     Audio.affirm
@@ -5764,112 +5789,8 @@ playAudio msg model =
         RouteEdgeFrameElapsed _ ->
             Audio.none
 
-        BattlefieldMsg battlefieldMsg ->
-            case battlefieldMsg of
-                Battlefield.PanLeftClicked ->
-                    Audio.affirm
-
-                Battlefield.PanRightClicked ->
-                    Audio.affirm
-
-                Battlefield.PanUpClicked ->
-                    Audio.affirm
-
-                Battlefield.PanDownClicked ->
-                    Audio.affirm
-
-                Battlefield.ZoomInClicked ->
-                    Audio.affirm
-
-                Battlefield.ZoomOutClicked ->
-                    Audio.affirm
-
-                Battlefield.ResetViewClicked ->
-                    Audio.affirm
-
-                Battlefield.RotationChoicesMsg rotationMsg ->
-                    case rotationMsg of
-                        RotationChoices.MouseMovedOverDirection _ ->
-                            Audio.none
-
-                        RotationChoices.FocusedDirection _ ->
-                            Audio.none
-
-                        RotationChoices.ClickedDirection _ ->
-                            if BattlefieldNavigation.suppressesClick model.navigation then
-                                Audio.none
-
-                            else
-                                Audio.confirm
-
-                        RotationChoices.DirectionActivationKeyPressed _ ->
-                            Audio.confirm
-
-                Battlefield.ClickedUnit _ click ->
-                    battlefieldClickAudio click model
-
-                Battlefield.PressedEnterOnUnit _ ->
-                    Audio.affirm
-
-                Battlefield.PressedSpaceOnUnit _ ->
-                    Audio.affirm
-
-                Battlefield.MouseOverUnit _ ->
-                    Audio.none
-
-                Battlefield.ClickedDepot _ click ->
-                    battlefieldClickAudio click model
-
-                Battlefield.PressedEnterOnDepot _ ->
-                    Audio.affirm
-
-                Battlefield.PressedSpaceOnDepot _ ->
-                    Audio.affirm
-
-                Battlefield.MouseOverDepot _ ->
-                    Audio.none
-
-                Battlefield.ClickedDepotStock _ click ->
-                    battlefieldClickAudio click model
-
-                Battlefield.PressedEnterOnDepotStock _ ->
-                    Audio.affirm
-
-                Battlefield.PressedSpaceOnDepotStock _ ->
-                    Audio.affirm
-
-                Battlefield.ClickedTile _ click ->
-                    battlefieldClickAudio click model
-
-                Battlefield.PressedEnterOnTile _ ->
-                    Audio.affirm
-
-                Battlefield.PressedSpaceOnTile _ ->
-                    Audio.affirm
-
-                Battlefield.FocusedBoardUnit _ ->
-                    Audio.none
-
-                Battlefield.FocusedBoardTile _ ->
-                    Audio.none
-
-                Battlefield.TargetPreviewLeft ->
-                    Audio.none
-
-                Battlefield.MouseOverTile _ ->
-                    Audio.none
-
-                Battlefield.TouchInputReceived _ ->
-                    Audio.none
-
-                Battlefield.PointerPressed _ ->
-                    Audio.none
-
-                Battlefield.WheelScrolled _ _ ->
-                    Audio.none
-
-                Battlefield.HomePressed ->
-                    Audio.affirm
+        BattlefieldMsg boardMsg ->
+            battlefieldAudio boardMsg transition
 
         BattlefieldNavigationMsg navigationMsg ->
             case navigationMsg of
@@ -5893,8 +5814,12 @@ playAudio msg model =
                 OrderMenu.OrderFocused _ ->
                     Audio.none
 
-                OrderMenu.OrderPicked _ _ ->
-                    Audio.none
+                OrderMenu.OrderPicked unitId order ->
+                    if canPickOrder unitId before then
+                        orderPickAudio order
+
+                    else
+                        Audio.none
 
                 OrderMenu.ArrowedUpOrderMenu _ ->
                     Audio.affirm
@@ -6053,13 +5978,17 @@ playAudio msg model =
                     Audio.affirm
 
         DirectionKeyPressed _ ->
-            Audio.confirm
+            directionAudio transition
 
         PathDirectionKeyPressed _ ->
             Audio.affirm
 
         PathEnterPressed ->
-            Audio.confirm
+            if canConfirmPath before then
+                destinationAudio Audio.confirm transition
+
+            else
+                Audio.none
 
         NextUnorderedUnitKeyPressed ->
             Audio.affirm
@@ -6179,7 +6108,7 @@ playAudio msg model =
                             Audio.none
 
                         PlaybackPresentation.CombatEnterReleased ->
-                            if canContinueCombatWithEnter model then
+                            if canContinueCombatWithEnter before then
                                 Audio.confirm
 
                             else
@@ -6198,13 +6127,198 @@ playAudio msg model =
             Audio.none
 
 
-battlefieldClickAudio : { detail : Int } -> Model -> Audio.Event
-battlefieldClickAudio click model =
-    if suppressesBattlefieldClick click model then
-        Audio.none
+battlefieldAudio :
+    Battlefield.Msg
+    -> { before : Model, after : Model }
+    -> Audio.Event
+battlefieldAudio msg ({ before } as transition) =
+    let
+        click : { detail : Int } -> Audio.Event
+        click details =
+            if suppressesBattlefieldClick details before then
+                Audio.none
+
+            else
+                destinationAudio Audio.affirm transition
+    in
+    case msg of
+        Battlefield.PanLeftClicked ->
+            Audio.affirm
+
+        Battlefield.PanRightClicked ->
+            Audio.affirm
+
+        Battlefield.PanUpClicked ->
+            Audio.affirm
+
+        Battlefield.PanDownClicked ->
+            Audio.affirm
+
+        Battlefield.ZoomInClicked ->
+            Audio.affirm
+
+        Battlefield.ZoomOutClicked ->
+            Audio.affirm
+
+        Battlefield.ResetViewClicked ->
+            Audio.affirm
+
+        Battlefield.RotationChoicesMsg rotationMsg ->
+            case rotationMsg of
+                RotationChoices.MouseMovedOverDirection _ ->
+                    Audio.none
+
+                RotationChoices.FocusedDirection _ ->
+                    Audio.none
+
+                RotationChoices.DirectionActivationKeyPressed _ ->
+                    directionAudio transition
+
+                RotationChoices.ClickedDirection _ ->
+                    if BattlefieldNavigation.suppressesClick before.navigation then
+                        Audio.none
+
+                    else
+                        directionAudio transition
+
+        Battlefield.ClickedUnit _ details ->
+            click details
+
+        Battlefield.PressedEnterOnUnit _ ->
+            destinationAudio Audio.affirm transition
+
+        Battlefield.PressedSpaceOnUnit _ ->
+            destinationAudio Audio.affirm transition
+
+        Battlefield.MouseOverUnit _ ->
+            Audio.none
+
+        Battlefield.ClickedDepot _ details ->
+            click details
+
+        Battlefield.PressedEnterOnDepot _ ->
+            destinationAudio Audio.affirm transition
+
+        Battlefield.PressedSpaceOnDepot _ ->
+            destinationAudio Audio.affirm transition
+
+        Battlefield.MouseOverDepot _ ->
+            Audio.none
+
+        Battlefield.ClickedDepotStock _ details ->
+            click details
+
+        Battlefield.PressedEnterOnDepotStock _ ->
+            destinationAudio Audio.affirm transition
+
+        Battlefield.PressedSpaceOnDepotStock _ ->
+            destinationAudio Audio.affirm transition
+
+        Battlefield.ClickedTile _ details ->
+            click details
+
+        Battlefield.PressedEnterOnTile _ ->
+            destinationAudio Audio.affirm transition
+
+        Battlefield.PressedSpaceOnTile _ ->
+            destinationAudio Audio.affirm transition
+
+        Battlefield.FocusedBoardUnit _ ->
+            Audio.none
+
+        Battlefield.FocusedBoardTile _ ->
+            Audio.none
+
+        Battlefield.TargetPreviewLeft ->
+            Audio.none
+
+        Battlefield.MouseOverTile _ ->
+            Audio.none
+
+        Battlefield.TouchInputReceived input ->
+            if touchPickedTile input transition then
+                destinationAudio Audio.affirm transition
+
+            else
+                Audio.none
+
+        Battlefield.PointerPressed _ ->
+            Audio.none
+
+        Battlefield.WheelScrolled _ _ ->
+            Audio.none
+
+        Battlefield.HomePressed ->
+            Audio.affirm
+
+
+{-| Accepted deployments and indirect targets leave the picker. Moves and
+unloads report rejection directly, since a valid exit can advance to another
+passenger. An explicit retry can be rejected without changing the model.
+-}
+destinationAudio :
+    Audio.Event
+    -> { before : Model, after : Model }
+    -> Audio.Event
+destinationAudio accepted { before, after } =
+    let
+        rejected : Bool
+        rejected =
+            (destinationFeedback after == DestinationUnavailable)
+                || choosingIndirectFire after
+                || (factoryDeploymentSquares after /= Nothing)
+    in
+    if planningLocked after then
+        Audio.affirm
+
+    else if rejected then
+        Audio.invalid
+
+    else if factoryDeploymentSquares before /= Nothing then
+        Audio.factoryDeploy
 
     else
-        Audio.affirm
+        accepted
+
+
+directionAudio : { before : Model, after : Model } -> Audio.Event
+directionAudio { before, after } =
+    if not (canSaveDirection before) then
+        Audio.none
+
+    else if choosingDirection after then
+        Audio.invalid
+
+    else
+        Audio.confirm
+
+
+orderPickAudio : UnitOrder.Order -> Audio.Event
+orderPickAudio order =
+    case order of
+        UnitOrder.StandGround ->
+            Audio.affirm
+
+        UnitOrder.HoldPosition ->
+            Audio.confirm
+
+        UnitOrder.Move ->
+            Audio.affirm
+
+        UnitOrder.AttackMove ->
+            Audio.affirm
+
+        UnitOrder.IndirectFire ->
+            Audio.affirm
+
+        UnitOrder.Sabotage ->
+            Audio.confirm
+
+        UnitOrder.DigIn ->
+            Audio.confirm
+
+        UnitOrder.Ambush ->
+            Audio.affirm
 
 
 playbackAudioInputs : Model -> PlaybackAudio.Inputs
@@ -6216,13 +6330,26 @@ playbackAudioInputs model =
     }
 
 
-withPlaybackAudio : Model -> Model -> ( Model, Eff Msg )
-withPlaybackAudio before model =
-    ( model
-    , PlaybackAudio.transition
-        { before = playbackAudioInputs before
-        , after = playbackAudioInputs model
-        }
+withAudio :
+    Msg
+    -> Model
+    -> ( Model, Eff Msg )
+    -> ( Model, Eff Msg )
+withAudio msg before ( after, effect ) =
+    let
+        cue : Audio.Event
+        cue =
+            playAudio msg { before = before, after = after }
+    in
+    ( after
+    , E.batch
+        [ E.audio cue
+        , effect
+        , PlaybackAudio.transition
+            { before = playbackAudioInputs before
+            , after = playbackAudioInputs after
+            }
+        ]
     )
 
 
@@ -6537,10 +6664,14 @@ battlefieldView model =
         presentation =
             battlefieldPresentation model
 
+        units : List Unit
+        units =
+            unitsWithActiveDeployment model
+
         args : Battlefield.Args
         args =
             { map = model.map
-            , units = unitsWithActiveDeployment model
+            , units = units
             , buildings = model.buildings
             , supplyCrates = model.supplyCrates
             , visibleTiles = model.visibleTiles
@@ -6548,7 +6679,10 @@ battlefieldView model =
             , armyStyle = armyStyle model
             , selected = selectedPosition model
             , selectedUnitId = selectedUnit model |> Maybe.map .id
-            , facingUnits = List.filter (unitShowsFacing model) model.units |> List.map .id
+            , facingUnits =
+                units
+                    |> List.filter (unitShowsFacing model)
+                    |> List.map .id
             , combatFacingStyle = Features.combatFacingStyle model.shared.features
             , presentation = presentation
             }
@@ -6607,6 +6741,7 @@ battlefieldPresentation model =
                             (shownFactoryPlan model)
                     , factoryDeployments = plannedFactoryDeployments model
                     }
+                , readyFactories = readyFactories model
                 , interaction = unitBattlefieldInteraction model
                 }
 
@@ -6639,8 +6774,8 @@ plannedFactoryDeployments model =
                             unit
             in
             { unit = placed
-            , path = deployment.path
-            , attackDirection = deployment.attackDirection
+            , path = Plan.path deployment
+            , attackDirection = Plan.attackDirection deployment
             }
     in
     List.map marker (reinforcements model)
@@ -6700,7 +6835,7 @@ orderBattlefieldInteraction model =
                             let
                                 purpose : Battlefield.DestinationPurpose
                                 purpose =
-                                    case planning.purpose of
+                                    case MovePlanning.purpose planning of
                                         MovePlanning.NormalMove ->
                                             Battlefield.MoveDestination
 
@@ -6708,7 +6843,7 @@ orderBattlefieldInteraction model =
                                             Battlefield.AttackMoveDestination
                             in
                             Battlefield.ChoosingDestination
-                                { options = planning.options
+                                { options = MovePlanning.options planning
                                 , purpose = purpose
                                 , path = planning.preview.path
                                 }
@@ -6778,24 +6913,9 @@ viewControls zoom =
 
 visibleFinances : Model -> Maybe Finances.Status
 visibleFinances model =
-    CurrentTurn.playbackResources model.currentTurn
-        |> Maybe.map .finances
+    CurrentTurn.playbackFinances model.currentTurn
         |> Maybe.withDefault model.finances
         |> Finances.status
-
-
-visibleFuelReserve : Model -> Maybe FuelReserve.Status
-visibleFuelReserve model =
-    case CurrentTurn.playbackResources model.currentTurn of
-        Just opening ->
-            FuelReserve.status opening.fuelReserve
-
-        Nothing ->
-            FuelReserve.status model.fuelReserve
-                |> Maybe.map
-                    (\status ->
-                        { status | balance = (fuelReservations model).available }
-                    )
 
 
 desktopView : Model -> List (Html Msg)
@@ -6812,7 +6932,6 @@ desktopView model =
                 , turnNumber = displayedTurnNumber model
                 , matchup = model.matchup
                 , finances = visibleFinances model
-                , fuelReserve = visibleFuelReserve model
                 , mobile = False
                 }
                 |> H.map GameMenuMsg
@@ -6867,7 +6986,6 @@ mobileView model =
                         , turnNumber = displayedTurnNumber model
                         , matchup = model.matchup
                         , finances = visibleFinances model
-                        , fuelReserve = visibleFuelReserve model
                         , mobile = True
                         }
                         |> H.map GameMenuMsg
@@ -7006,7 +7124,7 @@ mobileOrdersPanel model =
             H.div
                 [ A.css [ S.col, S.g2 ] ]
                 [ title
-                , OrderMenu.embedded model.buildings model.map choices
+                , OrderMenu.embedded choices
                     |> H.map OrderMenuMsg
                 ]
 
@@ -7045,11 +7163,17 @@ mobileOrdersPanel model =
 
                         instruction : String
                         instruction =
-                            if choosingFacing then
+                            if aimingInPlace model then
+                                "choose a direction to attack in place"
+
+                            else if choosingFacing then
                                 "choose a direction on the map"
 
                             else if choosingIndirectFire model then
                                 "tap a target on the map"
+
+                            else if canAttackInPlace model then
+                                "drag a route or tap your square to attack in place."
 
                             else if pathPreview model /= Nothing then
                                 "drag to trace a route, or tap a destination."
@@ -7231,7 +7355,6 @@ orderMenu model =
                 Just position ->
                     OrderMenu.toHtml
                         Battlefield.projection
-                        model.buildings
                         model.map
                         (BattlefieldNavigation.camera model.navigation)
                         position
@@ -7343,7 +7466,7 @@ battlefieldSelectionView layout model =
 
                         choosingFacing : Bool
                         choosingFacing =
-                            choosingDirection model && (orderingDismount || not (choosingAmbush model))
+                            choosingDirection model && not (choosingAmbush model)
                     in
                     (Maybe.map .id (selectedUnit model) == Just unit.id)
                         && not cancelInFooter
@@ -7444,8 +7567,23 @@ movementView model =
                         , H.p [] [ H.text ("supplies: normal upkeep + " ++ String.fromInt unit.combatRules.readinessCost ++ " readiness") ]
                         ]
 
+                    else if aimingInPlace model then
+                        [ H.p []
+                            [ H.text "attack in place. choose a direction on the map or press an arrow key or wasd." ]
+                        ]
+
                     else if choosingDirection model then
                         [ H.p [] [ H.text "choose final attack direction around the destination. click to save, or press an arrow key or wasd." ]
+                        ]
+
+                    else if canAttackInPlace model then
+                        [ H.p []
+                            [ H.text "trace a route. to attack in place, select your square or press enter." ]
+                        ]
+
+                    else if choosingAttackRoute model then
+                        [ H.p []
+                            [ H.text "trace a route to a highlighted square." ]
                         ]
 
                     else
@@ -7500,7 +7638,7 @@ previewLoadingNotice model unit =
 
                 canLoad : Bool
                 canLoad =
-                    (planning.purpose == MovePlanning.NormalMove)
+                    (MovePlanning.purpose planning == MovePlanning.NormalMove)
                         && MovePlanning.canStop planning destination
             in
             if canLoad then
@@ -7560,15 +7698,29 @@ savedOrderLabel : Model -> Unit -> Maybe String
 savedOrderLabel model unit =
     case Plan.deploymentFor unit.id (shownFactoryPlan model) of
         Just deployment ->
-            case boardingPartner model unit (Plan.finalPosition deployment) of
-                Just _ ->
+            let
+                partner : Maybe Unit
+                partner =
+                    boardingPartner model unit (Plan.finalPosition deployment)
+            in
+            case ( deployment.order, partner ) of
+                ( Plan.LoadDrums _ Nothing, Nothing ) ->
+                    Just "deploy and load fuel drums"
+
+                ( Plan.LoadDrums _ _, _ ) ->
+                    Just "deploy and load cargo"
+
+                ( Plan.PickUpGroundFreight _, _ ) ->
+                    Just "deploy and load cargo"
+
+                ( _, Just _ ) ->
                     if unit.kind == UnitKind.Truck then
                         Just "deploy and load passengers"
 
                     else
                         Just "deploy and board truck"
 
-                Nothing ->
+                ( _, Nothing ) ->
                     Just "deploy"
 
         Nothing ->
@@ -7653,7 +7805,7 @@ unitShowsFacing model unit =
     let
         previewingFacing : Bool
         previewingFacing =
-            (choosingAmbush model || choosingStandGround model)
+            (choosingAmbush model || choosingStandGround model || aimingInPlace model)
                 && (Maybe.map .unitId (rotationSelection model) == Just unit.id)
 
         stationaryFacingOrder : PlannedOrder -> Bool
@@ -8150,9 +8302,6 @@ gameMenuDialog model _ =
                 , cashIncome =
                     visibleFinances model
                         |> Maybe.map .estimatedIncome
-                , fuelProduction =
-                    visibleFuelReserve model
-                        |> Maybe.map .incomePerTurn
                 }
                 |> Dialog.map GameMenuMsg
                 |> Just
@@ -8354,16 +8503,145 @@ planningDialog model _ =
             Nothing
 
 
-factoryDetails : Coordinate -> Model -> FactoryDialog.Details
-factoryDetails position model =
+{-| Only the player's surviving factories contribute stock to the snapshot.
+Stop checking a factory once one of its deploy buttons is available.
+-}
+readyFactories : Model -> List Coordinate
+readyFactories model =
+    if planningLocked model then
+        []
+
+    else
+        let
+            canDeployCrate : Coordinate -> Bool
+            canDeployCrate position =
+                let
+                    crates : Factory.Crates
+                    crates =
+                        factoryCrates position model
+                in
+                crateDeploymentStatus position crates model
+                    == FactoryDialog.CrateReady
+
+            factoriesWithCrates : List Coordinate
+            factoriesWithCrates =
+                model.factory.crateStock
+                    |> List.map .factory
+                    |> List.filter canDeployCrate
+        in
+        case List.filter QueuedUnit.isReady model.factory.units of
+            [] ->
+                factoriesWithCrates
+
+            ready ->
+                let
+                    status : QueuedUnit -> FactoryDialog.DeploymentStatus
+                    status =
+                        deploymentStatus model
+
+                    include : QueuedUnit -> List Coordinate -> List Coordinate
+                    include unit positions =
+                        if List.member unit.factory positions then
+                            positions
+
+                        else if status unit == FactoryDialog.Ready then
+                            unit.factory :: positions
+
+                        else
+                            positions
+                in
+                List.foldl include factoriesWithCrates ready
+
+
+crateDeploymentStatus :
+    Coordinate
+    -> Factory.Crates
+    -> Model
+    -> FactoryDialog.CrateStatus
+crateDeploymentStatus position crates model =
+    if List.isEmpty (crateDeploymentSquares position crates model) then
+        FactoryDialog.CrateSquaresBlocked
+
+    else
+        FactoryDialog.CrateReady
+
+
+{-| Build reservations before returning the per-unit function so
+the whole queue shares the current plan's exits.
+-}
+deploymentStatus :
+    Model
+    -> QueuedUnit
+    -> FactoryDialog.DeploymentStatus
+deploymentStatus model unit =
     let
         plan : Plan
         plan =
             shownFactoryPlan model
 
+        orders : List PlannedOrder
+        orders =
+            plannedOrders model
+
+        deploying : List Factory.Reinforcement
+        deploying =
+            reinforcements model
+    in
+    case Plan.deploymentFor unit.id plan of
+        Just deployment ->
+            let
+                boardingTruck : Maybe UnitId
+                boardingTruck =
+                    deploying
+                        |> ListUtil.find (\entry -> entry.queued.id == unit.id)
+                        |> Maybe.andThen (Factory.parkedTruck model.units orders)
+            in
+            case boardingTruck of
+                Just _ ->
+                    FactoryDialog.BoardingTruck deployment.destination
+
+                Nothing ->
+                    FactoryDialog.Planned deployment.destination
+
+        Nothing ->
+            if loadingAtFactory orders unit.id then
+                FactoryDialog.LoadingOntoTruck
+
+            else
+                let
+                    exits : Factory.ExitReservations
+                    exits =
+                        Factory.exitReservations
+                            (ownPlayerNumber model)
+                            model.units
+                            orders
+                            deploying
+
+                    targets : List Factory.DeploymentTarget
+                    targets =
+                        factoryUnitPreview model unit
+                            |> Maybe.map
+                                (Factory.deploymentTargets
+                                    model.map
+                                    model.movementRules
+                                    exits
+                                    unit
+                                )
+                            |> Maybe.withDefault []
+                in
+                if List.isEmpty targets then
+                    FactoryDialog.SquaresBlocked
+
+                else
+                    FactoryDialog.Ready
+
+
+factoryDetails : Coordinate -> Model -> FactoryDialog.Details
+factoryDetails position model =
+    let
         production : Factory.Production
         production =
-            Factory.productionAt position model.factory plan
+            Factory.productionAt position model.factory (shownFactoryPlan model)
 
         crates : Factory.Crates
         crates =
@@ -8371,11 +8649,7 @@ factoryDetails position model =
 
         crateStatus : FactoryDialog.CrateStatus
         crateStatus =
-            if List.isEmpty (crateDeploymentSquares position crates model) then
-                FactoryDialog.CrateSquaresBlocked
-
-            else
-                FactoryDialog.CrateReady
+            crateDeploymentStatus position crates model
 
         crateRows : List FactoryDialog.CrateStatus
         crateRows =
@@ -8383,95 +8657,28 @@ factoryDetails position model =
                 ++ List.repeat crates.loading FactoryDialog.CrateLoadingOntoTruck
                 ++ List.repeat crates.available crateStatus
 
-        availability :
-            Factory.ExitReservations
-            -> QueuedUnit
-            -> FactoryDialog.DeploymentStatus
-        availability exits unit =
-            if loadingAtFactory unit.id model then
-                FactoryDialog.LoadingOntoTruck
-
-            else
-                case factoryFuelShortage model.unitStats fuel unit.kind of
-                    Just required ->
-                        FactoryDialog.NeedsFuel required
-
-                    Nothing ->
-                        let
-                            targets : List Factory.DeploymentTarget
-                            targets =
-                                factoryUnitPreview model unit
-                                    |> Maybe.map
-                                        (Factory.deploymentTargets
-                                            model.map
-                                            model.movementRules
-                                            exits
-                                            unit
-                                        )
-                                    |> Maybe.withDefault []
-                        in
-                        if List.isEmpty targets then
-                            FactoryDialog.SquaresBlocked
-
-                        else
-                            FactoryDialog.Ready
-
-        deploymentRow :
-            Factory.ExitReservations
-            -> QueuedUnit
-            -> FactoryDialog.DeploymentRow
-        deploymentRow exits unit =
-            let
-                status : FactoryDialog.DeploymentStatus
-                status =
-                    case Plan.deploymentFor unit.id plan of
-                        Just deployment ->
-                            case
-                                reinforcement model deployment
-                                    |> Maybe.andThen
-                                        (Factory.parkedTruck
-                                            model.units
-                                            (plannedOrders model)
-                                        )
-                            of
-                                Just _ ->
-                                    FactoryDialog.BoardingTruck deployment.destination
-
-                                Nothing ->
-                                    FactoryDialog.Planned deployment.destination
-
-                        Nothing ->
-                            availability exits unit
-            in
-            { unit = unit
-            , status = status
-            }
-
         readyRows : List FactoryDialog.DeploymentRow
         readyRows =
             case production.ready of
                 [] ->
                     []
 
-                _ ->
+                ready ->
                     let
-                        exits : Factory.ExitReservations
-                        exits =
-                            Factory.exitReservations
-                                (ownPlayerNumber model)
-                                model.units
-                                (plannedOrders model)
-                                (reinforcements model)
-                    in
-                    List.map (deploymentRow exits) production.ready
+                        status : QueuedUnit -> FactoryDialog.DeploymentStatus
+                        status =
+                            deploymentStatus model
 
-        fuel : Maybe FuelReserve.Reservations
-        fuel =
-            factoryFuel model
+                        row : QueuedUnit -> FactoryDialog.DeploymentRow
+                        row unit =
+                            { unit = unit
+                            , status = status unit
+                            }
+                    in
+                    List.map row ready
     in
     { player = ownPlayerNumber model
     , cash = factoryAvailableCash model
-    , fuel = fuel
     , buildTurns = model.factory.buildTurns
     , catalog = model.factory.catalog
     , cratePrice = model.factory.cratePrice
@@ -8754,7 +8961,7 @@ keyCommands model =
         orderShortcuts =
             case activeOrderMenu model of
                 Just choices ->
-                    OrderMenu.keyCommands model.map model.buildings choices
+                    OrderMenu.keyCommands choices
                         |> KeyCmd.map OrderMenuMsg
 
                 Nothing ->

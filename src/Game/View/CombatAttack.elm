@@ -14,7 +14,6 @@ import Api.Enum.PlayerNumber as PlayerNumber exposing (PlayerNumber)
 import Api.Enum.SpriteFacing as SpriteFacing
 import Api.Enum.UnitKind as Kind exposing (UnitKind)
 import Css
-import Game.AnimationFrame as AnimationFrame
 import Game.ArmyStyle exposing (ArmyStyle(..))
 import Game.View.UnitSprite as UnitSprite exposing (Appearance)
 import Html.Styled.Attributes as A
@@ -205,15 +204,7 @@ toSvg clock armyStyle attack unit =
             fieldGunToSvg frame unit
 
         ( Kind.Truck, Just style, _ ) ->
-            let
-                idleAgeMs : Float
-                idleAgeMs =
-                    clock.elapsed + toFloat clock.figureIndex * staggerMs
-            in
-            UnitSprite.truckPortraitToSvg
-                style
-                (AnimationFrame.columnAt idleAgeMs)
-                unit
+            UnitSprite.truckPortraitToSvg style unit
 
         _ ->
             UnitSprite.portraitToSvg unit

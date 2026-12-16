@@ -4116,6 +4116,14 @@
     },
     {
       "position": {
+        "x": 2,
+        "y": 5
+      },
+      "kind": "Refinery",
+      "owner": "Player1"
+    },
+    {
+      "position": {
         "x": 3,
         "y": 5
       },
@@ -4124,7 +4132,7 @@
     },
     {
       "position": {
-        "x": 5,
+        "x": 4,
         "y": 5
       },
       "kind": "Refinery",
@@ -4132,7 +4140,7 @@
     },
     {
       "position": {
-        "x": 21,
+        "x": 22,
         "y": 5
       },
       "kind": "Refinery",
@@ -4145,6 +4153,30 @@
       },
       "kind": "Factory",
       "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 24,
+        "y": 5
+      },
+      "kind": "Refinery",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 10,
+        "y": 16
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 16,
+        "y": 16
+      },
+      "kind": "City",
+      "owner": "Player1"
     },
     {
       "position": {
@@ -4183,6 +4215,22 @@
       },
       "kind": "City",
       "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 12,
+        "y": 18
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 14,
+        "y": 18
+      },
+      "kind": "City",
+      "owner": "Player1"
     },
     {
       "position": {

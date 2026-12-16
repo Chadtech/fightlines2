@@ -1,5 +1,5 @@
 {
-  "description": "two lakes cut through snowy ridges, forcing both armies around the bends. protect the refinery on your way to the central supply depot. from there, field guns can reach both refineries.",
+  "description": "two lakes cut through snowy ridges, forcing both armies around the bends. two refineries supply each factory at home. a field gun at the central supply depot can reach the refinery at either bend.",
   "releaseStatus": "Draft",
   "matchMaking": false,
   "width": 17,
@@ -2125,10 +2125,42 @@
     },
     {
       "position": {
+        "x": 13,
+        "y": 0
+      },
+      "kind": "Refinery",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 8,
+        "y": 1
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
         "x": 9,
         "y": 1
       },
       "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 11,
+        "y": 1
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 12,
+        "y": 1
+      },
+      "kind": "Refinery",
       "owner": "Player2"
     },
     {
@@ -2202,10 +2234,42 @@
     },
     {
       "position": {
+        "x": 4,
+        "y": 21
+      },
+      "kind": "Refinery",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 5,
+        "y": 21
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
         "x": 7,
         "y": 21
       },
       "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 8,
+        "y": 21
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 3,
+        "y": 22
+      },
+      "kind": "Refinery",
       "owner": "Player1"
     },
     {

@@ -3,6 +3,7 @@ module Game.Movement exposing
     , Option
     , Rule
     , TerrainCost
+    , anyDestination
     , canStop
     , options
     , optionsAvoiding
@@ -84,6 +85,7 @@ type alias Option =
 type SearchGoal
     = AllDestinations
     | ToDestination Coordinate
+    | FirstMatching (Option -> Bool)
 
 
 type InvariantViolation
@@ -157,6 +159,22 @@ planningOptions rules map units unit =
 
         Err violation ->
             IC.violated violation []
+
+
+{-| Check for an affordable stop away from the origin.
+An unavailable square may still be crossed to reach a legal one.
+-}
+anyDestination :
+    (Option -> Bool)
+    -> Rule
+    -> Map
+    -> List Unit
+    -> Unit
+    -> Bool
+anyDestination accepts rule map units unit =
+    affordableRoutes (FirstMatching accepts) [] rule map units unit
+        |> List.isEmpty
+        |> not
 
 
 planningRule : List Rule -> Unit -> Result InvariantViolation Rule
@@ -359,6 +377,9 @@ search goal limit unit rule map blocked frontier costs reached =
                     costs
                     reached
 
+            else if matchesDestination goal current then
+                [ current ]
+
             else if targetCostSettled goal reached current then
                 List.reverse reached
 
@@ -484,6 +505,17 @@ search goal limit unit rule map blocked frontier costs reached =
                     (recordReached goal current reached)
 
 
+matchesDestination : SearchGoal -> Option -> Bool
+matchesDestination goal current =
+    case goal of
+        FirstMatching accepts ->
+            (List.head current.path /= Just current.destination)
+                && accepts current
+
+        _ ->
+            False
+
+
 {-| Positive entry costs make the frontier's movement cost a lower bound.
 Finish the entire winning cost layer: another resource state may reach the
 same destination at equal cost with fewer tiles. Keeping the existing stable
@@ -504,6 +536,9 @@ recordReached goal current reached =
     case goal of
         AllDestinations ->
             current :: reached
+
+        FirstMatching _ ->
+            reached
 
         ToDestination destination ->
             if current.destination == destination then

@@ -171,11 +171,5 @@ controllerLabel controller =
         Controller.AiHard ->
             "learned ai"
 
-        Controller.AiCheckpoint040 ->
-            "ai checkpoint 040"
-
-        Controller.AiCheckpoint05h ->
-            "ai checkpoint 05h"
-
         Controller.AiCheckpoint05b ->
             "ai checkpoint 05b"

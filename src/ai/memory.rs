@@ -1,7 +1,8 @@
 //! Observed contacts, supply sources, and recent scouting from projected frames.
 use super::{distance, facing};
 use crate::{
-    map::{Coordinate, Terrain},
+    combat::{IndirectImpact, Shot},
+    map::{Coordinate, Map, Terrain},
     player_number::PlayerNumber,
     scenario::{Direction, ResourceKind, Scenario, Unit, UnitId, UnitKind},
     supplies::{self, GroundFreightChange, GroundSupplyCrate, ResourceStock},
@@ -32,6 +33,68 @@ struct DepotSighting {
     damage: i32,
 }
 
+/// Evidence of our own guns' exposure from one turn of projected playback.
+#[derive(Default)]
+pub(super) struct GunReveals {
+    turn: i32,
+    firing_positions: BTreeSet<(UnitId, Coordinate)>,
+    blocked_entries: BTreeSet<(UnitId, Coordinate)>,
+}
+
+impl GunReveals {
+    pub(super) fn from_projection(player: PlayerNumber, projected: &TurnResolution) -> Self {
+        let own_gun_position = |unit: &Unit| {
+            if unit.player_number() != player || unit.kind() != UnitKind::FieldGun {
+                return None;
+            }
+            Some((unit.unit_id(), unit.board_position()?))
+        };
+        let mut firing_positions = BTreeSet::new();
+        let mut blocked_entries = BTreeSet::new();
+        for frame in &projected.frames {
+            let shooters = frame.shots.iter().filter_map(Shot::revealed_attacker);
+            let building_hits = frame
+                .indirect_impacts
+                .iter()
+                .filter_map(IndirectImpact::gun_revealed_by_building_hit);
+            firing_positions.extend(shooters.chain(building_hits).filter_map(own_gun_position));
+
+            // An approach marks the mover's failed step into the other
+            // participant's settled square. Either or both steps can fail.
+            let blocker = |id| {
+                frame
+                    .units
+                    .iter()
+                    .find(|unit| unit.unit_id() == id)
+                    .and_then(own_gun_position)
+            };
+            for collision in &frame.collisions {
+                if collision.first_approach.is_some() {
+                    blocked_entries.extend(blocker(collision.second_unit_id));
+                }
+                if collision.second_approach.is_some() {
+                    blocked_entries.extend(blocker(collision.first_unit_id));
+                }
+            }
+        }
+        Self {
+            turn: projected.turn_number,
+            firing_positions,
+            blocked_entries,
+        }
+    }
+
+    pub(super) fn active(&self, gun: &Unit, map: &Map, turn: i32) -> bool {
+        let Some(tile) = gun.board_position() else {
+            return false;
+        };
+        let position = (gun.unit_id(), tile);
+        let forest_contact =
+            self.blocked_entries.contains(&position) && map.tile_at(tile) == Some(Terrain::Forest);
+        turn - self.turn == 1 && (forest_contact || self.firing_positions.contains(&position))
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct EnemyMemory {
     sightings: BTreeMap<UnitId, Sighting>,
@@ -39,6 +102,7 @@ pub(crate) struct EnemyMemory {
     supply_crates: BTreeMap<Coordinate, GroundSupplyCrate>,
     scouted: BTreeMap<Coordinate, i32>,
     own_positions: BTreeMap<(UnitId, Coordinate), i32>,
+    pub(super) gun_reveals: GunReveals,
 }
 
 impl EnemyMemory {
@@ -48,6 +112,7 @@ impl EnemyMemory {
         turns: &Turns,
         projected: &TurnResolution,
     ) {
+        self.gun_reveals = GunReveals::from_projection(player, projected);
         self.observe(player, projected.turn_number, &projected.frames);
         let Some(settled) = projected.frames.last() else {
             return;

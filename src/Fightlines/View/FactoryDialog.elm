@@ -23,7 +23,6 @@ import Game.Factory as Factory exposing (Deployable, ProductionSlots)
 import Game.Factory.Plan as Plan
 import Game.Factory.Price as Price exposing (Price)
 import Game.Factory.QueuedUnit exposing (QueuedUnit)
-import Game.FuelReserve as FuelReserve
 import Game.Supply as Supply
 import Game.UnitId as UnitId exposing (UnitId)
 import Game.UnitKind as UnitKind
@@ -59,7 +58,6 @@ type DeploymentStatus
     = Planned Coordinate
     | BoardingTruck Coordinate
     | Ready
-    | NeedsFuel Int
     | SquaresBlocked
     | LoadingOntoTruck
 
@@ -79,7 +77,6 @@ type DeployAction
 type alias Details =
     { player : PlayerNumber
     , cash : Dollars
-    , fuel : Maybe FuelReserve.Reservations
     , buildTurns : Int
     , catalog : List Price
     , cratePrice : Dollars
@@ -116,29 +113,10 @@ deployButtonHtmlId item =
 readout :
     { label : String
     , value : String
-    , focusHtmlId : Maybe String
+    , htmlId : String
     }
     -> Html Msg
 readout field =
-    let
-        focus : List (H.Attribute Msg)
-        focus =
-            case field.focusHtmlId of
-                Just htmlId ->
-                    [ A.id htmlId
-                    , A.tabindex -1
-                    ]
-
-                Nothing ->
-                    []
-
-        attributes : List (H.Attribute Msg)
-        attributes =
-            [ A.attribute "aria-label" field.label
-            , A.attribute "aria-live" "polite"
-            , A.css [ S.textGray5 ]
-            ]
-    in
     H.div
         [ A.css
             [ S.row
@@ -149,7 +127,12 @@ readout field =
             []
             [ H.text field.label ]
         , H.output
-            (focus ++ attributes)
+            [ A.id field.htmlId
+            , A.tabindex -1
+            , Aria.label field.label
+            , A.attribute "aria-live" "polite"
+            , A.css [ S.textGray5 ]
+            ]
             [ H.text field.value ]
         ]
 
@@ -192,15 +175,7 @@ dialog details =
             readout
                 { label = "available cash"
                 , value = Dollars.label details.cash
-                , focusHtmlId = Just balanceHtmlId
-                }
-
-        fuel : Int -> Html Msg
-        fuel amount =
-            readout
-                { label = "available fuel"
-                , value = String.fromInt amount
-                , focusHtmlId = Nothing
+                , htmlId = balanceHtmlId
                 }
 
         slots : Html Msg
@@ -211,29 +186,26 @@ dialog details =
                     String.fromInt details.slots.used
                         ++ "/"
                         ++ String.fromInt details.slots.total
-                , focusHtmlId = Just slotsHtmlId
+                , htmlId = slotsHtmlId
                 }
-
-        balances : List (Html Msg)
-        balances =
-            case details.fuel of
-                Just reserved ->
-                    let
-                        summary : Html Msg
-                        summary =
-                            FuelReserve.reservationLabel reserved
-                                |> Maybe.withDefault ""
-                                |> H.text
-                    in
-                    [ cash, fuel reserved.available, slots, summary ]
-
-                Nothing ->
-                    [ cash, slots ]
     in
     Dialog.make "factory-dialog"
         "factory"
         Closed
-        [ H.div [ A.css [ S.row, S.g4, S.flexWrap, S.shrink0 ] ] balances
+        [ H.div
+            [ A.css
+                [ S.row
+                , S.g4
+                , S.flexWrap
+                , S.shrink0
+                ]
+            ]
+            [ cash
+            , slots
+            , H.span
+                [ A.css [ S.textGray4 ] ]
+                [ H.text "vehicles deploy with empty tanks" ]
+            ]
         , H.div
             [ A.css
                 [ S.minH0
@@ -484,12 +456,6 @@ deploymentRow details deployment =
 
         Ready ->
             deploy (Available (DeployClicked item))
-
-        NeedsFuel required ->
-            deploy
-                (Blocked
-                    ("requires " ++ String.fromInt required ++ " fuel")
-                )
 
         SquaresBlocked ->
             deploy (Blocked "deployment squares blocked")

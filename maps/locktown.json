@@ -1,5 +1,5 @@
 {
-  "description": "two causeways cross the river. each army has five cities along its bank, a factory inland, and two refineries at the back of its base. shell the bridge towns or cross the river to raid the factory.",
+  "description": "eight cities line each bank of the river. shell the northern bridge town from the start, or cross one of two causeways to raid the inland factory and four refineries.",
   "releaseStatus": "Draft",
   "matchMaking": false,
   "width": 21,
@@ -1411,6 +1411,54 @@
     },
     {
       "position": {
+        "x": 13,
+        "y": 2
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 4
+      },
+      "kind": "Refinery",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 8,
+        "y": 4
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 12,
+        "y": 4
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 19,
+        "y": 4
+      },
+      "kind": "Refinery",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 2,
+        "y": 5
+      },
+      "kind": "Refinery",
+      "owner": "Player1"
+    },
+    {
+      "position": {
         "x": 6,
         "y": 5
       },
@@ -1419,11 +1467,131 @@
     },
     {
       "position": {
+        "x": 14,
+        "y": 5
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 18,
+        "y": 5
+      },
+      "kind": "Refinery",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 6
+      },
+      "kind": "Refinery",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 2,
+        "y": 6
+      },
+      "kind": "Factory",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 6,
+        "y": 6
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 14,
+        "y": 6
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 18,
+        "y": 6
+      },
+      "kind": "Factory",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 19,
+        "y": 6
+      },
+      "kind": "Refinery",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 6,
+        "y": 8
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 14,
+        "y": 8
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
         "x": 6,
         "y": 9
       },
       "kind": "City",
       "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 14,
+        "y": 9
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 10
+      },
+      "kind": "Refinery",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 8,
+        "y": 10
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 12,
+        "y": 10
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 19,
+        "y": 10
+      },
+      "kind": "Refinery",
+      "owner": "Player2"
     },
     {
       "position": {
@@ -1435,98 +1603,10 @@
     },
     {
       "position": {
-        "x": 2,
-        "y": 9
-      },
-      "kind": "City",
-      "owner": "Player1"
-    },
-    {
-      "position": {
-        "x": 2,
-        "y": 6
-      },
-      "kind": "Factory",
-      "owner": "Player1"
-    },
-    {
-      "position": {
-        "x": 1,
-        "y": 4
-      },
-      "kind": "Refinery",
-      "owner": "Player1"
-    },
-    {
-      "position": {
-        "x": 1,
-        "y": 10
-      },
-      "kind": "Refinery",
-      "owner": "Player1"
-    },
-    {
-      "position": {
-        "x": 13,
-        "y": 2
-      },
-      "kind": "City",
-      "owner": "Player2"
-    },
-    {
-      "position": {
-        "x": 14,
-        "y": 5
-      },
-      "kind": "City",
-      "owner": "Player2"
-    },
-    {
-      "position": {
-        "x": 14,
-        "y": 9
-      },
-      "kind": "City",
-      "owner": "Player2"
-    },
-    {
-      "position": {
         "x": 13,
         "y": 12
       },
       "kind": "City",
-      "owner": "Player2"
-    },
-    {
-      "position": {
-        "x": 18,
-        "y": 9
-      },
-      "kind": "City",
-      "owner": "Player2"
-    },
-    {
-      "position": {
-        "x": 18,
-        "y": 6
-      },
-      "kind": "Factory",
-      "owner": "Player2"
-    },
-    {
-      "position": {
-        "x": 19,
-        "y": 4
-      },
-      "kind": "Refinery",
-      "owner": "Player2"
-    },
-    {
-      "position": {
-        "x": 19,
-        "y": 10
-      },
-      "kind": "Refinery",
       "owner": "Player2"
     }
   ],

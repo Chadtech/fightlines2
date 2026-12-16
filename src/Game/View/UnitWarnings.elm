@@ -1,31 +1,16 @@
 module Game.View.UnitWarnings exposing
     ( label
-    , styles
     , toSvg
     )
 
 import Game.Unit as Unit exposing (Unit)
 import Game.UnitResources as UnitResources exposing (UnitResources)
-import Html.Styled as H exposing (Html)
+import Game.View.BattlefieldBadge as BattlefieldBadge exposing (Layout)
 import Html.Styled.Attributes as A
 import Html.Styled.Lazy as Lazy
 import Style as S
 import Svg.Styled as Svg exposing (Svg)
 import Svg.Styled.Attributes as SA
-import View.Aria as Aria
-
-
-styles : Html msg
-styles =
-    H.node "style"
-        []
-        [ H.text """
-            @keyframes fightlines-unit-warning-blink {
-                0%, 100% { opacity: 1; }
-                50% { opacity: 0; }
-            }
-        """
-        ]
 
 
 type Warning
@@ -103,30 +88,29 @@ warningLabel warning =
 {-| Pack active warnings from the upper-left corner in health/supplies/fuel order.
 They sit above ordered-sprite dimming and leave the cargo corners free.
 -}
-toSvg : Unit -> Svg msg
-toSvg unit =
-    Lazy.lazy warningsView unit
+toSvg : Layout -> Unit -> Svg msg
+toSvg =
+    Lazy.lazy2 warningsView
 
 
-warningsView : Unit -> Svg msg
-warningsView unit =
-    Svg.g
-        [ SA.css
-            [ S.animation "fightlines-unit-warning-blink 2s step-end infinite"
-            , S.reducedMotion
-                [ S.animationNone
-                , S.opaque
-                ]
-            ]
-        , SA.pointerEvents "none"
-        , Aria.hidden True
-        ]
-        (List.indexedMap badge (warnings unit))
+warningsView : Layout -> Unit -> Svg msg
+warningsView layout unit =
+    BattlefieldBadge.blinking
+        (List.indexedMap (badge layout) (warnings unit))
 
 
-badge : Int -> Warning -> Svg msg
-badge index warning =
+badge : Layout -> Int -> Warning -> Svg msg
+badge layout index warning =
     let
+        -- Fit the third warning between the health and cargo badges.
+        frame : { x : Float, y : Float, size : Float }
+        frame =
+            if (layout == BattlefieldBadge.BesideFactoryBadge) && (index == 2) then
+                { x = 0.64, y = 5.68, size = 4.4 }
+
+            else
+                { x = 0.64 + toFloat index * 5.04, y = 0.64, size = 4.8 }
+
         foreground : String
         foreground =
             case warning of
@@ -244,22 +228,12 @@ badge index warning =
     in
     Svg.svg
         [ A.attribute "data-unit-warning" (warningLabel warning)
-        , SA.x (String.fromFloat (0.64 + toFloat index * 5.04))
-        , SA.y "0.64"
-        , SA.width "4.8"
-        , SA.height "4.8"
+        , SA.x (String.fromFloat frame.x)
+        , SA.y (String.fromFloat frame.y)
+        , SA.width (String.fromFloat frame.size)
+        , SA.height (String.fromFloat frame.size)
         , SA.viewBox "0 0 24 24"
         ]
-        [ Svg.rect
-            [ SA.x "0.6"
-            , SA.y "0.6"
-            , SA.width "22.8"
-            , SA.height "22.8"
-            , SA.fill background
-            , SA.stroke border.color
-            , SA.strokeOpacity border.opacity
-            , SA.strokeWidth "1.2"
-            ]
-            []
+        [ BattlefieldBadge.square background border
         , symbol
         ]

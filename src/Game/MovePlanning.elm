@@ -1,9 +1,14 @@
 module Game.MovePlanning exposing
     ( MovePlanning
     , MovePurpose(..)
+    , Routes(..)
+    , canAttackInPlace
     , canStop
     , extendPath
+    , hasAttackDestination
+    , options
     , previewTo
+    , purpose
     , setDestinationFeedback
     , start
     , traceTo
@@ -22,6 +27,7 @@ import Game.Unit as Unit exposing (Unit)
 import Game.Unit.Supplies as Supplies exposing (Supplies)
 import Game.UnitResources as UnitResources
 import InvariantCheck as IC exposing (InvariantCheck)
+import NonEmptyList exposing (NonEmpty)
 
 
 
@@ -35,10 +41,14 @@ type MovePurpose
     | AttackMove
 
 
+type Routes
+    = NormalRoutes (List Movement.Option)
+    | AttackRoutes (NonEmpty Movement.Option)
+
+
 type alias MovePlanning =
-    { purpose : MovePurpose
+    { routes : Routes
     , preview : Movement.Option
-    , options : List Movement.Option
     , destinationFeedback : DestinationFeedback
     }
 
@@ -47,6 +57,44 @@ type alias MovePlanning =
 ----------------------------------------------------------------
 -- API --
 ----------------------------------------------------------------
+
+
+{-| Once readiness and a shot are affordable, a free origin is
+enough to enable attack move. Only search if it is reserved.
+-}
+hasAttackDestination :
+    Map
+    -> Factory.Transport
+    -> List Movement.Rule
+    -> Unit
+    -> InvariantCheck Movement.InvariantViolation Bool
+hasAttackDestination map projected movementRules unit =
+    case Unit.mapPosition unit of
+        Just origin ->
+            let
+                accepts : Movement.Option -> Bool
+                accepts =
+                    attackStop projected unit
+            in
+            if accepts (Movement.start origin) then
+                IC.happy True
+
+            else
+                case Movement.planningRule movementRules unit of
+                    Ok rule ->
+                        Movement.anyDestination
+                            accepts
+                            rule
+                            map
+                            projected.units
+                            (movementUnit AttackMove unit)
+                            |> IC.happy
+
+                    Err violation ->
+                        IC.violated violation False
+
+        Nothing ->
+            IC.happy False
 
 
 {-| The caller resolves the unit's physical origin before starting a route.
@@ -58,31 +106,69 @@ start :
     -> List Movement.Rule
     -> Unit
     -> Coordinate
-    -> InvariantCheck Movement.InvariantViolation MovePlanning
-start purpose map projected movementRules unit origin =
+    -> InvariantCheck Movement.InvariantViolation (Maybe MovePlanning)
+start movePurpose map projected movementRules unit origin =
     let
-        occupancy : PlannedTransport.Occupancy
-        occupancy =
-            PlannedTransport.occupancy projected.units unit projected.orders
+        initial : Movement.Option
+        initial =
+            Movement.start origin
 
-        destinations : PlannedTransport.Occupancy
-        destinations =
-            { occupancy | reserved = projected.reserved ++ occupancy.reserved }
+        legalRoutes : List Movement.Option -> Maybe Routes
+        legalRoutes travel =
+            case movePurpose of
+                NormalMove ->
+                    List.filter (normalStop projected unit) travel
+                        |> NormalRoutes
+                        |> Just
 
-        dismounting : Bool
-        dismounting =
-            PlannedTransport.isDismounting projected.units unit
+                AttackMove ->
+                    List.filter (attackStop projected unit) (initial :: travel)
+                        |> NonEmptyList.fromList
+                        |> Maybe.map AttackRoutes
 
-        withOptions : List Movement.Option -> MovePlanning
-        withOptions options =
-            { purpose = purpose
-            , preview = Movement.start origin
-            , options = List.filter (canStopAt purpose destinations dismounting unit) options
+        withRoutes : Routes -> MovePlanning
+        withRoutes routes =
+            { routes = routes
+            , preview = initial
             , destinationFeedback = NoDestinationFeedback
             }
     in
-    Movement.planningOptions movementRules map projected.units (movementUnit purpose unit)
-        |> IC.map withOptions
+    Movement.planningOptions
+        movementRules
+        map
+        projected.units
+        (movementUnit movePurpose unit)
+        |> IC.map (legalRoutes >> Maybe.map withRoutes)
+
+
+purpose : MovePlanning -> MovePurpose
+purpose planning =
+    case planning.routes of
+        NormalRoutes _ ->
+            NormalMove
+
+        AttackRoutes _ ->
+            AttackMove
+
+
+options : MovePlanning -> List Movement.Option
+options planning =
+    case planning.routes of
+        NormalRoutes travel ->
+            travel
+
+        AttackRoutes destinations ->
+            NonEmptyList.toList destinations
+
+
+canAttackInPlace : MovePlanning -> Bool
+canAttackInPlace planning =
+    case planning.routes of
+        NormalRoutes _ ->
+            False
+
+        AttackRoutes destinations ->
+            NonEmptyList.any (\option -> option.cost == 0) destinations
 
 
 traceTo :
@@ -94,7 +180,13 @@ traceTo :
     -> MovePlanning
     -> Maybe Movement.Option
 traceTo map units movementRules unit destination planning =
-    Movement.preview movementRules map units (movementUnit planning.purpose unit) planning.preview destination
+    Movement.preview
+        movementRules
+        map
+        units
+        (movementUnit (purpose planning) unit)
+        planning.preview
+        destination
 
 
 previewTo :
@@ -139,23 +231,52 @@ route, but it must end on a highlighted square.
 -}
 canStop : MovePlanning -> Coordinate -> Bool
 canStop planning destination =
-    List.any (\option -> option.destination == destination) planning.options
+    List.any (\option -> option.destination == destination) (options planning)
+
+
+
+----------------------------------------------------------------
+-- HELPERS --
+----------------------------------------------------------------
 
 
 {-| Resolve transport reservations once when filtering a unit's destinations.
 They depend on the saved orders, not on the candidate route.
 -}
-canStopAt : MovePurpose -> PlannedTransport.Occupancy -> Bool -> Unit -> Movement.Option -> Bool
-canStopAt purpose destinations dismounting unit option =
+attackStop : Factory.Transport -> Unit -> (Movement.Option -> Bool)
+attackStop projected unit =
     let
+        reserved : List Coordinate
+        reserved =
+            projected.reserved
+                ++ PlannedTransport.attackReservations projected.units unit projected.orders
+    in
+    \option -> not (List.member option.destination reserved)
+
+
+normalStop : Factory.Transport -> Unit -> (Movement.Option -> Bool)
+normalStop projected unit =
+    let
+        occupancy : PlannedTransport.Occupancy
+        occupancy =
+            PlannedTransport.occupancy projected.units unit projected.orders
+
+        reserved : List Coordinate
+        reserved =
+            projected.reserved ++ occupancy.reserved
+
         alliedOccupants : List Unit
         alliedOccupants =
             List.filter
                 (\other -> other.playerNumber == unit.playerNumber)
-                destinations.units
-    in
-    case purpose of
-        NormalMove ->
+                occupancy.units
+
+        dismounting : Bool
+        dismounting =
+            PlannedTransport.isDismounting projected.units unit
+
+        accepts : Movement.Option -> Bool
+        accepts option =
             let
                 endsOnTruck : Bool
                 endsOnTruck =
@@ -168,32 +289,16 @@ canStopAt purpose destinations dismounting unit option =
             in
             not (dismounting && endsOnTruck)
                 && Movement.canStop
-                    destinations.reserved
+                    reserved
                     alliedOccupants
                     unit
                     option
-
-        AttackMove ->
-            let
-                occupied : Bool
-                occupied =
-                    List.any
-                        (\other -> Unit.mapPosition other == Just option.destination)
-                        alliedOccupants
-            in
-            (option.cost > 0)
-                && not occupied
-                && not (List.member option.destination destinations.reserved)
-
-
-
-----------------------------------------------------------------
--- HELPERS --
-----------------------------------------------------------------
+    in
+    accepts
 
 
 movementUnit : MovePurpose -> Unit -> Unit
-movementUnit purpose unit =
+movementUnit movePurpose unit =
     let
         reserveCombatSupplies : UnitResources.UnitResources -> UnitResources.UnitResources
         reserveCombatSupplies resources =
@@ -209,7 +314,7 @@ movementUnit purpose unit =
                 )
                 resources
     in
-    case purpose of
+    case movePurpose of
         NormalMove ->
             unit
 

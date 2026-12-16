@@ -1,5 +1,5 @@
 {
-  "description": "a winding road links two desert towns through a mountain valley. neutral supply depots sit at the two bends. move trucks along the exposed road while infantry climb the ridges to spot targets for field guns.",
+  "description": "a winding road links the towns at either end of a desert valley. two refineries flank each factory, and neutral supply depots sit at the bends. move trucks along the exposed road while infantry climb the ridges to spot targets for field guns.",
   "releaseStatus": "Draft",
   "matchMaking": false,
   "width": 19,
@@ -1523,6 +1523,14 @@
     },
     {
       "position": {
+        "x": 13,
+        "y": 1
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
         "x": 14,
         "y": 1
       },
@@ -1531,10 +1539,18 @@
     },
     {
       "position": {
-        "x": 16,
+        "x": 15,
         "y": 1
       },
       "kind": "Factory",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 16,
+        "y": 1
+      },
+      "kind": "Refinery",
       "owner": "Player2"
     },
     {
@@ -1555,6 +1571,14 @@
     },
     {
       "position": {
+        "x": 16,
+        "y": 3
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
         "x": 2,
         "y": 5
       },
@@ -1566,6 +1590,14 @@
         "y": 9
       },
       "kind": "Supply"
+    },
+    {
+      "position": {
+        "x": 2,
+        "y": 11
+      },
+      "kind": "City",
+      "owner": "Player1"
     },
     {
       "position": {
@@ -1588,6 +1620,14 @@
         "x": 2,
         "y": 13
       },
+      "kind": "Refinery",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 3,
+        "y": 13
+      },
       "kind": "Factory",
       "owner": "Player1"
     },
@@ -1597,6 +1637,14 @@
         "y": 13
       },
       "kind": "Refinery",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 5,
+        "y": 13
+      },
+      "kind": "City",
       "owner": "Player1"
     },
     {

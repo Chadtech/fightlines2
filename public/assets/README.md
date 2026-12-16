@@ -152,9 +152,9 @@ bottom margin of intact buildings.
   The truck sheets use the [red and blue style masters](../../design/trucks/TEAM_COLORS.md).
   Run `node tools/build-army-truck-atlases.cjs` to rebuild them with planted
   wheels and the standard four-pose truck suspension motion.
-  Styled trucks also cycle these poses in the combat theater, with staggered
-  timing across each formation. Reduced motion holds the resting pose on the
-  board and in the theater.
+  Styled trucks hold the first frame in the combat theater, just like default
+  trucks. On the board, styled trucks cycle through the four poses unless
+  reduced motion is enabled.
 
 Terrain, buildings and units use smooth scaling. Selection corners use pixelated
 rendering. Eastern units are mirrored to face west. Depots have no ownership

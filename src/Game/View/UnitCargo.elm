@@ -7,6 +7,7 @@ module Game.View.UnitCargo exposing
 
 import Api.Enum.ResourceKind as Kind exposing (ResourceKind)
 import Game.Supply as Supply
+import Game.View.BattlefieldBadge as BattlefieldBadge
 import Html.Styled as H exposing (Html)
 import Html.Styled.Attributes as A
 import Html.Styled.Lazy as Lazy
@@ -35,21 +36,28 @@ type CargoKind
     | FuelDrums
 
 
+type Slot
+    = LowerLeft
+    | BesideCrates
+    | LowerRight
+    | AboveLowerRight
+
+
 {-| Cargo is derived from the board's current passenger locations, including
 load and unload transitions during playback. Zero means no badge.
 -}
 toSvg : Int -> Svg msg
 toSvg =
-    badge Passengers
+    badge LowerRight Passengers
 
 
-badge : CargoKind -> Int -> Svg msg
-badge kind count =
-    Lazy.lazy2 badgeView kind count
+badge : Slot -> CargoKind -> Int -> Svg msg
+badge =
+    Lazy.lazy3 badgeView
 
 
-badgeView : CargoKind -> Int -> Svg msg
-badgeView kind count =
+badgeView : Slot -> CargoKind -> Int -> Svg msg
+badgeView slot kind count =
     if count <= 0 then
         Svg.text ""
 
@@ -57,7 +65,11 @@ badgeView kind count =
         let
             badgeScale : Float
             badgeScale =
-                1.4
+                if slot == AboveLowerRight then
+                    1.25
+
+                else
+                    1.4
 
             width : Float
             width =
@@ -85,15 +97,26 @@ badgeView kind count =
 
             left : Float
             left =
-                case kind of
-                    Passengers ->
+                case slot of
+                    LowerLeft ->
+                        0.74
+
+                    BesideCrates ->
+                        0.74 + 5.4
+
+                    LowerRight ->
                         15.26 - width * badgeScale
 
-                    SupplyCrates ->
-                        0.74
+                    AboveLowerRight ->
+                        15.26 - width * badgeScale
 
-                    FuelDrums ->
-                        0.74
+            top : Float
+            top =
+                if slot == AboveLowerRight then
+                    5.68
+
+                else
+                    15.26 - 3.52 * badgeScale
 
             artwork : List (Svg msg)
             artwork =
@@ -108,7 +131,7 @@ badgeView kind count =
                 ("translate("
                     ++ String.fromFloat left
                     ++ " "
-                    ++ String.fromFloat (15.26 - 3.52 * badgeScale)
+                    ++ String.fromFloat top
                     ++ ") scale("
                     ++ String.fromFloat badgeScale
                     ++ ")"
@@ -239,15 +262,28 @@ freightExitGlyph kind =
         ]
 
 
-{-| Freight kinds remain distinct, including a truck carrying one of each.
+{-| Keep both cargo slots clear of the refinery's lower-left counter.
+Passengers always take the lower-right corner when present.
 -}
-freightToSvg : List Supply.CargoStock -> Svg msg
-freightToSvg cargo =
-    Lazy.lazy freightView cargo
+freightToSvg :
+    BattlefieldBadge.Layout
+    -> Int
+    -> List Supply.CargoStock
+    -> Svg msg
+freightToSvg layout passengerCount cargo =
+    if List.isEmpty cargo then
+        Svg.text ""
+
+    else
+        Lazy.lazy3 freightView layout passengerCount cargo
 
 
-freightView : List Supply.CargoStock -> Svg msg
-freightView cargo =
+freightView :
+    BattlefieldBadge.Layout
+    -> Int
+    -> List Supply.CargoStock
+    -> Svg msg
+freightView layout passengerCount cargo =
     let
         count : ResourceKind -> Int
         count kind =
@@ -263,20 +299,30 @@ freightView cargo =
         fuel =
             count Kind.Fuel
 
-        fuelOffset : String
-        fuelOffset =
-            if supplies > 0 then
-                "translate(5.4 0)"
+        firstSlot : Slot
+        firstSlot =
+            if layout /= BattlefieldBadge.BesideRefineryBadge then
+                LowerLeft
+
+            else if passengerCount > 0 then
+                AboveLowerRight
 
             else
-                "translate(0 0)"
+                LowerRight
+
+        fuelSlot : Slot
+        fuelSlot =
+            if supplies == 0 then
+                firstSlot
+
+            else if layout == BattlefieldBadge.BesideRefineryBadge then
+                AboveLowerRight
+
+            else
+                BesideCrates
     in
     Svg.g
-        []
-        [ badge SupplyCrates supplies
-        , Svg.g
-            [ SA.transform fuelOffset
-            ]
-            [ badge FuelDrums fuel
-            ]
+        [ A.attribute "data-unit-freight" "" ]
+        [ badge firstSlot SupplyCrates supplies
+        , badge fuelSlot FuelDrums fuel
         ]

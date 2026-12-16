@@ -8,16 +8,16 @@ module Fightlines.View.OrderMenu exposing
     )
 
 import Css
-import Game.Building exposing (Building)
 import Game.Camera as Camera exposing (Camera)
 import Game.Coordinate as Coordinate exposing (Coordinate)
 import Game.Map as Map exposing (Map)
 import Game.Unit as Unit exposing (Unit)
+import Game.Unit.Location as Location
 import Game.UnitId
     exposing
         ( UnitId
         )
-import Game.UnitOrder as Order exposing (MenuOption(..), Order)
+import Game.UnitOrder as Order exposing (Choice, MenuOption(..), Order)
 import Html.Styled as H exposing (Html)
 import Html.Styled.Attributes as A
 import Html.Styled.Events as Ev
@@ -35,7 +35,7 @@ import View.Layout as Layout exposing (Layout)
 
 type alias Choices =
     { unit : Unit
-    , orders : List Order
+    , orders : List Choice
     }
 
 
@@ -48,31 +48,28 @@ type Msg
     | ArrowedDownOrderMenu MenuOption
 
 
-keyCommands : Map -> List Building -> Choices -> KeyCmd Msg
-keyCommands map depots choices =
+keyCommands : Choices -> KeyCmd Msg
+keyCommands choices =
     let
         orderKey : Order -> KeyCmd Msg
         orderKey order =
             KeyCmd.fromKeys [ Order.shortcut order ] (OrderPicked choices.unit.id order)
     in
-    choices.orders
-        |> List.filter (Order.canUse map depots choices.unit)
+    Order.enabledOrders choices.orders
         |> List.map orderKey
         |> KeyCmd.batch
 
 
 toHtml :
     Camera.Projection
-    -> List Building
     -> Map
     -> Camera
     -> Coordinate
     -> Choices
     -> Html Msg
-toHtml projection depots map camera position choices =
-    Lazy.lazy7 ordersView
+toHtml projection map camera position choices =
+    Lazy.lazy6 ordersView
         projection
-        depots
         map
         camera.offset
         camera.zoom
@@ -82,8 +79,8 @@ toHtml projection depots map camera position choices =
 
 {-| Order choices inside the mobile task rail, without a map anchor.
 -}
-embedded : List Building -> Map -> Choices -> Html Msg
-embedded depots map choices =
+embedded : Choices -> Html Msg
+embedded choices =
     H.section
         [ Aria.label "unit orders"
         , A.css
@@ -92,21 +89,20 @@ embedded depots map choices =
             ]
         ]
         (List.map
-            (orderButton Layout.Mobile map depots choices.unit)
+            (orderButton Layout.Mobile choices.unit)
             choices.orders
         )
 
 
 ordersView :
     Camera.Projection
-    -> List Building
     -> Map
     -> Point
     -> Float
     -> Coordinate
     -> Choices
     -> Html Msg
-ordersView projection depots map offset zoom position choices =
+ordersView projection map offset zoom position choices =
     let
         camera : Camera
         camera =
@@ -212,7 +208,7 @@ ordersView projection depots map offset zoom position choices =
                     ]
                 ]
             ]
-            (List.map (orderButton Layout.Desktop map depots choices.unit) choices.orders)
+            (List.map (orderButton Layout.Desktop choices.unit) choices.orders)
         , cancelRow
         ]
 
@@ -305,18 +301,12 @@ cancelRow =
         ]
 
 
-orderButton :
-    Layout
-    -> Map
-    -> List Building
-    -> Unit
-    -> Order
-    -> Html Msg
-orderButton layout map depots unit order =
+orderButton : Layout -> Unit -> Choice -> Html Msg
+orderButton layout unit { order, availability } =
     let
-        implemented : Bool
-        implemented =
-            Order.canUse map depots unit order
+        enabled : Bool
+        enabled =
+            availability == Order.Enabled
 
         label : String
         label =
@@ -346,8 +336,14 @@ orderButton layout map depots unit order =
 
         title : String
         title =
-            if implemented then
+            if enabled then
                 label
+
+            else if availability == Order.NoAttackDestination then
+                "your square is reserved and no other attack destination is reachable"
+
+            else if Order.blockedByFuel unit order then
+                "out of fuel"
 
             else if order == Order.Sabotage then
                 "requires infantry already on an operational depot and enough supplies for upkeep"
@@ -364,17 +360,22 @@ orderButton layout map depots unit order =
                 "not enough supplies to stand ground"
 
             else if order == Order.Ambush then
-                "not enough supplies to maintain ambush readiness"
+                case unit.location of
+                    Location.Dismounting _ ->
+                        "cannot ambush on the turn you unload"
+
+                    _ ->
+                        "not enough supplies to maintain ambush readiness"
 
             else if order == Order.AttackMove then
-                "not enough supplies to move and fire"
+                "not enough supplies for readiness and one shot"
 
             else
                 "not available yet"
 
         styles : List Css.Style
         styles =
-            if implemented then
+            if enabled then
                 orderRowStyles
 
             else
@@ -384,7 +385,7 @@ orderButton layout map depots unit order =
         attributes =
             [ A.id (orderHtmlId order)
             , A.type_ "button"
-            , A.disabled (not implemented)
+            , A.disabled (not enabled)
             , A.title title
             , Ev.onClick (OrderPicked unit.id order)
             , Ev.onFocus (OrderFocused (OrderOption order))

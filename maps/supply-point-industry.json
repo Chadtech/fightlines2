@@ -1,5 +1,5 @@
 {
-  "description": "two armies face each other across an exposed supply depot. each side depends on one refinery for field fuel. send trucks to haul provisions, or use the wooded flanks to cut off the enemy before supplies run out.",
+  "description": "two armies face each other across an exposed supply depot. two refineries flank each factory and a third supplies vehicles near the front. use the woods to approach the towns on either flank.",
   "releaseStatus": "Draft",
   "matchMaking": false,
   "width": 19,
@@ -976,6 +976,22 @@
   "depots": [
     {
       "position": {
+        "x": 3,
+        "y": 4
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 15,
+        "y": 4
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
         "x": 5,
         "y": 7
       },
@@ -992,10 +1008,26 @@
     },
     {
       "position": {
+        "x": 0,
+        "y": 8
+      },
+      "kind": "Refinery",
+      "owner": "Player1"
+    },
+    {
+      "position": {
         "x": 1,
         "y": 8
       },
       "kind": "Factory",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 2,
+        "y": 8
+      },
+      "kind": "Refinery",
       "owner": "Player1"
     },
     {
@@ -1007,10 +1039,26 @@
     },
     {
       "position": {
+        "x": 16,
+        "y": 8
+      },
+      "kind": "Refinery",
+      "owner": "Player2"
+    },
+    {
+      "position": {
         "x": 17,
         "y": 8
       },
       "kind": "Factory",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 18,
+        "y": 8
+      },
+      "kind": "Refinery",
       "owner": "Player2"
     },
     {
@@ -1027,6 +1075,22 @@
         "y": 9
       },
       "kind": "Refinery",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 3,
+        "y": 12
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 15,
+        "y": 12
+      },
+      "kind": "City",
       "owner": "Player2"
     }
   ],

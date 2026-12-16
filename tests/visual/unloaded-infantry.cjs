@@ -91,6 +91,14 @@ async function checkUnloadedInfantry({ page, browser, baseURL, hasTouch }) {
     await activate(picker.getByRole('button', { name: 'infantry 2', exact: true }));
     await expect(picker).toBeHidden();
     await expect(move).toBeFocused();
+    const ambush = orders.getByRole('button', { name: /^ambush( \(b\))?$/ });
+    await expect(ambush).toBeDisabled();
+    await expect(ambush).toHaveAttribute('title', 'cannot ambush on the turn you unload');
+    await expect(orders.getByRole('button', { name: /^stand ground/ })).toBeEnabled();
+    if (!hasTouch) {
+      await page.keyboard.press('b');
+      await expect(move).toBeFocused();
+    }
     await activate(move);
     await tile(0, 8);
     await expect(infantryRoute).toHaveCount(1);
@@ -98,6 +106,7 @@ async function checkUnloadedInfantry({ page, browser, baseURL, hasTouch }) {
     const progress = page.getByText('unloaded infantry · 2 of 2', { exact: true });
     if (hasTouch) await expect(progress).toBeVisible();
     else await expect(orders.getByText('orders', { exact: true })).toBeVisible();
+    await expect(ambush).toBeDisabled();
     await expect(page.getByRole('button', holdRemaining)).toHaveCount(0);
     await snapshot(page, 'remaining-infantry-orders');
 
@@ -141,6 +150,10 @@ async function checkUnloadedInfantry({ page, browser, baseURL, hasTouch }) {
     expect(position('4')).toEqual({ x: 1, y: 7 });
     expect(position('1')).toEqual({ x: 2, y: 7 });
     expect(position('2')).toEqual({ x: 0, y: 8 });
+
+    await page.reload();
+    await activate(battlefield.getByRole('button', { name: /infantry 1$/ }));
+    await expect(ambush).toBeEnabled();
   } finally {
     await peer.close();
   }

@@ -5,8 +5,8 @@ const { join } = require('node:path');
 const directory = mkdtempSync(join(tmpdir(), 'fightlines-mobile-'));
 
 try {
-  // Keep page messages opaque in the application. Only this isolated check
-  // build exposes constructors to exercise the page's internal transitions.
+  // Only the isolated check build can construct page messages and inspect
+  // individual effects without executing DOM commands or HTTP requests.
   copyFileSync('elm.json', join(directory, 'elm.json'));
   cpSync('src', join(directory, 'src'), { recursive: true });
   const gamePagePath = join(directory, 'src/Fightlines/Page/GamePage.elm');
@@ -15,6 +15,9 @@ try {
     throw new Error('Expected GamePage to expose an opaque Msg type.');
   }
   writeFileSync(gamePagePath, gamePage.replace('    , Msg\n', '    , Msg(..)\n'));
+  const effectPath = join(directory, 'src/Effect.elm');
+  const effect = readFileSync(effectPath, 'utf8');
+  writeFileSync(effectPath, effect.replace('    ( Eff\n', '    ( Eff(..)\n'));
 
   const output = join(directory, 'checks.js');
   execFileSync('elm', ['make', 'src/Fightlines/Checks/MobileBattlefield.elm', `--output=${output}`], { cwd: directory, stdio: 'inherit' });

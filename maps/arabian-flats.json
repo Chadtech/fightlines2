@@ -1,5 +1,5 @@
 {
-  "description": "each side starts with one truck and one infantry unit. meet at the nearest depot to load a supply crate, race for the central depot, or head straight for the enemy refinery.",
+  "description": "each side starts with one truck and one infantry unit. meet at the nearest depot to load a supply crate, race for the central depot, or head straight for the exposed enemy refinery.",
   "releaseStatus": "Draft",
   "matchMaking": false,
   "width": 27,
@@ -718,6 +718,14 @@
     },
     {
       "position": {
+        "x": 13,
+        "y": 4
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
         "x": 15,
         "y": 4
       },
@@ -725,10 +733,26 @@
     },
     {
       "position": {
+        "x": 21,
+        "y": 5
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
         "x": 9,
         "y": 6
       },
       "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 5,
+        "y": 7
+      },
+      "kind": "Refinery",
       "owner": "Player1"
     },
     {
@@ -802,6 +826,14 @@
     },
     {
       "position": {
+        "x": 21,
+        "y": 13
+      },
+      "kind": "Refinery",
+      "owner": "Player2"
+    },
+    {
+      "position": {
         "x": 17,
         "y": 14
       },
@@ -810,10 +842,26 @@
     },
     {
       "position": {
+        "x": 5,
+        "y": 15
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
         "x": 11,
         "y": 16
       },
       "kind": "Supply"
+    },
+    {
+      "position": {
+        "x": 13,
+        "y": 16
+      },
+      "kind": "City",
+      "owner": "Player2"
     },
     {
       "position": {

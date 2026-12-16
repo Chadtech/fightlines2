@@ -2280,12 +2280,6 @@ controllerLabel controller =
         AiHard ->
             "ai hard"
 
-        AiCheckpoint040 ->
-            "ai 040"
-
-        AiCheckpoint05h ->
-            "ai 05h"
-
         AiCheckpoint05b ->
             "ai 05b"
 
@@ -2534,16 +2528,6 @@ playerSlotView model playerNumber =
 
             else
                 case choice of
-                    AiCheckpoint040 ->
-                        Features.enabled
-                            Features.AiCheckpoint040
-                            model.shared.features
-
-                    AiCheckpoint05h ->
-                        Features.enabled
-                            Features.AiCheckpoint05h
-                            model.shared.features
-
                     AiCheckpoint05b ->
                         Features.enabled
                             Features.AiCheckpoint05b

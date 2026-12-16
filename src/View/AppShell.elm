@@ -1,6 +1,7 @@
 module View.AppShell exposing (toHtml)
 
 import Css.Global
+import Game.View.BattlefieldBadge as BattlefieldBadge
 import Game.View.CombatEffects as CombatEffects
 import Game.View.CombatExplosion as CombatExplosion
 import Game.View.CombatTheater as CombatTheater
@@ -10,7 +11,6 @@ import Game.View.TerrainTile as TerrainTile
 import Game.View.UnitCargo as UnitCargo
 import Game.View.UnitDeath as UnitDeath
 import Game.View.UnitFacing as UnitFacing
-import Game.View.UnitWarnings as UnitWarnings
 import Html.Styled as H exposing (Html)
 import Html.Styled.Attributes as A
 import Style as S
@@ -34,7 +34,7 @@ toHtml content =
             , TerrainTile.definitions
             , UnitFacing.styles
             , UnitCargo.styles
-            , UnitWarnings.styles
+            , BattlefieldBadge.styles
             , CombatExplosion.styles
             , UnitDeath.styles
             , CombatTheater.styles

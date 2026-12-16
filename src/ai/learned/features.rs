@@ -5,7 +5,7 @@ use crate::{
     movement,
     player_number::PlayerNumber,
     scenario::{BuildingKind, Entrenchment, ResourceKind, Scenario, Unit, UnitKind},
-    visibility,
+    supplies, visibility,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -354,7 +354,11 @@ impl Resupply {
             } else {
                 result.unreachable += 1.0;
                 let supplies = unit.supplies();
-                result.exhausting += flag(supplies.current() <= supplies.upkeep_per_turn());
+                let city_supply = board.physical_position(unit).map_or(0, |position| {
+                    supplies::city_supply_at(&board.buildings, player, position)
+                });
+                result.exhausting +=
+                    flag(supplies.current() + city_supply <= supplies.upkeep_per_turn());
             }
         }
         result
@@ -404,7 +408,10 @@ fn reachable_refill(
 
     let supplies = unit.supplies();
     let upkeep = supplies.upkeep_per_turn();
-    let after_waiting = (supplies.current() - upkeep).max(0);
+    let city_supply = |tile| supplies::city_supply_at(&board.buildings, unit.player_number(), tile);
+    // The city slows depletion if we wait, but cannot fund this turn's walk.
+    let walking_budget = (supplies.current() - upkeep).max(0);
+    let after_waiting = (supplies.current() + city_supply(origin) - upkeep).max(0);
     let survives_waiting = unit.survives_upkeep_without_replenishment();
     let fuel_budget = unit.fuel().map_or(0, |fuel| fuel.current);
     let passengers = board.passenger_count(unit.unit_id());
@@ -417,12 +424,14 @@ fn reachable_refill(
     let mut pending = BTreeSet::from([start]);
     let mut best_margin = None;
     while let Some(step) = pending.pop_first() {
-        if let Some(stock) = refill_stock.get(&step.position)
+        if let Some(stock) = refill_stock
+            .get(&step.position)
+            .map(|stock| stock + city_supply(step.position))
             && supplies.current() - step.provisions + stock > upkeep
         {
             // Provisions lead the queue, so the first refill has the greatest margin.
             let margin = *best_margin
-                .get_or_insert_with(|| ratio(after_waiting - step.provisions, supplies.maximum()));
+                .get_or_insert_with(|| ratio(walking_budget - step.provisions, supplies.maximum()));
             // Holding at a refill already in range takes supplies before upkeep.
             let can_wait = step.movement == 0
                 || (survives_waiting
@@ -458,7 +467,7 @@ fn reachable_refill(
                 position: next,
             };
             if next_step.movement <= movement_budget
-                && next_step.provisions <= after_waiting
+                && next_step.provisions <= walking_budget
                 && next_step.fuel <= fuel_budget
             {
                 pending.insert(next_step);
@@ -582,6 +591,7 @@ mod tests {
     use super::*;
     use crate::{
         map_definition::MapDefinition,
+        scenario::Building,
         supplies::{CargoStock, GroundSupplyCrate},
         test_support::{FixtureValue, TestResult},
     };
@@ -712,6 +722,41 @@ mod tests {
         let exhausting = extract(&board, &source_seen, 2);
         let (_, refill) = exhausting.split_last_chunk::<5>().fixture()?;
         assert_eq!(*refill, [0.0, 1.0, 0.0, 1.0, 0.0]);
+
+        // A city on the unit's own square delays exhaustion without
+        // replacing a reachable crate or depot.
+        board.buildings.push(Building::new(
+            BuildingKind::City,
+            Coordinate::new(0, 1),
+            Some(player),
+        ));
+        assert_eq!(extract(&board, &source_seen, 2), exhausting);
+        board.buildings.first_mut().fixture()?.position = Coordinate::new(1, 1);
+        let resting = extract(&board, &source_seen, 2);
+        let (_, refill) = resting.split_last_chunk::<5>().fixture()?;
+        assert_eq!(*refill, [0.0, 1.0, 0.0, 0.0, 0.0]);
+        board.units.first_mut().fixture()?.set_supplies_for_test(3);
+        let depleted = extract(&board, &source_seen, 2);
+        let (_, refill) = depleted.split_last_chunk::<5>().fixture()?;
+        assert_eq!(*refill, [0.0, 1.0, 0.0, 1.0, 0.0]);
+
+        // The city cannot fund today's walk. Waiting costs 3, so 33
+        // is enough to keep the 30-supply route open next turn.
+        for (current, expected) in [
+            (29, [0.0, 1.0, 0.0, 0.0, 0.0]),
+            (32, [1.0, 0.0, 1.0, 0.0, ratio(2, maximum)]),
+            (33, [1.0, 0.0, 0.0, 0.0, ratio(3, maximum)]),
+        ] {
+            board
+                .units
+                .first_mut()
+                .fixture()?
+                .set_supplies_for_test(current);
+            let forecast = extract(&board, &source_seen, 2);
+            let (_, refill) = forecast.split_last_chunk::<5>().fixture()?;
+            assert_eq!(*refill, expected, "{current} supplies");
+        }
+        board.buildings.clear();
 
         let adjacent = Coordinate::new(0, 1);
         *board.supply_crates.first_mut().fixture()? = GroundSupplyCrate {

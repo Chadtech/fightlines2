@@ -1,6 +1,6 @@
 //! Passenger missions use fog-limited goals and ordinary transport orders.
 use super::{
-    affordable_path, coordinate_input, distance, facing, hold,
+    affordable_path, coordinate_input, distance, hold,
     logistics::{self, Destination, TruckMission, TruckPlan},
     objective, resource_target,
 };
@@ -474,27 +474,7 @@ pub(super) fn deployment(
                 reserved.insert(exit);
                 unloads.push(UnloadOrderInput::new(passenger.unit_id(), exit));
                 if passenger.kind() == UnitKind::Infantry {
-                    let mut deployed = passenger.clone();
-                    deployed.follow_terrain_path(&scenario.map, &[exit, exit], 0);
-                    let mut action = hold(&deployed, exit);
-                    let enemy = scenario
-                        .units
-                        .iter()
-                        .filter(|unit| unit.player_number() != passenger.player_number())
-                        .filter_map(Unit::board_position)
-                        .min_by_key(|position| (distance(exit, *position), *position));
-                    let rules = combat::rules(passenger.kind());
-                    let ready = deployed.supplies().current()
-                        >= deployed.supplies().upkeep_per_turn()
-                            + rules.readiness_cost
-                            + rules.shot_cost;
-                    if let Some(enemy) = enemy
-                        && ready
-                    {
-                        action.ambush = Some(true);
-                        action.direction = Some(facing(exit, enemy));
-                    }
-                    passenger_orders.push(action);
+                    passenger_orders.push(hold(passenger, exit));
                 }
             }
         }
@@ -705,6 +685,36 @@ mod tests {
                 .board_position()
                 .is_some()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn passengers_unload_without_ambushing_a_visible_enemy() -> TestResult {
+        let player = PlayerNumber::Player1;
+        for kind in [UnitKind::Infantry, UnitKind::FieldGun] {
+            let mut scenario = fixture(kind, player)?;
+            let [passenger, truck, enemy] = scenario.units.as_mut_slice() else {
+                return Err("expected a passenger, a truck and an enemy".into());
+            };
+            let passenger_id = passenger.id();
+            passenger.board(truck.unit_id());
+            enemy.move_to(Coordinate::new(2, 3));
+            let mut turns = Turns::default();
+            let orders =
+                easy::plan(&scenario, player, turns.number, turns.collision_seed).fixture()?;
+            let order = orders
+                .iter()
+                .find(|order| order.unit_id == passenger_id)
+                .fixture()?;
+            assert_ne!(order.ambush, Some(true));
+            resolve(&mut scenario, &mut turns, player, orders)?;
+            let unloaded = scenario
+                .units
+                .iter()
+                .find(|unit| unit.id() == passenger_id)
+                .fixture()?;
+            assert!(unloaded.board_position().is_some());
+        }
         Ok(())
     }
 

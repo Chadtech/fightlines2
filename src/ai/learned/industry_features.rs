@@ -1,11 +1,11 @@
 //! Economic inputs appended to Hard's tactical features by the industry networks.
 use super::features;
 use crate::{
-    ai::distance,
+    ai::{distance, industry, logistics},
     map::Coordinate,
     player_number::PlayerNumber,
-    scenario::{BuildingKind, Scenario, UnitKind},
-    visibility,
+    scenario::{BuildingKind, FUEL_PER_REFINERY_PER_TURN, Scenario, UnitKind},
+    supplies, visibility,
 };
 use std::collections::BTreeSet;
 
@@ -63,7 +63,15 @@ fn economy(
     let mut factories = 0;
     let mut threat_distance = 40;
     let mut siege_distance = 40;
+    // Keep the trained model's aggregate inputs. Only the local stock
+    // at an individual refinery can actually be spent.
+    let mut fuel = 0;
+    let mut production = 0;
     for building in &board.buildings {
+        if let Some(stock) = supplies::refinery_fuel_available(building, side) {
+            fuel += stock;
+            production += FUEL_PER_REFINERY_PER_TURN;
+        }
         if building.kind != BuildingKind::Factory {
             continue;
         }
@@ -102,30 +110,32 @@ fn economy(
     }
     let mut busy = 0;
     let mut ready = 0;
-    let mut ready_vehicles = 0;
+    let mut stranded_vehicles = 0;
+    let sources = logistics::stationary_fuel_sources(board, side);
     for unit in &board.factory_units {
         if unit.belongs_to(&board.buildings, side) {
             if unit.turns_left > 0 {
                 busy += 1;
             } else {
                 ready += 1;
-                if unit.kind.starting_fuel() > 0 {
-                    ready_vehicles += 1;
+                if unit.kind.uses_fuel()
+                    && !industry::has_refueling_exit(board, side, &sources, unit.factory, unit.kind)
+                {
+                    stranded_vehicles += 1;
                 }
             }
         }
     }
-    let fuel = board.fuel_reserve(side).unwrap_or_default();
     [
         f64::from(board.purse(side).dollars().min(65_536)) / 8192.0,
         f64::from(board.cash_income(side).map_or(0, |x| x.dollars())) / 1024.0,
         f64::from(fuel.min(8192)) / 512.0,
-        f64::from(board.refinery_income(side).unwrap_or_default()) / 512.0,
+        f64::from(production) / 512.0,
         f64::from(factories),
         f64::from(own_health) / 3.0,
         f64::from(busy) / f64::from(4 * factories.max(1)),
         f64::from(ready),
-        f64::from((ready_vehicles - fuel / 512).max(0)),
+        f64::from(stranded_vehicles),
         f64::from(enemy_health) / 3.0,
         f64::from(threat_distance) / 40.0,
         f64::from(siege_distance) / 40.0,
@@ -148,7 +158,9 @@ mod tests {
             "depots": [
                 {"position": {"x": 0, "y": 1}, "kind": "Factory", "owner": "Player1"},
                 {"position": {"x": 23, "y": 1}, "kind": "Factory", "owner": "Player2"},
-                {"position": {"x": 23, "y": 2}, "kind": "Refinery", "owner": "Player2"}
+                {"position": {"x": 23, "y": 2}, "kind": "Refinery", "owner": "Player2"},
+                {"position": {"x": 0, "y": 0}, "kind": "City", "owner": "Player1"},
+                {"position": {"x": 23, "y": 0}, "kind": "City", "owner": "Player2"}
             ],
             "units": [
                 {"id": 1, "position": {"x": 1, "y": 1}, "playerNumber": "Player1",
@@ -173,7 +185,13 @@ mod tests {
             [0.125, 0.5, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0]
         );
         board.debit_purse(opponent, 512)?;
-        board.debit_fuel_reserve(opponent, 128)?;
+        board
+            .buildings
+            .iter_mut()
+            .find(|b| b.owner == Some(opponent) && b.kind == BuildingKind::Refinery)
+            .fixture()?
+            .stock
+            .current = 0;
         board
             .buildings
             .iter_mut()

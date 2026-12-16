@@ -1,13 +1,19 @@
 module Game.View.DepotStock exposing
-    ( label
+    ( Bounds
+    , bounds
+    , label
+    , refineryColor
     , styles
     , toSvg
     )
 
+import Api.Enum.BuildingKind as BuildingKind exposing (BuildingKind)
 import Css
 import Game.Building as Building exposing (Building)
 import Game.Supply as Supply
+import Game.View.BattlefieldBadge as BattlefieldBadge
 import Html.Styled as H exposing (Html)
+import Html.Styled.Attributes as A
 import Html.Styled.Lazy as Lazy
 import Style as S
 import Svg.Styled as Svg exposing (Svg)
@@ -32,12 +38,17 @@ styles =
 label : Building -> Supply.Stock -> String
 label depot stock =
     let
+        lowDepot : Bool
+        lowDepot =
+            (depot.kind /= BuildingKind.Refinery)
+                && (stock.current * 4 <= stock.maximum)
+
         warning : String
         warning =
             if stock.current == 0 then
                 " · empty"
 
-            else if stock.current * 4 <= stock.maximum then
+            else if lowDepot then
                 " · low"
 
             else
@@ -51,16 +62,105 @@ label depot stock =
         ++ warning
 
 
-{-| The bottom-edge stock bar stays above occupying units. Its event target is
-provided by the page and remains present during the warning's hidden phase.
+type alias Bounds =
+    { x : String
+    , y : String
+    , width : String
+    , height : String
+    }
+
+
+refineryBounds : Bounds
+refineryBounds =
+    { x = "0.64"
+    , y = "8.16"
+    , width = "7.2"
+    , height = "7.2"
+    }
+
+
+{-| The hit target stays in place throughout the blink. Leave the center of
+the tile free to select an occupying unit.
 -}
-toSvg : Supply.Stock -> Svg msg
-toSvg stock =
-    Lazy.lazy stockView stock
+bounds : BuildingKind -> Bounds
+bounds kind =
+    case kind of
+        BuildingKind.Refinery ->
+            refineryBounds
+
+        _ ->
+            { x = "0.4", y = "12.4", width = "15.2", height = "3.4" }
 
 
-stockView : Supply.Stock -> Svg msg
-stockView stock =
+toSvg : BuildingKind -> Supply.Stock -> Svg msg
+toSvg kind stock =
+    case kind of
+        BuildingKind.Refinery ->
+            Lazy.lazy refineryBadge stock.current
+
+        _ ->
+            Lazy.lazy depotBar stock
+
+
+refineryColor : Int -> String
+refineryColor fuel =
+    if fuel < 256 then
+        S.red1Str
+
+    else if fuel <= 1024 then
+        S.yellow5Str
+
+    else
+        S.green1Str
+
+
+refineryBadge : Int -> Svg msg
+refineryBadge fuel =
+    let
+        color : String
+        color =
+            refineryColor fuel
+
+        digits : String
+        digits =
+            String.fromInt fuel
+
+        -- Fit four digits without shrinking their height at low zoom.
+        width : String
+        width =
+            String.fromInt (min 21 (9 * String.length digits))
+    in
+    BattlefieldBadge.blinking
+        [ Svg.svg
+            [ A.attribute "data-refinery-fuel" ""
+            , SA.x refineryBounds.x
+            , SA.y refineryBounds.y
+            , SA.width refineryBounds.width
+            , SA.height refineryBounds.height
+            , SA.viewBox "0 0 24 24"
+            ]
+            [ BattlefieldBadge.square S.gray0Str
+                { color = color, opacity = "0.55" }
+            , Svg.text_
+                [ SA.x "12"
+                , SA.y "18"
+                , SA.textAnchor "middle"
+                , SA.textLength width
+                , SA.lengthAdjust "spacingAndGlyphs"
+                , SA.css
+                    [ S.fontMonospace
+                    , Css.fontSize (Css.px 18)
+                    , Css.fontWeight Css.bold
+                    ]
+                , SA.fill color
+                ]
+                [ Svg.text digits ]
+            ]
+        ]
+
+
+depotBar : Supply.Stock -> Svg msg
+depotBar stock =
     let
         fraction : Float
         fraction =
@@ -83,7 +183,7 @@ stockView stock =
 
         warningStyles : List Css.Style
         warningStyles =
-            if stock.current > 0 && fraction <= 0.25 then
+            if (stock.current > 0) && (fraction <= 0.25) then
                 [ S.animation "fightlines-depot-stock-blink 2s step-end infinite"
                 , S.reducedMotion
                     [ S.animationNone

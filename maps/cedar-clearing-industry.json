@@ -1,5 +1,5 @@
 {
-  "description": "two rear factories give each side separate northern and southern approaches. the only supply and fuel depots sit in a wooded clearing. send trucks down the exposed road or advance infantry through the trees.",
+  "description": "three cities fund each side. a refinery beside each rear factory fuels vehicles for the northern and southern approaches. the supply and fuel depots sit in a wooded clearing. send trucks down the exposed road or advance infantry through the trees.",
   "releaseStatus": "Draft",
   "matchMaking": false,
   "width": 25,
@@ -2083,6 +2083,22 @@
     {
       "position": {
         "x": 1,
+        "y": 1
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 1
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 1,
         "y": 2
       },
       "kind": "Factory",
@@ -2094,6 +2110,22 @@
         "y": 2
       },
       "kind": "Factory",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 3
+      },
+      "kind": "Refinery",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 3
+      },
+      "kind": "Refinery",
       "owner": "Player2"
     },
     {
@@ -2129,6 +2161,22 @@
     {
       "position": {
         "x": 1,
+        "y": 13
+      },
+      "kind": "Refinery",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 13
+      },
+      "kind": "Refinery",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 1,
         "y": 14
       },
       "kind": "Factory",
@@ -2140,6 +2188,22 @@
         "y": 14
       },
       "kind": "Factory",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 15
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 15
+      },
+      "kind": "City",
       "owner": "Player2"
     }
   ],

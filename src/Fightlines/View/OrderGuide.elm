@@ -104,19 +104,19 @@ description order =
             "stay on the current square, paying normal supply upkeep without movement costs or combat readiness. a loaded truck ordered to hold position can also choose cargo to unload beside its current square."
 
         Ambush ->
-            "keep a unit in place and choose the direction it watches in ambush. it can fire once this turn at an enemy in the highlighted area. ambush costs readiness supplies in addition to normal upkeep, and firing spends more supplies. facing, terrain, health, and the opposing unit affect combat."
+            "keep a unit in place and choose the direction it watches in ambush. it can fire once this turn at an enemy in the highlighted area. units unloading from trucks must wait until next turn to ambush. ambush costs readiness supplies in addition to normal upkeep, and firing spends more supplies. facing, terrain, health, and the opposing unit affect combat."
 
         StandGround ->
             "keep infantry, a tank, or a field gun in place with combat readiness when attacked. it gains the same defensive readiness as an ambush, but does not fire or intercept enemies. this order costs normal supply upkeep plus readiness supplies."
 
         AttackMove ->
-            "choose a route, then a final facing shown by the red arrow. the unit stops on contact and fires at an enemy in front. it also fires when an enemy contests its next square, whoever wins. if it arrives unopposed, it fires at a visible enemy one square ahead. once stopped, it can fire again on each head-on collision while supplies last. the unit pays for readiness once and for each shot separately."
+            "choose a destination, then a facing. if your square is available, you can attack in place even with no fuel. the unit fires at a visible enemy one square ahead before it can move away. on a route, the unit stops on contact and fires at enemies in front or contesting its next square. on arrival it checks one square ahead. it can fire again on each head-on collision while supplies last. pay for readiness once and for each shot separately."
 
         IndirectFire ->
-            "a devastating attack from a remote location. keep a field gun stationary and select any tile within its indirect range, including fog. this attack hits whoever occupies that tile, including allies."
+            "a devastating attack from a remote location. keep a field gun stationary and select any tile within its indirect range, including fog. this attack hits whoever occupies that tile, including allies. any damage to an enemy unit or building reveals the gun's position."
 
         Sabotage ->
-            "infantry already standing on an intact building spend the whole turn sabotaging it. if they survive combat, the building is destroyed. sabotaging a city refills their supplies before normal upkeep. sabotage does not damage units or freight. moving, firing, and sabotage cannot be combined."
+            "infantry already standing on an intact building spend the whole turn sabotaging it. if they survive combat, the building is destroyed. destroying an enemy building reveals the infantry. sabotaging a city refills their supplies before normal upkeep. sabotage does not damage units or freight. moving, firing, and sabotage cannot be combined."
 
         DigIn ->
             "infantry spend their whole turn and supplies digging into trenches. protection begins at turn end and greatly reduces damage from infantry and field guns. tank damage is reduced by 25%. roads, buildings, and building wreckage prevent digging."

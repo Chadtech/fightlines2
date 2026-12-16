@@ -857,8 +857,6 @@ mod tests {
             (Controller::Ai, "Ai"),
             (Controller::ArtillerySpotters, "ArtillerySpotters"),
             (Controller::Learned, "Learned"),
-            (Controller::Checkpoint040, "Checkpoint040"),
-            (Controller::Checkpoint05h, "Checkpoint05h"),
             (Controller::Checkpoint05b, "Checkpoint05b"),
         ] {
             let current = json!({
@@ -876,6 +874,20 @@ mod tests {
                 assert_eq!(player.controller, controller);
                 assert_eq!(serde_json::to_value(player)?, current);
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn retired_checkpoints_replay_as_generic_ai() -> TestResult {
+        for label in ["Checkpoint040", "Checkpoint05h"] {
+            let player: RecordedPlayer = serde_json::from_value(json!({
+                "player_number": "Player2",
+                "name": "Recorded player",
+                "controller": label,
+            }))?;
+            assert_eq!(player.controller, Controller::Ai);
+            assert_eq!(serde_json::to_value(player)?["controller"], "Ai");
         }
         Ok(())
     }
@@ -959,7 +971,9 @@ mod tests {
             "width": 5, "height": 2, "theme": "GreenForest", "features": [],
             "depots": [
                 {"position": {"x": 0, "y": 0}, "kind": "Factory", "owner": "Player1"},
-                {"position": {"x": 4, "y": 0}, "kind": "Factory", "owner": "Player2"}
+                {"position": {"x": 4, "y": 0}, "kind": "Factory", "owner": "Player2"},
+                {"position": {"x": 0, "y": 1}, "kind": "City", "owner": "Player1"},
+                {"position": {"x": 4, "y": 1}, "kind": "City", "owner": "Player2"}
             ],
             "units": []
         }"#,

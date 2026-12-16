@@ -9,10 +9,7 @@ use super::{
     artillery_spotters::{self, ForecastPurpose, PlanningMode},
     industry,
 };
-use crate::{
-    player::IndustryCheckpoint, player_number::PlayerNumber, scenario::Scenario,
-    turns::UnitOrderInput, visibility,
-};
+use crate::{player_number::PlayerNumber, scenario::Scenario, turns::UnitOrderInput, visibility};
 use features::Territory;
 use serde::Deserialize;
 use std::sync::OnceLock;
@@ -30,22 +27,6 @@ struct Checkpoint {
 static HARD: Checkpoint = Checkpoint {
     json: include_str!("learned/coordinated-resupply.json"),
     feature_names: features::NAMES,
-    model: OnceLock::new(),
-};
-
-// November 23's replay-feedback run used the shared tactical search before
-// the withdrawal reply and the five trailing resupply features were added.
-static CHECKPOINT_040: Checkpoint = Checkpoint {
-    json: include_str!("learned/checkpoint-040.json"),
-    feature_names: features::NAMES.split_at(38).0,
-    model: OnceLock::new(),
-};
-
-// Generation five's 05h retained the 03f network through 04a and
-// changed the factory policy. Its last 12 inputs describe industry.
-static CHECKPOINT_05H: Checkpoint = Checkpoint {
-    json: include_str!("learned/checkpoint-05h.json"),
-    feature_names: industry_features::NAMES,
     model: OnceLock::new(),
 };
 
@@ -111,7 +92,6 @@ impl NeuralModel {
             .zip(&self.hidden.biases)
             .zip(&self.weights)
             .map(|((input_weights, bias), output_weight)| {
-                // Each row consumes exactly the feature prefix validated at load.
                 let weighted_input: f64 = features
                     .iter()
                     .zip(input_weights)
@@ -142,23 +122,6 @@ pub(crate) fn plan(
     )
 }
 
-pub(crate) fn plan_checkpoint_040(
-    scenario: &Scenario,
-    player: PlayerNumber,
-    enemy: &EnemyMemory,
-    turn: i32,
-    collision_seed: u64,
-) -> Result<Vec<UnitOrderInput>, &'static str> {
-    CHECKPOINT_040.plan(
-        scenario,
-        player,
-        enemy,
-        turn,
-        collision_seed,
-        PlanningMode::ArtillerySpotters,
-    )
-}
-
 pub(crate) fn plan_industry(
     scenario: &Scenario,
     player: PlayerNumber,
@@ -167,11 +130,7 @@ pub(crate) fn plan_industry(
     collision_seed: u64,
     profile: industry::Profile,
 ) -> Result<Vec<UnitOrderInput>, &'static str> {
-    let model = match profile.checkpoint {
-        IndustryCheckpoint::Checkpoint05h => &CHECKPOINT_05H,
-        IndustryCheckpoint::Checkpoint05b => &CHECKPOINT_05B,
-    };
-    model.plan(
+    CHECKPOINT_05B.plan(
         scenario,
         player,
         enemy,
@@ -199,10 +158,7 @@ impl Checkpoint {
         let forecast_turn = turn.saturating_add(1);
         let territory = match mode {
             PlanningMode::ArtillerySpotters | PlanningMode::Learned => Territory::MapHalf,
-            PlanningMode::Industry(profile) => match profile.checkpoint {
-                IndustryCheckpoint::Checkpoint05h => Territory::MapHalf,
-                IndustryCheckpoint::Checkpoint05b => Territory::NearestFactory,
-            },
+            PlanningMode::Industry(_) => Territory::NearestFactory,
         };
         let score_forecast = |board: &Scenario, contacts, purpose| {
             let visible = visibility::visible_tiles(board, player);
@@ -255,31 +211,6 @@ mod tests {
         }
         *resupply = [1.0, 0.0, 1.0, 0.0, 1.0 / 192.0];
         assert_eq!(model.score(input), -1309);
-        Ok(())
-    }
-
-    #[test]
-    fn checkpoint_040_matches_the_original_38_input_evaluator() -> TestResult {
-        let model = NeuralModel::load(&CHECKPOINT_040)?;
-        assert_eq!(model.score([0.0; features::COUNT]), -1302);
-        let mut input: [f64; features::COUNT] = std::array::from_fn(|index| index as f64 / 100.0);
-        assert_eq!(model.score(input), -1278);
-        input.get_mut(38..).fixture()?.fill(0.0);
-        assert_eq!(model.score(input), -1278);
-        Ok(())
-    }
-
-    #[test]
-    fn checkpoint_05h_matches_the_55_input_league_evaluator() -> TestResult {
-        let model = NeuralModel::load(&CHECKPOINT_05H)?;
-        let mut input = [0.0; industry_features::COUNT];
-        assert_eq!(model.score(input), -745);
-        for (index, value) in input.iter_mut().enumerate() {
-            *value = index as f64 / 100.0;
-        }
-        assert_eq!(model.score(input), -563);
-        input.get_mut(features::COUNT..).fixture()?.fill(0.0);
-        assert_eq!(model.score(input), -779);
         Ok(())
     }
 

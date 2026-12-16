@@ -1,5 +1,5 @@
 //! Behavior first used by 05b in the second industry tournament.
-use super::{IndustryCheckpoint, Planner, destination};
+use super::{Planner, destination};
 use crate::{
     ai::{coordinate_input, neighbors},
     factory::{FactoryCrateDeploymentInput, FactoryOrdersInput},
@@ -39,9 +39,6 @@ impl Planner<'_> {
 
     // Only the bot changes tactics. The match can continue indefinitely.
     pub(super) fn assault_wave(&self) -> Option<usize> {
-        if self.policy.profile.checkpoint == IndustryCheckpoint::Checkpoint05h {
-            return None;
-        }
         let progress = self.memory.progress.as_ref()?;
         let stalled = self.turn - progress.turn;
         if stalled < 42 || progress.factory_health == 0 {

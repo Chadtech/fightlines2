@@ -1999,6 +1999,131 @@ combatPlaybackChecks first second =
                     )
                 ]
 
+        buildingRevealChecks : List String
+        buildingRevealChecks =
+            let
+                factory : Building
+                factory =
+                    { kind = BuildingKind.Factory
+                    , owner = Just target.playerNumber
+                    , position = shot.destination
+                    , stock = Nothing
+                    , hp = { current = 3, maximum = 3 }
+                    }
+
+                unseen : TurnPlayback.Frame
+                unseen =
+                    { before
+                        | depots = [ factory ]
+                        , units = []
+                        , visibleTiles = []
+                    }
+
+                damaged : Building
+                damaged =
+                    { factory | hp = { current = 2, maximum = 3 } }
+
+                wreckage : Building
+                wreckage =
+                    { factory | hp = { current = 0, maximum = 3 } }
+
+                gun : Unit
+                gun =
+                    Unit.setKind Kind.FieldGun attacker
+
+                impact : IndirectImpact
+                impact =
+                    { destination = factory.position
+                    , attacker =
+                        Just
+                            { unit = gun
+                            , health = shot.attackerHealth.before
+                            }
+                    , target = Nothing
+                    , building =
+                        Just
+                            { kind = factory.kind
+                            , owner = factory.owner
+                            , before = factory.hp
+                            , after = damaged.hp
+                            }
+                    }
+
+                bombardment : TurnPlayback.Frame
+                bombardment =
+                    { unseen
+                        | indirectImpacts = [ impact ]
+                        , units = [ Unit.setDestroyed True gun ]
+                        , visibleTiles = [ shot.origin ]
+                        , depots = [ damaged ]
+                    }
+
+                saboteur : Unit
+                saboteur =
+                    attacker
+                        |> Unit.setKind Kind.Infantry
+                        |> Unit.setOnMap factory.position
+
+                sabotage : TurnPlayback.Frame
+                sabotage =
+                    { unseen
+                        | sabotages = [ factory.position ]
+                        , units = [ saboteur ]
+                        , visibleTiles = [ factory.position ]
+                        , depots = [ wreckage ]
+                    }
+
+                opening :
+                    TurnPlayback.Frame
+                    ->
+                        ( Maybe TurnPlayback.Playback
+                        , TurnPlayback.Frame
+                        )
+                opening frame =
+                    TurnPlayback.start [ unseen, frame ]
+                        |> Maybe.map (TurnPlayback.tick 180)
+                        |> Maybe.withDefault ( Nothing, unseen )
+
+                ( focus, strike ) =
+                    opening bombardment
+
+                positions : Maybe (List Coordinate)
+                positions =
+                    Just [ shot.origin, factory.position ]
+
+                peek : Maybe (List Coordinate)
+                peek =
+                    focus
+                        |> Maybe.andThen (TurnPlayback.tick 500 >> Tuple.first)
+                        |> Maybe.map
+                            (TurnPlayback.setMapView TurnPlayback.SeeingMap)
+                        |> Maybe.andThen TurnPlayback.spotlight
+
+                ( _, concealed ) =
+                    opening { bombardment | units = [] }
+
+                ( _, demolition ) =
+                    opening sabotage
+            in
+            List.concat
+                [ expect "building-only fire reveals the projected gun before simultaneous damage"
+                    ((strike.units == [ gun ])
+                        && (strike.visibleTiles == [ shot.origin ])
+                        && (strike.depots == [ factory ])
+                    )
+                , expect "the factory strike spotlight and map peek include the revealed gun"
+                    ((Maybe.andThen TurnPlayback.spotlight focus == positions)
+                        && (peek == positions)
+                    )
+                , expect "an impact portrait alone cannot reveal a gun on the battlefield"
+                    (List.isEmpty concealed.units && List.isEmpty concealed.visibleTiles)
+                , expect "sabotage shows the projected infantry before the factory is destroyed"
+                    ((demolition.units == [ saboteur ])
+                        && (demolition.visibleTiles == [ factory.position ])
+                        && (demolition.depots == [ factory ])
+                    )
+                ]
+
         impactChecks : List String
         impactChecks =
             let
@@ -3095,7 +3220,7 @@ combatPlaybackChecks first second =
                                 |> setShotAttacker (Unit.setKind Kind.FieldGun attacker)
                                 |> setShotTarget (Unit.setKind Kind.Infantry target)
 
-                        ( _, indirectFrame ) =
+                        ( indirectFocus, indirectFrame ) =
                             newlyRevealed indirectShot
 
                         lethalIndirectShot : Shot
@@ -3116,12 +3241,27 @@ combatPlaybackChecks first second =
                                     (Unit.setPlayerNumber attacker.playerNumber indirectShot.target)
                                 |> newlyRevealed
 
-                        lethalMapPeek : Maybe (List Coordinate)
-                        lethalMapPeek =
-                            lethalFocus
-                                |> Maybe.andThen (TurnPlayback.tick 500 >> Tuple.first)
-                                |> Maybe.map (TurnPlayback.setMapView TurnPlayback.SeeingMap)
-                                |> Maybe.andThen TurnPlayback.spotlight
+                        revealsGun :
+                            Maybe TurnPlayback.Playback
+                            -> TurnPlayback.Frame
+                            -> Bool
+                        revealsGun opening held =
+                            let
+                                positions : Maybe (List Coordinate)
+                                positions =
+                                    Just [ shot.destination, shot.origin ]
+
+                                peek : Maybe (List Coordinate)
+                                peek =
+                                    opening
+                                        |> Maybe.andThen (TurnPlayback.tick 500 >> Tuple.first)
+                                        |> Maybe.map (TurnPlayback.setMapView TurnPlayback.SeeingMap)
+                                        |> Maybe.andThen TurnPlayback.spotlight
+                            in
+                            (held.units == [ indirectShot.target, indirectShot.attacker ])
+                                && List.member shot.origin held.visibleTiles
+                                && (Maybe.andThen TurnPlayback.spotlight opening == positions)
+                                && (peek == positions)
 
                         ( finalShot, _ ) =
                             TurnPlayback.start [ before, volley ] |> Maybe.map (TurnPlayback.tick 450) |> Maybe.withDefault ( Nothing, before )
@@ -3224,6 +3364,7 @@ combatPlaybackChecks first second =
                                     && not (CombatTheater.attackerOnLeft (panelAt { x = 2, y = 3 } { x = 2, y = 2 }))
                                 )
                             , returnFireChecks
+                            , buildingRevealChecks
                             , impactChecks
                             , ambienceChecks
                             , expect "combat holds the pre-hit board and hides shots and movement"
@@ -3298,21 +3439,10 @@ combatPlaybackChecks first second =
                                     && (Maybe.andThen TurnPlayback.spotlight revealedFocus |> Maybe.map List.length)
                                     == Just 2
                                 )
-                            , expect "nonlethal indirect-fire portraits do not reveal the gun on the frozen battlefield"
-                                (indirectFrame.units
-                                    == [ indirectShot.target ]
-                                    && indirectFrame.visibleTiles
-                                    == [ shot.destination ]
-                                )
-                            , expect "lethal enemy indirect fire reveals the gun on the opening spotlight and map peek"
-                                (lethalFrame.units
-                                    == [ indirectShot.target, indirectShot.attacker ]
-                                    && List.member shot.origin lethalFrame.visibleTiles
-                                    && Maybe.andThen TurnPlayback.spotlight lethalFocus
-                                    == Just [ shot.destination, shot.origin ]
-                                    && lethalMapPeek
-                                    == Just [ shot.destination, shot.origin ]
-                                )
+                            , expect "nonlethal enemy hits reveal the gun on the opening spotlight and map peek"
+                                (revealsGun indirectFocus indirectFrame)
+                            , expect "lethal enemy hits reveal the gun on the opening spotlight and map peek"
+                                (revealsGun lethalFocus lethalFrame)
                             , expect "lethal friendly indirect fire does not add a battlefield firing reveal"
                                 (List.map .id friendlyFireFrame.units
                                     == [ second ]

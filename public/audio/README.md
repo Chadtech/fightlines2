@@ -57,7 +57,7 @@ manager applies 15ms/20ms fades when movement actually starts/stops.
 
 ## UI switches
 
-The active UI cues are excerpts from two **CC0** recordings by **Joseph Sardin**
+The switch cues are excerpts from two **CC0** recordings by **Joseph Sardin**
 on BigSoundBank:
 
 - [Switch desk lamp, sound 0036](https://bigsoundbank.com/interrupteur-s0036.html):
@@ -85,6 +85,40 @@ Source WAVs, page snapshots, audition WAVs, exact extraction intervals and sourc
 hashes are retained in the ignored `audio-experiments/command-console-switch-0036/`
 and `audio-experiments/command-console-confirm-v1/` directories. Normal builds
 need only the runtime Oggs.
+
+## Invalid selection
+
+`invalid` / `ui-invalid-buzzer-v1.ogg` is an original synthesized relay buzz.
+The approved `A-single.wav` audition keeps the first 145ms of the two-buzz
+version with a 10ms fade at the end. The comparison boosted the reference
+switch click by 9dB. To preserve that balance with the in-game click, the
+mono 48kHz runtime file uses `-af volume=-9dB -c:a libvorbis -q:a 6`.
+It plays once on the interface channel for a rejected planning choice.
+
+## Factory purchases and deployments
+
+Both interface cues are 326ms, mono, 48kHz. The source recordings come from
+the public high-quality MP3 previews on Freesound under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+
+- `factory-purchase-v1.ogg` uses the approved `factory-audition-v4/B-quick.wav`.
+  The original B audition uses 0.074–0.574s of
+  [Cash Register Fake by CapsLok](https://freesound.org/people/CapsLok/sounds/184438/).
+  B-quick joins 132–214ms and 248–500ms of B with an 8ms crossfade and
+  a 7ms fade-in, shortening the rattle while preserving the bell.
+- `factory-deploy-v1.ogg` uses the approved `factory-audition-v3/H-2.5x.wav`.
+  H layers an [air release by mcpable](https://freesound.org/people/mcpable/sounds/131934/),
+  [roll-up garage door by FOSSarts](https://freesound.org/people/FOSSarts/sounds/761944/),
+  [metal door slam by craigsmith](https://freesound.org/people/craigsmith/sounds/483191/)
+  and [hydraulic elevator door by DanJFilms](https://freesound.org/people/DanJFilms/sounds/845142/).
+  Rubber Band 4.0.0 (`--fine --tempo 2.5`) shortened the 815ms mix without
+  changing pitch. The approved edit includes 2ms and 9ms edge fades and +3.2dB.
+
+The ignored `audio-experiments/factory-audition-v1/` through
+`factory-audition-v4/` directories retain the WAVs and `sources.json` edit
+details. Re-export directly from the approved WAVs with FFmpeg
+(`-c:a libvorbis -q:a 6`), preserving the artist, source URLs and license
+in the Ogg tags. Both masters already include all timing and gain changes.
 
 ## Chat notifications
 

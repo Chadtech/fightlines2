@@ -5,6 +5,7 @@
 module Api.Object.FactoryDeployment exposing (..)
 
 import Api.Enum.Direction
+import Api.Enum.ResourceKind
 import Api.InputObject
 import Api.Interface
 import Api.Object
@@ -42,3 +43,18 @@ path object____ =
 attackDirection : SelectionSet (Maybe Api.Enum.Direction.Direction) Api.Object.FactoryDeployment
 attackDirection =
     Object.selectionForField "(Maybe Enum.Direction.Direction)" "attackDirection" [] (Api.Enum.Direction.decoder |> Decode.nullable)
+
+
+loadCrates : SelectionSet Int Api.Object.FactoryDeployment
+loadCrates =
+    Object.selectionForField "Int" "loadCrates" [] Decode.int
+
+
+refineryFuel : SelectionSet (Maybe Int) Api.Object.FactoryDeployment
+refineryFuel =
+    Object.selectionForField "(Maybe Int)" "refineryFuel" [] (Decode.int |> Decode.nullable)
+
+
+pickupGroundFreight : SelectionSet (Maybe Api.Enum.ResourceKind.ResourceKind) Api.Object.FactoryDeployment
+pickupGroundFreight =
+    Object.selectionForField "(Maybe Enum.ResourceKind.ResourceKind)" "pickupGroundFreight" [] (Api.Enum.ResourceKind.decoder |> Decode.nullable)

@@ -21,7 +21,6 @@ module Game.Factory exposing
     , deploymentTargets
     , destinationReservationAt
     , exitReservations
-    , fuelRequired
     , owns
     , parkedTruck
     , previewUnit
@@ -29,7 +28,6 @@ module Game.Factory exposing
     , productionAt
     , reinforcement
     , reservations
-    , reservedFuel
     , selection
     , slotAvailability
     , transport
@@ -52,7 +50,6 @@ import Game.Dollars as Dollars exposing (Dollars)
 import Game.Factory.Plan as Plan exposing (Plan)
 import Game.Factory.Price as Price exposing (Price)
 import Game.Factory.QueuedUnit as QueuedUnit exposing (QueuedUnit)
-import Game.FuelReserve as FuelReserve exposing (FuelReserve)
 import Game.Map as Map exposing (Map)
 import Game.Movement as Movement
 import Game.PlannedOrder as PlannedOrder exposing (PlannedOrder)
@@ -356,22 +353,6 @@ availableCash purse stock plan =
     Dollars.fromInt (Dollars.toInt (Purse.dollars purse) - reserved)
 
 
-reservedFuel : List UnitStats -> List QueuedUnit -> Plan -> Int
-reservedFuel stats units plan =
-    units
-        |> List.filter (\unit -> Plan.deploymentFor unit.id plan /= Nothing)
-        |> List.map (\unit -> fuelRequired stats unit.kind)
-        |> List.sum
-
-
-fuelRequired : List UnitStats -> UnitKind -> Int
-fuelRequired stats kind =
-    statsFor stats kind
-        |> Maybe.andThen .fuel
-        |> Maybe.map .maximum
-        |> Maybe.withDefault 0
-
-
 deploymentTargets :
     Map
     -> List Movement.Rule
@@ -616,8 +597,8 @@ reinforcement queue preview deployment =
         |> Maybe.andThen place
 
 
-{-| Keep a departing unit's exit clear. Only normal moves and
-holds can share their endpoint with a boarding partner.
+{-| Keep a departing unit's exit clear. Project a truck's freight
+too, so passengers can only board in its remaining berths.
 -}
 transport :
     List Reinforcement
@@ -641,21 +622,52 @@ transport reinforcements units orders =
                     else
                         deployment.destination :: projected.reserved
 
-                arrival : PlannedOrder
-                arrival =
+                arrival : PlannedOrder.Action -> PlannedOrder
+                arrival action =
                     { unitId = unit.id
-                    , action = PlannedOrder.Hold destination
+                    , action = action
                     }
-            in
-            case deployment.attackDirection of
-                Just _ ->
-                    { projected | reserved = destination :: reserved }
 
-                Nothing ->
+                place : PlannedOrder.Action -> Transport
+                place action =
                     { units = Unit.setOnMap destination unit :: projected.units
-                    , orders = arrival :: projected.orders
+                    , orders = arrival action :: projected.orders
                     , reserved = reserved
                     }
+
+                pickup : PlannedOrder.SupplyHandling -> Transport
+                pickup handling =
+                    place
+                        (PlannedOrder.SupplyTransfer
+                            { route = [ destination ]
+                            , destination = destination
+                            , passengers = []
+                            , handling = handling
+                            }
+                        )
+            in
+            case deployment.order of
+                Plan.AttackMove _ _ ->
+                    { projected | reserved = destination :: reserved }
+
+                Plan.LoadDrums load ground ->
+                    let
+                        drums : PlannedOrder.BuildingLoad
+                        drums =
+                            PlannedOrder.LoadingRefineryFuel load
+                    in
+                    case ground of
+                        Just kind ->
+                            pickup (PlannedOrder.PickingUpGroundFreight kind (Just drums))
+
+                        Nothing ->
+                            pickup (PlannedOrder.Loading drums)
+
+                Plan.PickUpGroundFreight kind ->
+                    pickup (PlannedOrder.PickingUpGroundFreight kind Nothing)
+
+                _ ->
+                    place (PlannedOrder.Hold destination)
     in
     List.foldr include
         { units = units, orders = orders, reserved = [] }
@@ -771,8 +783,7 @@ parkedTruck units orders { unit, deployment, queued } =
     if
         (unit.kind == UnitKind.Infantry)
             && (queued.factory /= square)
-            && (deployment.attackDirection == Nothing)
-            && (List.isEmpty deployment.path || (deployment.path == [ square ]))
+            && ((deployment.order == Plan.Hold) || (deployment.order == Plan.Move [ square ]))
     then
         ListUtil.find parked units |> Maybe.map .id
 
@@ -884,10 +895,9 @@ statsFor stats kind =
 previewUnit :
     PlayerNumber
     -> List UnitStats
-    -> FuelReserve
     -> QueuedUnit
     -> Maybe Unit
-previewUnit player stats reserve queued =
+previewUnit player stats queued =
     let
         makeUnit : UnitStats -> Unit
         makeUnit spec =
@@ -915,12 +925,7 @@ previewUnit player stats reserve queued =
                 Just
                     { hitPoints = { current = spec.maximumHitPoints, maximum = spec.maximumHitPoints }
                     , supplies = spec.supplies
-                    , fuel =
-                        if FuelReserve.usesRefineries reserve then
-                            spec.fuel
-
-                        else
-                            Maybe.map (Fuel.setCurrent 0) spec.fuel
+                    , fuel = Maybe.map (Fuel.setCurrent 0) spec.fuel
                     , supplyCargo = []
                     , exhaustionTurnsRemaining = Nothing
                     }

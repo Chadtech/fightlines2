@@ -239,7 +239,7 @@ impl MapDefinition {
             .all(|player| scenario.can_field_combat_units(player));
         if !both_sides_can_fight {
             return Err(MapError::InvalidDefinition(
-                "each player needs a combat unit or a factory that can deploy infantry".into(),
+                "each player needs a combat unit or both a city and a factory that can deploy infantry".into(),
             ));
         }
         Ok(scenario)
@@ -275,8 +275,14 @@ mod tests {
             let building = scenario.buildings.first().fixture()?;
             assert_eq!(building.kind, kind);
             assert_eq!(building.owner, Some(PlayerNumber::Player2));
-            assert_eq!(building.hit_points().maximum, 3);
-            assert_eq!(building.stock.maximum, 0);
+            if kind == BuildingKind::Refinery {
+                assert_eq!(building.hit_points().maximum, 2);
+                assert_eq!(building.stock.current, 256);
+                assert_eq!(building.stock.maximum, 4096);
+            } else {
+                assert_eq!(building.hit_points().maximum, 3);
+                assert_eq!(building.stock.maximum, 0);
+            }
 
             definition.buildings.first_mut().fixture()?.kind = BuildingKind::Fortress;
             assert!(definition.scenario().is_err());

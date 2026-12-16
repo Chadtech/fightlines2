@@ -11,7 +11,6 @@ use crate::{
     map::{Coordinate, Terrain},
     player_number::PlayerNumber,
     scenario::{Direction, Entrenchment, Scenario, Unit, UnitId, UnitKind},
-    supplies::ResourceStock,
     turns::UnitOrderInput,
     visibility,
 };
@@ -221,7 +220,7 @@ impl PlanningMode {
         }
     }
 
-    // Reproduce each league's stream per unit. Replanning the same turn
+    // Reproduce 05b's stream per unit. Replanning the same turn
     // yields identical decisions even when an earlier submission failed.
     fn variation(self, turn: i32, index: usize) -> Option<StdRng> {
         let Self::Industry(profile) = self else {
@@ -229,7 +228,7 @@ impl PlanningMode {
         };
         let mut rng =
             StdRng::seed_from_u64(profile.seed ^ (turn as u64).rotate_left(31) ^ index as u64);
-        (rng.random_range(0..1000) < profile.variation()).then_some(rng)
+        (rng.random_range(0..1000) < industry::VARIATION_PERCENT).then_some(rng)
     }
 }
 
@@ -255,22 +254,8 @@ pub(super) fn plan_with_forecast_score(
         collision_seed,
     };
     let visible = visibility::visible_tiles(scenario, player);
-    let mut observed = visibility::observed_scenario(scenario, player, &visible);
+    let mut observed = forecast_turn.planning_board(scenario, player, &visible, &enemy.gun_reveals);
     let contacts = enemy.contacts(&observed, turn, CONTACT_POLICY);
-    // Projection hides gauges in GraphQL but retains their underlying values.
-    // Replace them before any search, including combat and replenishment.
-    for unit in &mut observed.units {
-        if unit.player_number() != player {
-            unit.assume_full_resources();
-        }
-    }
-    for depot in &mut observed.buildings {
-        if !depot.stock_visible
-            && let Some(kind) = depot.kind.resource_kind()
-        {
-            depot.stock = ResourceStock::depot(kind);
-        }
-    }
     enemy.apply_empty_depots(&mut observed);
     let own: Vec<_> = observed
         .units

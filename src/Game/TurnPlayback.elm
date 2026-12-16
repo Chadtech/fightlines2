@@ -47,6 +47,7 @@ import Api.Enum.AmbushBonus as AmbushBonus exposing (AmbushBonus)
 import Api.Enum.CombatKind as CombatKind exposing (CombatKind)
 import Api.Enum.Direction exposing (Direction)
 import Api.Enum.Entrenchment as Entrenchment
+import Api.Enum.UnitKind as UnitKind
 import Api.Object
 import Api.Object.CarrierUnitLoss as CarrierLossApi
 import Api.Object.CombatUnitLoss as CombatLossApi
@@ -978,7 +979,7 @@ beginFrame before prepared =
     let
         revealed : Frame
         revealed =
-            revealShooters before prepared.current.frame
+            revealAttackers before prepared.current.frame
 
         frames : FrameTransition
         frames =
@@ -1014,62 +1015,104 @@ beginFrame before prepared =
     }
 
 
-{-| A firing reveal belongs to the opening spotlight as well as the hit frame.
-Only promote shooters present in the server-projected battlefield. Other portraits
-and newly sighted units cannot disclose their positions through an encounter.
+{-| Open the spotlight with attackers present on the projected battlefield.
+Use their pre-hit portraits so simultaneous losses stay hidden until impact.
+Sabotage is recorded after combat, with its surviving infantry on the building.
 -}
-revealShooters : Frame -> Frame -> Frame
-revealShooters before volley =
+revealAttackers : Frame -> Frame -> Frame
+revealAttackers before volley =
     let
-        reveal : Shot -> Frame -> Frame
-        reveal shot frame =
+        shotAttacker : Shot -> Maybe Unit
+        shotAttacker shot =
             let
-                projected : Maybe Unit
-                projected =
-                    ListUtil.find (\unit -> unit.id == shot.attacker.id) volley.units
-
-                alreadyVisible : Bool
-                alreadyVisible =
-                    List.any (\unit -> unit.id == shot.attacker.id) frame.units
-
-                lethalEnemyHit : Bool
-                lethalEnemyHit =
+                damagedEnemy : Bool
+                damagedEnemy =
                     (shot.attacker.playerNumber /= shot.target.playerNumber)
-                        && (shot.targetHealth.before.current > 0)
-                        && (shot.targetHealth.after.current == 0)
+                        && (shot.targetHealth.after.current < shot.targetHealth.before.current)
 
                 firingReveals : Bool
                 firingReveals =
-                    (shot.kind /= CombatKind.IndirectFire) || lethalEnemyHit
+                    (shot.kind /= CombatKind.IndirectFire)
+                        || damagedEnemy
+            in
+            if firingReveals then
+                Just shot.attacker
 
-                visibleTiles : List Coordinate
-                visibleTiles =
-                    if List.member shot.origin frame.visibleTiles then
+            else
+                Nothing
+
+        buildingAttacker : IndirectImpact -> Maybe Unit
+        buildingAttacker impact =
+            case impact.building of
+                Just _ ->
+                    Maybe.map .unit impact.attacker
+
+                Nothing ->
+                    Nothing
+
+        saboteur : Coordinate -> Maybe Unit
+        saboteur position =
+            let
+                sabotaging : Unit -> Bool
+                sabotaging unit =
+                    (unit.kind == UnitKind.Infantry)
+                        && (Unit.mapPosition unit == Just position)
+                        && not (Unit.isDying unit)
+            in
+            ListUtil.find sabotaging volley.units
+
+        attackers : List Unit
+        attackers =
+            List.filterMap shotAttacker volley.shots
+                ++ List.filterMap buildingAttacker volley.indirectImpacts
+                ++ List.filterMap saboteur volley.sabotages
+
+        reveal : Unit -> Frame -> Frame
+        reveal attacker frame =
+            let
+                sameUnit : Unit -> Bool
+                sameUnit unit =
+                    unit.id == attacker.id
+
+                projectedAtOrigin : Unit -> Bool
+                projectedAtOrigin unit =
+                    sameUnit unit
+                        && (Unit.mapPosition unit == Unit.mapPosition attacker)
+
+                visibleTiles : Coordinate -> List Coordinate
+                visibleTiles origin =
+                    if List.member origin frame.visibleTiles then
                         frame.visibleTiles
 
                     else
-                        shot.origin :: frame.visibleTiles
+                        origin :: frame.visibleTiles
             in
-            if not firingReveals || alreadyVisible then
+            if List.any sameUnit frame.units then
                 frame
 
             else
-                case projected of
-                    Just observed ->
+                case
+                    ( ListUtil.find projectedAtOrigin volley.units
+                    , Unit.mapPosition attacker
+                    )
+                of
+                    ( Just observed, Just origin ) ->
                         let
-                            attacker : Unit
-                            attacker =
-                                shot.attacker
+                            participant : Unit
+                            participant =
+                                { attacker
+                                    | combatFacing = observed.combatFacing
+                                }
                         in
                         { frame
-                            | units = frame.units ++ [ { attacker | combatFacing = observed.combatFacing } ]
-                            , visibleTiles = visibleTiles
+                            | units = frame.units ++ [ participant ]
+                            , visibleTiles = visibleTiles origin
                         }
 
-                    Nothing ->
+                    _ ->
                         frame
     in
-    List.foldl reveal before volley.shots
+    List.foldl reveal before attackers
 
 
 {-| Reciprocal fire can span two volleys at the same positions. If the rest of

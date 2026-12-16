@@ -1,7 +1,13 @@
-//! Spend the shared cash and fuel budget across all friendly factories.
-use super::{IndustryCheckpoint, Planner, coordinate, destination};
+//! Spend the shared cash budget and find local fuel for new vehicles.
+use super::{
+    Planner, coordinate, destination, has_refueling_exit, in_fuel_range, refinery_supplies_factory,
+};
 use crate::{
-    ai::{coordinate_input, distance, neighbors, route},
+    ai::{
+        coordinate_input, distance,
+        logistics::{self, Destination},
+        neighbors, route,
+    },
     factory::{
         self, FactoryDeploymentInput, FactoryOrdersInput, FactoryProduct, FactoryPurchaseInput,
         FactoryUnit,
@@ -13,13 +19,13 @@ use crate::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Forecast cash and fuel when new units will be ready. Include existing orders
+/// Forecast cash when new units will be ready. Include existing orders
 /// and new choices so factories share one budget and one force target.
 struct Forecast {
     count: BTreeMap<UnitKind, i32>,
     money: i32,
     income: i32,
-    fuel: i32,
+    fuel_sources: Vec<Destination>,
 }
 
 impl Forecast {
@@ -36,21 +42,11 @@ impl Forecast {
 
         let income = board.cash_income(player).map_or(0, |v| v.dollars());
         let money = board.purse(player).dollars();
-        let queued_fuel: i32 = board
-            .factory_units
-            .iter()
-            .map(|u| u.kind.starting_fuel())
-            .sum();
-        let fuel = board
-            .fuel_reserve(player)
-            .unwrap_or_default()
-            .saturating_add(2 * board.refinery_income(player).unwrap_or_default())
-            - queued_fuel;
         Self {
             count,
             money,
             income,
-            fuel,
+            fuel_sources: logistics::stationary_fuel_sources(board, player),
         }
     }
 
@@ -58,7 +54,11 @@ impl Forecast {
         self.count.get(&kind).copied().unwrap_or_default()
     }
 
-    fn next_unit(&mut self, planner: &mut Planner<'_>) -> Option<FactoryProduct> {
+    fn next_unit(
+        &mut self,
+        planner: &mut Planner<'_>,
+        factory: Coordinate,
+    ) -> Option<FactoryProduct> {
         let guns = self.size(UnitKind::FieldGun);
         let troops = self.size(UnitKind::Infantry);
         let tanks = self.size(UnitKind::Tank);
@@ -74,10 +74,14 @@ impl Forecast {
             let Some(kind) = candidate.unit_kind() else {
                 continue;
             };
-            let required = kind.starting_fuel();
-            if required > 0
-                && (self.fuel < required
-                    || (self.fuel < required * planner.policy.reserve / 100 && defenders > 1))
+            if kind.uses_fuel()
+                && !has_refueling_exit(
+                    planner.board,
+                    planner.player,
+                    &self.fuel_sources,
+                    factory,
+                    kind,
+                )
             {
                 continue;
             }
@@ -105,17 +109,7 @@ impl Forecast {
                     }
                 }
             };
-            if planner.policy.profile.checkpoint == IndustryCheckpoint::Checkpoint05h {
-                if candidate.cost() <= self.income * 2 {
-                    score += 23;
-                }
-                if required > 0 && self.fuel < 2 * required {
-                    score -= 36;
-                }
-                if guns < 2 && kind == UnitKind::FieldGun {
-                    score += 25;
-                }
-            } else if let Some(wave) = planner.assault_wave() {
+            if let Some(wave) = planner.assault_wave() {
                 // Switch force composition when repeated assaults fail.
                 match kind {
                     UnitKind::FieldGun if guns < 3 => score += 85,
@@ -147,7 +141,6 @@ impl Forecast {
         let kind = product.unit_kind()?;
         *self.count.entry(kind).or_default() += 1;
         self.money -= product.cost();
-        self.fuel -= kind.starting_fuel();
         Some(product)
     }
 }
@@ -160,9 +153,7 @@ impl Planner<'_> {
         target: Option<Coordinate>,
         reserved: &BTreeSet<Coordinate>,
     ) -> Result<Option<FactoryDeploymentInput>, &'static str> {
-        if self.policy.profile.checkpoint == IndustryCheckpoint::Checkpoint05h
-            || (unit.kind != UnitKind::Infantry && unit.kind != UnitKind::Tank)
-        {
+        if unit.kind != UnitKind::Infantry {
             return Ok(None);
         }
         let Some(goal) = target else {
@@ -177,10 +168,9 @@ impl Planner<'_> {
             return Ok(None);
         };
         Ok(Some(FactoryDeploymentInput {
-            unit_id: unit.id.to_string(),
-            destination: coordinate_input(exit),
             path: Some(path.into_iter().map(coordinate_input).collect()),
             attack_direction: Some(direction),
+            ..FactoryDeploymentInput::stationary(unit.id, coordinate_input(exit))
         }))
     }
 
@@ -196,8 +186,7 @@ impl Planner<'_> {
             .filter_map(Unit::board_position)
             .chain(orders.iter().filter_map(destination))
             .collect();
-        let drums: i32 = orders.iter().filter_map(|o| o.refinery_fuel).sum();
-        let mut reserve = self.board.fuel_reserve(self.player).map(|v| v - drums);
+        let fuel_sources = logistics::stationary_fuel_sources(self.board, self.player);
         for unit in self.board.factory_units.iter().filter(|u| {
             u.turns_left == 0
                 && !orders
@@ -205,11 +194,9 @@ impl Planner<'_> {
                     .filter_map(|o| o.factory_cargo.as_ref())
                     .any(|cargo| cargo.passengers.contains(&u.id.to_string()))
         }) {
-            let fuel = unit.kind.starting_fuel();
-            if reserve.is_some_and(|v| v < fuel) {
-                continue;
-            }
             let target = self.enemy_factory(unit.factory);
+            let needs_local_fuel = unit.kind.uses_fuel()
+                && !refinery_supplies_factory(self.board, self.player, unit.factory);
             let mut exits = neighbors(unit.factory)
                 .chain(std::iter::once(unit.factory))
                 .filter(|p| !reserved.contains(p) && factory::passable(self.board, unit.kind, *p))
@@ -229,16 +216,15 @@ impl Planner<'_> {
                     .filter_map(Unit::board_position)
                     .filter(|t| distance(*t, *p) <= 2)
                     .count() as i32;
-                range * 10 + logistics + threat * 15 + self.jitter(4)
+                let stranded = needs_local_fuel && !in_fuel_range(&fuel_sources, *p);
+                (
+                    stranded,
+                    range * 10 + logistics + threat * 15 + self.jitter(4),
+                )
             });
             'exits: for p in exits {
                 let advance = self.advancing_deployment(unit, p, target, &reserved)?;
-                let stationary = FactoryDeploymentInput {
-                    unit_id: unit.id.to_string(),
-                    destination: coordinate_input(p),
-                    path: None,
-                    attack_direction: None,
-                };
+                let stationary = FactoryDeploymentInput::stationary(unit.id, coordinate_input(p));
                 // If moving conflicts with another order, try the same exit
                 // without movement before trying the next exit.
                 for deployment in advance.into_iter().chain([stationary]) {
@@ -258,9 +244,6 @@ impl Planner<'_> {
                     {
                         reserved.insert(p);
                         reserved.extend(end);
-                        if let Some(balance) = &mut reserve {
-                            *balance -= fuel;
-                        }
                         break 'exits;
                     }
                     result.deployments.pop();
@@ -323,7 +306,7 @@ impl Planner<'_> {
                 break;
             };
 
-            let Some(product) = forecast.next_unit(self) else {
+            let Some(product) = forecast.next_unit(self, factory) else {
                 break;
             };
             *room -= 1;

@@ -1,9 +1,11 @@
 port module Game.Checks.TurnLifecycle exposing (main)
 
 import Api.Enum.BuildingKind as BuildingKind
+import Api.Enum.Direction as Direction
 import Api.Enum.FactoryProduct as FactoryProduct
 import Api.Enum.InactivityRenewalReason exposing (InactivityRenewalReason)
 import Api.Enum.PlayerNumber as PlayerNumber
+import Api.Enum.ResourceKind as ResourceKind
 import Api.Enum.UnitKind as UnitKind
 import Game.Building exposing (Building)
 import Game.Coordinate as Coordinate exposing (Coordinate)
@@ -287,9 +289,8 @@ checks =
                         { id = unitId
                         , interaction =
                             ChoosingMove
-                                { purpose = MovePlanning.NormalMove
+                                { routes = MovePlanning.NormalRoutes []
                                 , preview = Movement.start { x = 1, y = 1 }
-                                , options = []
                                 , destinationFeedback = DestinationUnavailable
                                 }
                         }
@@ -366,7 +367,7 @@ checks =
                     TurnLifecycle.startTurn (Just acceptedPlan) frames
             in
             List.concat
-                [ factoryPurchaseChecks
+                [ factoryOrderChecks
                 , factoryDraftChecks readyUnitId drafts frames
                 , expect "playback camera survives inspection changes and intermediate frames"
                     (case TurnLifecycle.tick 1 (TurnLifecycle.setSelection (Just inspectedTile) framedPlayback) of
@@ -556,13 +557,20 @@ checks =
             [ "could not construct lifecycle fixture IDs" ]
 
 
-factoryPurchaseChecks : List String
-factoryPurchaseChecks =
+factoryOrderChecks : List String
+factoryOrderChecks =
     let
         submitted : String
         submitted =
             """
-            {"data":{"deployments":[],"crateDeployments":[
+            {"data":{"deployments":[
+                {"unitId":"2","destination":{"x":3,"y":1},
+                 "path":[{"x":3,"y":1}],"attackDirection":"EAST",
+                 "loadCrates":0,"refineryFuel":null,"pickupGroundFreight":null},
+                {"unitId":"3","destination":{"x":2,"y":1},
+                 "path":[],"attackDirection":null,
+                 "loadCrates":1,"refineryFuel":640,"pickupGroundFreight":"SUPPLY"}
+            ],"crateDeployments":[
                 {"factory":{"x":1,"y":1},"destination":{"x":1,"y":2}}
             ],"purchases":[
                 {"factory":{"x":1,"y":1},"product":"SUPPLY_CRATE"},
@@ -614,6 +622,26 @@ factoryPurchaseChecks =
                                 == OptionalArgument.Absent
                            )
                     )
+                ++ expect "a stationary attack and a mixed refinery pickup survive refresh and resubmission"
+                    ((Plan.toInput plan).deployments
+                        == [ { unitId = "2"
+                             , destination = east
+                             , path = OptionalArgument.Present [ east ]
+                             , attackDirection = OptionalArgument.Present Direction.East
+                             , loadCrates = OptionalArgument.Absent
+                             , refineryFuel = OptionalArgument.Absent
+                             , pickupGroundFreight = OptionalArgument.Absent
+                             }
+                           , { unitId = "3"
+                             , destination = { x = 2, y = 1 }
+                             , path = OptionalArgument.Absent
+                             , attackDirection = OptionalArgument.Absent
+                             , loadCrates = OptionalArgument.Present 1
+                             , refineryFuel = OptionalArgument.Present 640
+                             , pickupGroundFreight = OptionalArgument.Present ResourceKind.Supply
+                             }
+                           ]
+                    )
                 ++ expect "submitting a plan keeps duplicate crates in purchase order"
                     ((Plan.toInput plan).purchases
                         == [ { factory = west
@@ -647,8 +675,7 @@ factoryDraftChecks readyUnitId orders frames =
                 |> Plan.addDeployment
                     { unitId = readyUnitId
                     , destination = { x = 3, y = 2 }
-                    , path = []
-                    , attackDirection = Nothing
+                    , order = Plan.Hold
                     }
 
         initial : CurrentTurn.Model

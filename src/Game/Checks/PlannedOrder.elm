@@ -8,6 +8,7 @@ import Api.InputObject
         , UnitOrderInput
         )
 import Game.AcceptedUnitOrder as AcceptedUnitOrder
+import Game.Coordinate exposing (Coordinate)
 import Game.PlannedOrder as PlannedOrder exposing (Action(..), PlannedOrder)
 import Game.UnitId as UnitId exposing (UnitId)
 import Graphql.Document
@@ -33,6 +34,7 @@ checks =
     case ( UnitId.parse "1", UnitId.parse "2" ) of
         ( Ok unitId, Ok passengerId ) ->
             orderChecks unitId passengerId
+                ++ stationaryAttackChecks
                 ++ mixedPickupChecks passengerId
 
         _ ->
@@ -421,6 +423,49 @@ orderChecks unitId passengerId =
         , expect "reservations must use the order destination and transport unload exits"
             (PlannedOrder.destination move == { x = 2, y = 1 } && PlannedOrder.destination ambush == { x = 1, y = 1 } && PlannedOrder.destination stationaryUnload == { x = 1, y = 1 } && PlannedOrder.unloads hold == [] && PlannedOrder.unloads ambush == [] && List.length (PlannedOrder.unloads move) == 1)
         ]
+
+
+stationaryAttackChecks : List String
+stationaryAttackChecks =
+    let
+        submitted : String
+        submitted =
+            """
+            {"data":{
+                "unitId":"1","kind":"ATTACK_MOVE","path":[{"x":2,"y":3}],
+                "movementCost":0,"direction":"WEST","target":null,
+                "unloads":[],"crateUnloads":[],"loadCrates":0,
+                "pickupGroundFreight":null,"refineryFuel":null,"factoryCargo":null
+            }}
+            """
+
+        decoder : Decode.Decoder PlannedOrder
+        decoder =
+            Graphql.Document.decoder AcceptedUnitOrder.selection
+
+        position : Coordinate
+        position =
+            { x = 2, y = 3 }
+    in
+    case Decode.decodeString decoder submitted of
+        Err error ->
+            [ Decode.errorToString error ]
+
+        Ok order ->
+            let
+                input : UnitOrderInput
+                input =
+                    PlannedOrder.toInput order
+            in
+            expect "a stationary attack does not count as a departure after refresh"
+                (not (PlannedOrder.isMoving order)
+                    && (PlannedOrder.destination order == position)
+                )
+                ++ expect "a stationary attack keeps its facing and single-square path on resubmission"
+                    ((input.attackMove == Present True)
+                        && (input.direction == Present Direction.West)
+                        && (input.path == [ position ])
+                    )
 
 
 mixedPickupChecks : UnitId -> List String

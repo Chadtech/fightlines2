@@ -4,6 +4,9 @@ function createAudioManager(reportError = () => {}, assets = createAssetLoader()
     affirm: ["audio/ui-affirm-switch-v1.ogg"],
     cancel: ["audio/ui-cancel-switch-v1.ogg"],
     confirm: ["audio/ui-confirm-switch-v1.ogg"],
+    invalid: ["audio/ui-invalid-buzzer-v1.ogg"],
+    factoryPurchase: ["audio/factory-purchase-v1.ogg"],
+    factoryDeploy: ["audio/factory-deploy-v1.ogg"],
     chatReceived: ["audio/chat-received-radio-v1.ogg"],
     chatSent: ["audio/chat-sent-radio-v1.ogg"],
     lobbyPlayerJoined: ["audio/lobby-player-joined-pager-v1.ogg"],
@@ -130,7 +133,11 @@ function createAudioManager(reportError = () => {}, assets = createAssetLoader()
       }
       resumeWait?.finish();
       for (const [name, files] of Object.entries(sounds)) {
-        const priority = ["affirm", "cancel", "confirm", "chatReceived", "chatSent", "lobbyPlayerJoined", "lobbyPlayerLeft", "matchMakingReady"].includes(name) ? 0 : 2;
+        const priority = [
+          "affirm", "cancel", "confirm", "invalid", "factoryPurchase", "factoryDeploy",
+          "chatReceived", "chatSent",
+          "lobbyPlayerJoined", "lobbyPlayerLeft", "matchMakingReady",
+        ].includes(name) ? 0 : 2;
         for (const file of files) load(file, priority);
       }
       for (const file of Object.values(movementFiles)) load(file, 2);

@@ -14,13 +14,6 @@ pub(crate) enum AiOpponent {
     Easy,
     ArtillerySpotters,
     Learned,
-    Checkpoint040,
-    Industry(IndustryCheckpoint),
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum IndustryCheckpoint {
-    Checkpoint05h,
     Checkpoint05b,
 }
 
@@ -31,13 +24,7 @@ impl PlayerController {
             Self::Ai(AiOpponent::Easy) => Controller::Ai,
             Self::Ai(AiOpponent::ArtillerySpotters) => Controller::ArtillerySpotters,
             Self::Ai(AiOpponent::Learned) => Controller::Learned,
-            Self::Ai(AiOpponent::Checkpoint040) => Controller::Checkpoint040,
-            Self::Ai(AiOpponent::Industry(IndustryCheckpoint::Checkpoint05h)) => {
-                Controller::Checkpoint05h
-            }
-            Self::Ai(AiOpponent::Industry(IndustryCheckpoint::Checkpoint05b)) => {
-                Controller::Checkpoint05b
-            }
+            Self::Ai(AiOpponent::Checkpoint05b) => Controller::Checkpoint05b,
         }
     }
 
@@ -53,15 +40,13 @@ impl PlayerController {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, GraphQLEnum, Serialize, Deserialize)]
 pub enum Controller {
     Human,
+    // Replays use recorded orders and can display retired checkpoints as generic AI.
+    #[serde(alias = "Checkpoint040", alias = "Checkpoint05h")]
     Ai,
     #[graphql(name = "AI_MEDIUM")]
     ArtillerySpotters,
     #[graphql(name = "AI_HARD")]
     Learned,
-    #[graphql(name = "AI_CHECKPOINT_040")]
-    Checkpoint040,
-    #[graphql(name = "AI_CHECKPOINT_05H")]
-    Checkpoint05h,
     #[graphql(name = "AI_CHECKPOINT_05B")]
     Checkpoint05b,
 }
@@ -73,9 +58,7 @@ impl Controller {
             Self::Ai => Some(AiOpponent::Easy),
             Self::ArtillerySpotters => Some(AiOpponent::ArtillerySpotters),
             Self::Learned => Some(AiOpponent::Learned),
-            Self::Checkpoint040 => Some(AiOpponent::Checkpoint040),
-            Self::Checkpoint05h => Some(AiOpponent::Industry(IndustryCheckpoint::Checkpoint05h)),
-            Self::Checkpoint05b => Some(AiOpponent::Industry(IndustryCheckpoint::Checkpoint05b)),
+            Self::Checkpoint05b => Some(AiOpponent::Checkpoint05b),
         }
     }
 }

@@ -43,6 +43,7 @@ chosen to express the expectations above rather than a fixed outcome table.
 | Ready defender facing (direct fire only) | infantry/tanks: front ×1; flank ×1.5; rear ×2; unready units and field guns always ×1 |
 | Attacker aim | direct fire: front ×1; flank ×0.85; rear ×0.7; indirect fire always ×1 |
 | Hills or forest cover | ×0.85 incoming damage |
+| Friendly city cover | ×0.75 incoming damage on the surviving city's square, multiplied by terrain cover before the cap |
 | Ambush firing on an attack mover | ×1.125 |
 | Infantry ambushing a ready tank's flank or rear | ×5 instead of the ordinary ambush factor; applies to all forms of tank readiness |
 | Mutual frontal attack move | ×0.5 to both shots when both attack movers fire at each other through both front arcs |
@@ -72,7 +73,9 @@ its stored sprite/facing direction does not create combat flanks. Units without
 facing also use neutral facing factors.
 Indirect fire ignores both participants' facing, always using ×1 for defender
 facing and attacker aim. It never receives a flank bonus. Readiness, relative
-health, matchup, terrain, entrenchment, and fortress protection still apply.
+health, matchup, terrain, friendly city cover, entrenchment, and fortress
+protection still apply. All shells in a volley use the city's condition
+before impact. Each shell still removes 1 HP from the city itself.
 Cover does not override forest concealment. Ambushes use shared visibility or
 firing reveals and can fire through intervening terrain within their firing area.
 The infantry flank/rear ambush factor replaces the ordinary attack-mover ambush
@@ -110,11 +113,13 @@ use ambush shots. Readiness does not grant return fire by itself.
 | Infantry | Unready infantry on a hill | 12 | 4 |
 | Infantry | Ready infantry | 7 | 9 |
 | Infantry | Ready infantry on a hill | 6 | 10 |
+| Infantry | Ready infantry in a friendly city | 5 | 11 |
 | Infantry | Ready field gun | 16 | 0 |
 | Infantry | Ready field gun on a hill | 16 | 0 |
 | Tank | Unready infantry | 16 | 0 |
 | Tank | Ready infantry on open ground | 16 | 0 |
 | Tank | Ready infantry on a hill | 16 | 0 |
+| Tank | Ready infantry in a friendly city | 15 | 1 |
 | Tank | Ready entrenched infantry on open ground | 12 | 4 |
 | Tank | Unready entrenched infantry | 12 | 4 |
 | Tank | Unready tank | 16 | 0 |
@@ -122,10 +127,12 @@ use ambush shots. Readiness does not grant return fire by itself.
 | Tank | Ready tank hit from the flank | 12 | 4 |
 | Tank | Ready tank hit from behind | 16 | 0 |
 | Tank | Ready tank on a hill | 7 | 9 |
+| Tank | Ready tank in a friendly city | 6 | 10 |
 | Tank | Ready field gun approached outside its firing area | 16 | 0 |
 | Field gun | Ready tank on open ground | 16 | 0 |
 | Field gun | Ready tank on a hill | 15 | 1 |
 | Field gun | Ready infantry on open ground, without trenches | 16 | 0 |
+| Field gun | Ready infantry in a friendly city | 14 | 2 |
 | Ambushing tank | Attack-moving tank, head-on | 9 | 7 |
 | Ambushing infantry | Attack-moving tank, head-on | 1 | 15 |
 | Ambushing infantry | Ready tank hit from the flank | 8 | 8 |
@@ -133,15 +140,17 @@ use ambush shots. Readiness does not grant return fire by itself.
 
 Hills and forests use the same damage reduction. An ordinary ambush and the
 forward check on an uncontested arrival both require an enemy visible to
-the attacking side. The forward check acts like a final step for combat. An
+the attacking side. The forward check acts like a final step for combat.
+An attack move in place makes this check before the first step of its
+movement phase, including on the turn a unit deploys or dismounts. An
 enemy still on attack move can fire back through its current front. A movement
 collision can engage a concealed enemy.
 Infantry without entrenchment remain exposed to heavy weapons even when ambushing. Ready tanks resist infantry fire particularly
 strongly; infantry readiness does not make them effective against prepared armor.
 Infantry flank and rear ambushes are the exception: at full health on open ground,
 `round(4 × 0.25 × 1.5 × 5) = 8` and `round(4 × 0.25 × 2 × 5) = 10`.
-Being ambushed still does not trigger automatic return fire or stop a surviving
-attack mover's remaining route.
+An ambush hit ends the target's movement for the turn. An attack mover can
+return fire in the same volley if its next step leads onto the ambusher's square.
 The 16-damage infantry hit against an unready tank applies from every direction.
 
 Attackers with less current HP than their target lose power quadratically.
@@ -174,10 +183,10 @@ Reciprocal shots in the same volley use pre-volley strength.
 
 ## Tank and field-gun exchanges
 
-A field gun can fire before an attack-moving tank reaches contact. A tank that
-survives an earlier shot uses its reduced health at contact. At direct contact,
-the tank and an eligible ambushing gun share a volley. On open ground, a
-full-health tank and a full-health gun can destroy each other this way.
+A field gun can stop an attack-moving tank before it reaches contact.
+At direct contact, the tank and an eligible ambushing gun share a volley.
+On open ground, a full-health tank and a full-health gun can destroy each other
+this way.
 
 An ambushing field gun also fires first against an opposing tank ambush when the
 tank is observable inside the gun's coverage. Range, cross coverage, visibility,
@@ -190,7 +199,7 @@ continues to accumulate damage across pairs without changing simultaneous fire.
 ## Entrenchment
 
 Only infantry already on the map can dig in. This exclusive stationary action
-costs 16 supplies plus ordinary upkeep, requires that stock before submitting,
+costs 4 supplies plus ordinary upkeep, requires that stock before submitting,
 and never fires or grants readiness. Protection completes after all combat,
 including indirect fire; diggers remain exposed throughout the digging turn.
 Holding, ambush, stand ground, and rotation preserve entrenchment with no extra

@@ -609,13 +609,30 @@ targetSearchChecks unit =
 
                 compareTarget : Coordinate -> List String
                 compareTarget target =
-                    if target == origin then
-                        []
+                    let
+                        atTarget : Movement.Option -> Bool
+                        atTarget option =
+                            option.destination == target
 
-                    else
-                        expect ("target search differs from full search at " ++ String.fromInt target.x ++ "," ++ String.fromInt target.y)
-                            (Movement.trace [ movementRule ] board [ mover ] mover (Movement.start origin) target
-                                == ListUtil.find (\option -> option.destination == target) allRoutes
+                        label : String
+                        label =
+                            String.fromInt target.x ++ "," ++ String.fromInt target.y
+
+                        reachable : Bool
+                        reachable =
+                            Movement.anyDestination atTarget movementRule board [ mover ] mover
+
+                        expected : Maybe Movement.Option
+                        expected =
+                            ListUtil.find atTarget allRoutes
+                    in
+                    expect ("destination availability differs from full search at " ++ label)
+                        (reachable == (expected /= Nothing))
+                        ++ expect ("target search differs from full search at " ++ label)
+                            ((target == origin)
+                                || (Movement.trace [ movementRule ] board [ mover ] mover (Movement.start origin) target
+                                        == expected
+                                   )
                             )
             in
             List.concatMap compareTarget (Map.positions board ++ [ { x = -1, y = 0 }, { x = board.width, y = 0 } ])

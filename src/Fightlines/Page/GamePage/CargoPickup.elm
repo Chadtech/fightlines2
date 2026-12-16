@@ -17,7 +17,6 @@ import Game.Coordinate exposing (Coordinate)
 import Game.Factory as Factory
 import Game.Factory.Plan as Plan exposing (Plan)
 import Game.Factory.QueuedUnit as QueuedUnit exposing (QueuedUnit)
-import Game.FuelReserve as FuelReserve exposing (FuelReserve)
 import Game.OrderPlanning as OrderPlanning
 import Game.PlannedOrder as PlannedOrder exposing (PlannedOrder)
 import Game.PlannedTransport as PlannedTransport
@@ -40,8 +39,6 @@ type alias Context =
     , factoryPlan : Plan
     , reinforcements : List Factory.Reinforcement
     , supplyRules : Supply.Rules
-    , fuelReserve : FuelReserve
-    , fuelReservations : FuelReserve.Reservations
     , unitStats : List UnitStats
     }
 
@@ -92,6 +89,21 @@ selection :
     -> Maybe CargoSelection
 selection player context planning =
     case planning of
+        OrderPlanning.ChoosingDeploymentCargo pickup ->
+            let
+                -- A new truck starts empty on an unreserved square.
+                draft : Pickup
+                draft =
+                    { room = pickup.unit.cargoCapacity
+                    , selected = pickup.choices
+                    }
+            in
+            freightSelection context.supplyRules
+                draft
+                (CargoPicker.Refinery pickup.stock)
+                |> includeGroundFreight pickup.ground
+                |> Just
+
         OrderPlanning.ChoosingCargo id source pickup ->
             let
                 orders : List PlannedOrder
@@ -247,10 +259,10 @@ buildingSelection player context orders draft target =
                 draft
                 (CargoPicker.Depot depot)
 
-        OrderPlanning.RefineryLoading ->
+        OrderPlanning.RefineryLoading stock ->
             freightSelection context.supplyRules
                 draft
-                (CargoPicker.Refinery context.fuelReservations)
+                (CargoPicker.Refinery stock)
 
 
 includeGroundFreight :
@@ -291,7 +303,6 @@ factorySelection player context orders position pickup =
             Factory.previewUnit
                 player
                 context.unitStats
-                context.fuelReserve
                 passenger
                 |> Maybe.map
                     (CargoPicker.Passenger
@@ -355,9 +366,9 @@ freightSelection rules pickup source =
                     , available = Maybe.map .current depot.stock
                     }
 
-                CargoPicker.Refinery fuel ->
+                CargoPicker.Refinery stock ->
                     { kind = ResourceKind.Fuel
-                    , available = Just fuel.available
+                    , available = Just stock.current
                     }
 
         capacity : Int

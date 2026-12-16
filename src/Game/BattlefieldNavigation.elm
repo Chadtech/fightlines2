@@ -24,6 +24,7 @@ module Game.BattlefieldNavigation exposing
     , subscriptions
     , suppressesClick
     , touch
+    , touchRoute
     , touchWithRoute
     , tracingTouch
     , update
@@ -294,21 +295,30 @@ touchWithRoute startMode input model =
 
                 TouchCancelled ->
                     model |> setGesture (MouseGesture PointerGesture.cancel)
-
-        route : List TouchRoute
-        route =
-            case model.gesture of
-                TouchGesture (SingleTouch { mode, pointer }) ->
-                    if (mode == TraceRoute) && suppressesClick navigation then
-                        tracedContacts input pointer
-
-                    else
-                        []
-
-                _ ->
-                    []
     in
-    { navigation = navigation, route = route }
+    { navigation = navigation
+    , route = touchRoute input { before = model, after = navigation }
+    }
+
+
+{-| A release can cross the drag threshold on its own. The original
+contact owns the mode and the resulting gesture determines suppression.
+-}
+touchRoute :
+    TouchInput
+    -> { before : Model, after : Model }
+    -> List TouchRoute
+touchRoute input { before, after } =
+    case before.gesture of
+        TouchGesture (SingleTouch { mode, pointer }) ->
+            if (mode == TraceRoute) && suppressesClick after then
+                tracedContacts input pointer
+
+            else
+                []
+
+        _ ->
+            []
 
 
 tracedContacts : TouchInput -> PointerGesture -> List TouchRoute

@@ -86,12 +86,8 @@ pub struct GameSnapshot {
     replay_orders: Vec<RecordedOrder>,
     turn_number: i32,
     purse: i32,
-    /// The viewer's estimated cash income from surviving cities, factories, and refineries.
+    /// The viewer's estimated cash income from surviving cities.
     city_income_estimate: Option<i32>,
-    /// The viewer's shared fuel stock, when the map has refineries.
-    fuel_reserve: Option<i32>,
-    /// Fuel the viewer will produce if their refineries survive this turn.
-    refinery_income_estimate: Option<i32>,
     factory: FactorySnapshot,
     outcome: Option<GameOutcome>,
     submitted: bool,
@@ -390,8 +386,6 @@ impl Game {
                 .scenario
                 .cash_income(player_number)
                 .map(Income::dollars),
-            fuel_reserve: self.scenario.fuel_reserve(player_number),
-            refinery_income_estimate: self.scenario.refinery_income(player_number),
             factory: FactorySnapshot::new(
                 &self.scenario,
                 player_number,
@@ -547,22 +541,21 @@ impl Game {
         let collision_seed = self.turns.collision_seed;
         let mut factory_orders = FactoryOrdersInput::default();
         let orders = match opponent {
-            AiOpponent::Easy => ai::easy::plan(board, player, turn, collision_seed)?,
+            AiOpponent::Easy => ai::easy::plan_with_observation(
+                board,
+                player,
+                turn,
+                collision_seed,
+                &self.observations[player.index()],
+            )?,
             AiOpponent::ArtillerySpotters => {
                 ai::artillery_spotters::plan(board, player, &self.ai_memory, turn, collision_seed)?
             }
             AiOpponent::Learned => {
                 ai::learned::plan(board, player, &self.ai_memory, turn, collision_seed)?
             }
-            AiOpponent::Checkpoint040 => ai::learned::plan_checkpoint_040(
-                board,
-                player,
-                &self.ai_memory,
-                turn,
-                collision_seed,
-            )?,
-            AiOpponent::Industry(checkpoint) => {
-                let profile = ai::industry::Profile::for_game(checkpoint, player, collision_seed);
+            AiOpponent::Checkpoint05b => {
+                let profile = ai::industry::Profile::for_game(player, collision_seed);
                 let mut orders = ai::learned::plan_industry(
                     board,
                     player,
@@ -778,7 +771,7 @@ fn observed_board(
         let visible = visibility::visible_tiles(source, player_number);
         let mut scenario = visibility::observed_scenario(source, player_number, &visible);
         scenario.supply_crates = observation.supply_crates.clone();
-        observation.apply_building_memory(&mut scenario.buildings);
+        observation.apply_building_memory(&mut scenario.buildings, player_number, &visible);
         (scenario, visible.into_iter().collect())
     };
     let mut last_resolution = observation.last_resolution.clone();
@@ -871,8 +864,6 @@ impl GameSnapshot {
             turn_number,
             purse: source.purse(player).dollars(),
             city_income_estimate: source.cash_income(player).map(Income::dollars),
-            fuel_reserve: source.fuel_reserve(player),
-            refinery_income_estimate: source.refinery_income(player),
             factory: FactorySnapshot::new(source, player, Default::default()),
             outcome,
             submitted: true,
@@ -1061,17 +1052,11 @@ fn report_resolution_issue(
             "deployment skipped because the reserved unit was missing or no longer ready."
                 .to_owned(),
         ),
-        ResolutionIssue::DeploymentFuel { unit_id, reason } => {
-            (unit_id, format!("deployment skipped. {reason}"))
-        }
         ResolutionIssue::PassengerUnavailable(id) => (
             id,
             "boarding skipped because the reserved passenger was missing or no longer ready."
                 .to_owned(),
         ),
-        ResolutionIssue::RefineryLoadFuel { unit_id, reason } => {
-            (unit_id, format!("refinery loading stopped. {reason}"))
-        }
     };
     tracing::error!(
         event = "turn_resolution_invariant",
@@ -1115,7 +1100,6 @@ mod tests {
     use super::*;
     use crate::{
         map_definition::MapDefinition,
-        player::IndustryCheckpoint,
         player_name::PlayerName,
         scenario::{ResourceKind, UnitKind},
         supplies::{CargoStock, GroundSupplyCrate},
@@ -1668,16 +1652,7 @@ mod tests {
     }
 
     #[test]
-    fn checkpoint_05h_buys_and_deploys_in_a_replayable_game() -> TestResult {
-        check_industry_replay(IndustryCheckpoint::Checkpoint05h)
-    }
-
-    #[test]
     fn checkpoint_05b_buys_and_deploys_in_a_replayable_game() -> TestResult {
-        check_industry_replay(IndustryCheckpoint::Checkpoint05b)
-    }
-
-    fn check_industry_replay(checkpoint: IndustryCheckpoint) -> TestResult {
         use crate::game_log::{self, Archive};
         use std::{
             fs,
@@ -1687,13 +1662,15 @@ mod tests {
         let mut fixture = inactivity_fixture(Instant::now())?;
         let ai = PlayerNumber::Player2;
         fixture.players.get_mut(ai.index()).fixture()?.controller =
-            PlayerController::Ai(AiOpponent::Industry(checkpoint));
+            PlayerController::Ai(AiOpponent::Checkpoint05b);
         let scenario = MapDefinition::parse(
             r#"{
                 "width": 13, "height": 5, "theme": "GreenForest", "features": [],
                 "depots": [
                     {"position":{"x":1,"y":1}, "kind":"Factory", "owner":"Player1"},
-                    {"position":{"x":11,"y":1}, "kind":"Factory", "owner":"Player2"}
+                    {"position":{"x":11,"y":1}, "kind":"Factory", "owner":"Player2"},
+                    {"position":{"x":0,"y":0}, "kind":"City", "owner":"Player1"},
+                    {"position":{"x":12,"y":0}, "kind":"City", "owner":"Player2"}
                 ],
                 "units": []
             }"#,

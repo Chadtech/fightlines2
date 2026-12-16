@@ -1,8 +1,10 @@
-module Game.View.StockGauge exposing (Help(..), hp, toHtml)
+module Game.View.StockGauge exposing (Help(..), building, hp, toHtml)
 
+import Api.Enum.BuildingKind as BuildingKind exposing (BuildingKind)
 import Css
 import Game.Building as Building
 import Game.Supply as Supply
+import Game.View.DepotStock as DepotStock
 import Html.Styled as H exposing (Html)
 import Html.Styled.Attributes as A
 import Style as S
@@ -12,6 +14,7 @@ import View.InfoMarker as InfoMarker
 
 type GaugeKind
     = ResourceStock
+    | RefineryFuel
     | DepotHp
 
 
@@ -43,6 +46,16 @@ toHtml =
     gauge ResourceStock
 
 
+building : BuildingKind -> Config msg -> Supply.Stock -> Html msg
+building kind =
+    case kind of
+        BuildingKind.Refinery ->
+            gauge RefineryFuel
+
+        _ ->
+            toHtml
+
+
 hp : { accessibleLabel : String, help : Help msg } -> Building.Hp -> Html msg
 hp config =
     gauge DepotHp
@@ -61,7 +74,10 @@ gauge kind config stock =
 
         fill : Css.Style
         fill =
-            if fraction <= 0.25 then
+            if kind == RefineryFuel then
+                Css.property "background-color" (DepotStock.refineryColor stock.current)
+
+            else if fraction <= 0.25 then
                 S.bgRed1
 
             else if fraction > 0.75 then
@@ -70,9 +86,21 @@ gauge kind config stock =
             else
                 S.bgYellow4
 
+        showNotice : Bool
+        showNotice =
+            case kind of
+                ResourceStock ->
+                    fraction <= 0.25
+
+                RefineryFuel ->
+                    stock.current == 0
+
+                DepotHp ->
+                    False
+
         notice : List (Html msg)
         notice =
-            if (kind == ResourceStock) && (fraction <= 0.25) then
+            if showNotice then
                 let
                     label : String
                     label =

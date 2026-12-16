@@ -100,29 +100,27 @@ test('create a real lobby, choose a map, and start a game', async ({ page, reque
   const opponent = page.getByLabel('player 2');
   const standardChoices = ['human', 'ai easy', 'ai medium', 'ai hard'];
   await expect(opponent.locator('option')).toHaveText(standardChoices);
-  for (const checkpoint of ['040', '05h', '05b']) {
-    await test.step(`checkpoint ${checkpoint} is opt-in and retained while selected`, async () => {
-      const panel = page.getByRole('dialog', { name: 'dev panel', exact: true });
-      const flag = panel.getByRole('checkbox', { name: `ai checkpoint ${checkpoint}`, exact: true });
-      const label = `ai ${checkpoint}`;
-      await page.keyboard.press('Backquote');
-      await panel.getByRole('tab', { name: 'features', exact: true }).click();
-      await expect(flag).not.toBeChecked();
-      await flag.check();
-      await page.keyboard.press('Escape');
-      await page.reload();
-      await expect(opponent.locator('option')).toHaveText([...standardChoices, label]);
-      await opponent.selectOption({ label });
-      await expect(page.getByRole('button', { name: 'start game', exact: true })).toBeEnabled();
-      await page.keyboard.press('Backquote');
-      await panel.getByRole('tab', { name: 'features', exact: true }).click();
-      await flag.uncheck();
-      await page.keyboard.press('Escape');
-      await expect(opponent.locator('option:checked')).toHaveText(label);
-      await opponent.selectOption({ label: 'ai hard' });
-      await expect(opponent.locator('option')).toHaveText(standardChoices);
-    });
-  }
+  await test.step('checkpoint 05b is opt-in and retained while selected', async () => {
+    const panel = page.getByRole('dialog', { name: 'dev panel', exact: true });
+    const flag = panel.getByRole('checkbox', { name: 'ai checkpoint 05b', exact: true });
+    await page.keyboard.press('Backquote');
+    await panel.getByRole('tab', { name: 'features', exact: true }).click();
+    await expect(panel.getByRole('checkbox', { name: /^ai checkpoint / })).toHaveCount(1);
+    await expect(flag).not.toBeChecked();
+    await flag.check();
+    await page.keyboard.press('Escape');
+    await page.reload();
+    await expect(opponent.locator('option')).toHaveText([...standardChoices, 'ai 05b']);
+    await opponent.selectOption({ label: 'ai 05b' });
+    await expect(page.getByRole('button', { name: 'start game', exact: true })).toBeEnabled();
+    await page.keyboard.press('Backquote');
+    await panel.getByRole('tab', { name: 'features', exact: true }).click();
+    await flag.uncheck();
+    await page.keyboard.press('Escape');
+    await expect(opponent.locator('option:checked')).toHaveText('ai 05b');
+    await opponent.selectOption({ label: 'ai hard' });
+    await expect(opponent.locator('option')).toHaveText(standardChoices);
+  });
   await page.getByRole('button', { name: 'start game', exact: true }).click();
   await expect(page).toHaveURL(/\/game\/[0-9a-f]+$/);
   await expect(page.getByRole('group', { name: 'battlefield', exact: true })).toBeVisible();
@@ -549,6 +547,18 @@ async function checkCombatFacing(page) {
   const outline = attackFront.locator(':scope > g[stroke-width="1.77"] > path');
   const classicPath = 'M .64 .55 L 8 -.9 L 15.36 .55';
   const outlinedPath = 'M 1.15 .7 L 8 -2.1 L 14.85 .7';
+
+  await test.step('Enter at the starting square chooses a facing without drawing a route', async () => {
+    await tank.click();
+    await page.keyboard.press('a');
+    await page.keyboard.press('Enter');
+    await expect(battlefield.locator('[data-attack-direction]')).toHaveCount(4);
+    await page.keyboard.press('ArrowLeft');
+    await expect(visibleEdge).toHaveAttribute('transform', 'rotate(270 8 8)');
+    await expect(saved).toHaveCount(0);
+    await page.getByRole('button', { name: 'revoke order', exact: true }).click();
+    await expect(attackFront).toHaveCount(0);
+  });
 
   await tank.click();
   await page.keyboard.press('a');

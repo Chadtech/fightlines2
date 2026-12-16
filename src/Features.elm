@@ -29,8 +29,6 @@ import Util.List as ListUtil
 
 type Feature
     = Placeholder
-    | AiCheckpoint040
-    | AiCheckpoint05h
     | AiCheckpoint05b
     | OutlinedCombatFacing
     | Army ArmyStyle
@@ -77,8 +75,6 @@ init storage =
 all : List Feature
 all =
     [ Placeholder
-    , AiCheckpoint040
-    , AiCheckpoint05h
     , AiCheckpoint05b
     , OutlinedCombatFacing
     ]
@@ -129,12 +125,6 @@ label feature =
         Placeholder ->
             "placeholder"
 
-        AiCheckpoint040 ->
-            "ai checkpoint 040"
-
-        AiCheckpoint05h ->
-            "ai checkpoint 05h"
-
         AiCheckpoint05b ->
             "ai checkpoint 05b"
 
@@ -164,12 +154,6 @@ toString feature =
         Placeholder ->
             "placeholder"
 
-        AiCheckpoint040 ->
-            "ai-checkpoint-040"
-
-        AiCheckpoint05h ->
-            "ai-checkpoint-05h"
-
         AiCheckpoint05b ->
             "ai-checkpoint-05b"
 
@@ -198,6 +182,12 @@ decodeFeature value =
             Decode.succeed Nothing
 
         "learned-ai" ->
+            Decode.succeed Nothing
+
+        "ai-checkpoint-040" ->
+            Decode.succeed Nothing
+
+        "ai-checkpoint-05h" ->
             Decode.succeed Nothing
 
         "matchmaking-room" ->

@@ -1,6 +1,5 @@
 module Game.AnimationFrame exposing
     ( Frame
-    , columnAt
     , first
     , intervalMs
     , next
@@ -25,11 +24,6 @@ first =
 intervalMs : Float
 intervalMs =
     400
-
-
-columnAt : Float -> Int
-columnAt elapsedMs =
-    modBy 4 (floor (elapsedMs / intervalMs))
 
 
 next : Frame -> Frame

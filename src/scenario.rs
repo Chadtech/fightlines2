@@ -1,6 +1,6 @@
 use crate::{
     combat,
-    factory::{self, FactoryCrateStock, FactoryUnit},
+    factory::{self, DeploymentOrigins, FactoryCrateStock, FactoryUnit},
     map::{Coordinate, Map, MapError, Terrain},
     map_definition::MapDefinition,
     money::{Income, Purse},
@@ -16,8 +16,8 @@ use std::{collections::BTreeSet, fmt};
 #[cfg(test)]
 use crate::test_support::COMBINED_ARMS_MAP;
 
-const BUILDING_INCOME_DOLLARS: i32 = 512;
-const FUEL_PER_REFINERY_PER_TURN: i32 = 256;
+const CITY_INCOME_DOLLARS: i32 = 512;
+pub(crate) const FUEL_PER_REFINERY_PER_TURN: i32 = 128;
 const STARTING_INCOME_TURNS: i32 = 2;
 
 #[derive(
@@ -38,8 +38,8 @@ impl UnitKind {
         }
     }
 
-    pub(crate) fn starting_fuel(self) -> i32 {
-        Fuel::for_kind(self).map_or(0, |fuel| fuel.maximum)
+    pub(crate) fn uses_fuel(self) -> bool {
+        Fuel::for_kind(self).is_some()
     }
 
     fn cargo_capacity(self) -> i32 {
@@ -489,13 +489,7 @@ impl BuildingKind {
         }
     }
 
-    fn earns_cash_income(self) -> bool {
-        match self {
-            Self::City | Self::Factory | Self::Refinery => true,
-            Self::Supply | Self::Fuel | Self::Fortress => false,
-        }
-    }
-
+    /// Only neutral depots allow either side to load and draw from their stock.
     pub fn resource_kind(self) -> Option<ResourceKind> {
         match self {
             Self::Supply => Some(ResourceKind::Supply),
@@ -529,6 +523,10 @@ impl Building {
     pub fn new(kind: BuildingKind, position: Coordinate, owner: Option<PlayerNumber>) -> Self {
         let stock = match kind.resource_kind() {
             Some(resource) => ResourceStock::depot(resource),
+            None if kind == BuildingKind::Refinery => ResourceStock {
+                current: STARTING_INCOME_TURNS * FUEL_PER_REFINERY_PER_TURN,
+                maximum: supplies::rules().fuel_depot_capacity,
+            },
             None => ResourceStock {
                 current: 0,
                 maximum: 0,
@@ -547,10 +545,8 @@ impl Building {
     pub fn hit_points(&self) -> BuildingHp {
         let maximum = match self.kind {
             BuildingKind::Fuel => 1,
-            BuildingKind::Supply
-            | BuildingKind::City
-            | BuildingKind::Factory
-            | BuildingKind::Refinery => 3,
+            BuildingKind::Refinery => 2,
+            BuildingKind::Supply | BuildingKind::City | BuildingKind::Factory => 3,
             BuildingKind::Fortress => 8,
         };
         BuildingHp {
@@ -563,12 +559,13 @@ impl Building {
         self.hit_points().current == 0
     }
 
+    pub(crate) fn is_friendly_city(&self, player: PlayerNumber) -> bool {
+        self.kind == BuildingKind::City && self.owner == Some(player) && !self.is_destroyed()
+    }
+
     pub fn take_structural_hit(&mut self) {
         let maximum = self.hit_points().maximum;
-        self.damage = match self.kind {
-            BuildingKind::Refinery => maximum,
-            _ => (self.damage + 1).min(maximum),
-        };
+        self.damage = (self.damage + 1).min(maximum);
         if self.is_destroyed() {
             self.stock.current = 0;
         }
@@ -605,9 +602,6 @@ pub struct Scenario {
     /// Indexed by map side. Older archives start with empty purses.
     #[serde(default)]
     purses: [Purse; 2],
-    /// Indexed by map side. Only boards authored with refineries use reserves.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    fuel_reserves: Option<[i32; 2]>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) factory_units: Vec<FactoryUnit>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -896,17 +890,6 @@ impl Unit {
     }
 }
 
-fn intact_refineries(buildings: &[Building], player: PlayerNumber) -> i32 {
-    buildings
-        .iter()
-        .filter(|building| {
-            building.kind == BuildingKind::Refinery
-                && building.owner == Some(player)
-                && !building.is_destroyed()
-        })
-        .count() as i32
-}
-
 impl Scenario {
     pub(crate) fn can_field_combat_units(&self, player: PlayerNumber) -> bool {
         // Embarked troops still count toward victory.
@@ -943,17 +926,12 @@ impl Scenario {
             .iter()
             .map(|starting| Building::new(starting.kind, starting.position, starting.owner))
             .collect();
-        let fuel_reserves = buildings
-            .iter()
-            .any(|building| building.kind == BuildingKind::Refinery)
-            .then_some([0; 2]);
         let mut scenario = Self {
             map,
             units,
             buildings,
             supply_crates: Vec::new(),
             purses: [Purse::default(); 2],
-            fuel_reserves,
             factory_units: Vec::new(),
             factory_crates: Vec::new(),
             starting_unit_ids: definition
@@ -966,7 +944,6 @@ impl Scenario {
         };
         for _ in 0..STARTING_INCOME_TURNS {
             scenario.collect_cash_income();
-            scenario.collect_refinery_income();
         }
         Ok(scenario)
     }
@@ -1052,19 +1029,19 @@ impl Scenario {
         self.last_shared_factory_unit_id = None;
     }
 
-    /// A board with income-producing buildings reports zero if this side has no survivors.
+    /// Only maps without cities omit cash income. Losing the last city reports zero.
     pub(crate) fn cash_income(&self, player: PlayerNumber) -> Option<Income> {
-        let mut income_buildings = self
+        let mut cities = self
             .buildings
             .iter()
-            .filter(|building| building.kind.earns_cash_income())
+            .filter(|building| building.kind == BuildingKind::City)
             .peekable();
-        income_buildings.peek()?;
-        let survivors = income_buildings
-            .filter(|building| building.owner == Some(player) && !building.is_destroyed())
+        cities.peek()?;
+        let survivors = cities
+            .filter(|city| city.owner == Some(player) && !city.is_destroyed())
             .count() as i32;
         Some(Income::from_dollars(
-            BUILDING_INCOME_DOLLARS.saturating_mul(survivors),
+            CITY_INCOME_DOLLARS.saturating_mul(survivors),
         ))
     }
 
@@ -1075,57 +1052,11 @@ impl Scenario {
         })
     }
 
-    pub(crate) fn fuel_reserve(&self, player: PlayerNumber) -> Option<i32> {
-        self.fuel_reserves.map(|reserves| reserves[player.index()])
-    }
-
-    pub(crate) fn refinery_income(&self, player: PlayerNumber) -> Option<i32> {
-        self.fuel_reserves
-            .map(|_| FUEL_PER_REFINERY_PER_TURN * intact_refineries(&self.buildings, player))
-    }
-
-    pub(crate) fn conceal_opponent_fuel_reserve(&mut self, player: PlayerNumber) {
-        if let Some(reserves) = &mut self.fuel_reserves {
-            reserves[player.opponent().index()] = 0;
-        }
-    }
-
-    /// Borrow the source and recipients together so each transfer spends reserve fuel directly.
-    pub(crate) fn refueling_parts(
-        &mut self,
-        player: PlayerNumber,
-    ) -> Option<(&mut [Unit], &mut i32)> {
-        let reserves = self.fuel_reserves.as_mut()?;
-        Some((&mut self.units, &mut reserves[player.index()]))
-    }
-
-    pub(crate) fn debit_fuel_reserve(
-        &mut self,
-        player: PlayerNumber,
-        amount: i32,
-    ) -> Result<(), &'static str> {
-        let reserves = self
-            .fuel_reserves
-            .as_mut()
-            .ok_or("the fuel reserve is missing.")?;
-        let reserve = &mut reserves[player.index()];
-        if amount < 0 {
-            return Err("a fuel debit cannot be negative.");
-        }
-        if amount > *reserve {
-            return Err("there is not enough fuel to honor the reservation.");
-        }
-        *reserve -= amount;
-        Ok(())
-    }
-
-    pub(crate) fn collect_refinery_income(&mut self) {
-        if let Some(reserves) = &mut self.fuel_reserves {
-            for player in PlayerNumber::ALL {
-                let income =
-                    FUEL_PER_REFINERY_PER_TURN * intact_refineries(&self.buildings, player);
-                let reserve = &mut reserves[player.index()];
-                *reserve = reserve.saturating_add(income);
+    pub(crate) fn produce_refinery_fuel(&mut self) {
+        for building in &mut self.buildings {
+            if building.kind == BuildingKind::Refinery && !building.is_destroyed() {
+                let stock = &mut building.stock;
+                stock.current = (stock.current + FUEL_PER_REFINERY_PER_TURN).min(stock.maximum);
             }
         }
     }
@@ -1161,25 +1092,34 @@ impl Scenario {
         unit.physical_position(&self.units)
     }
 
+    #[cfg(test)]
+    pub fn finish_turn_resources(&mut self, turn_number: i32) -> ResourceSettlement {
+        self.settle_resources(turn_number, &DeploymentOrigins::new())
+    }
+
     /// Replenish, charge upkeep, advance exhaustion, and remove losses and their cargo.
     /// Return the last resource snapshot for death presentation and actual upkeep spending.
-    pub fn finish_turn_resources(&mut self, turn_number: i32) -> ResourceSettlement {
-        supplies::replenish(self, turn_number);
-        let upkeep = PlayerNumber::ALL
-            .into_iter()
-            .map(|player_number| SupplyConsumption {
-                player_number,
-                amount: self
-                    .units
-                    .iter()
-                    .filter(|unit| unit.player_number() == player_number)
-                    .map(|unit| unit.supplies.current.min(unit.supplies.upkeep_per_turn))
-                    .sum(),
-            })
-            .collect();
+    pub(crate) fn settle_resources(
+        &mut self,
+        turn_number: i32,
+        deployments: &DeploymentOrigins,
+    ) -> ResourceSettlement {
+        let full_city_units = supplies::replenish(self, turn_number, deployments);
+        let mut upkeep = PlayerNumber::ALL.map(|player_number| SupplyConsumption {
+            player_number,
+            amount: 0,
+        });
         for unit in &mut self.units {
+            let consumption = &mut upkeep[unit.player_number().index()];
+            let cost = unit.supplies.upkeep_per_turn;
+            let city_contribution = if full_city_units.contains(&unit.id) {
+                supplies::CITY_SUPPLY_BONUS
+            } else {
+                0
+            };
+            consumption.amount += unit.supplies.current.min(cost);
             unit.exhaustion = unit.exhaustion.after_upkeep(unit.supplies);
-            unit.supplies.current = (unit.supplies.current - unit.supplies.upkeep_per_turn).max(0);
+            unit.spend_supplies(cost - city_contribution);
         }
         let losses = unit_loss::exhaustion(&self.units);
         let lost: Vec<_> = self
@@ -1205,7 +1145,7 @@ impl Scenario {
         ResourceSettlement {
             losses,
             units: resource_snapshot,
-            upkeep,
+            upkeep: upkeep.into(),
         }
     }
 
@@ -1277,6 +1217,45 @@ mod tests {
         assert_eq!(
             scenario.allocate_factory_unit_id(FactoryIdSeat { index: 0, count: 4 }),
             Err("the number of factory id seats has changed.")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn refinery_storage_caps_independently_and_round_trips() -> TestResult<()> {
+        let mut board = Scenario::combined_arms_fixture().fixture()?;
+        let refinery = |x| {
+            Building::new(
+                BuildingKind::Refinery,
+                Coordinate::new(x, 0),
+                Some(PlayerNumber::Player1),
+            )
+        };
+        board.buildings = vec![refinery(0), refinery(1)];
+        let first = board.buildings.first_mut().fixture()?;
+        first.stock.current = first.stock.maximum - 1;
+        board.produce_refinery_fuel();
+        board.produce_refinery_fuel();
+        let first = board.buildings.first().fixture()?;
+        assert_eq!(first.stock.current, first.stock.maximum);
+        assert_eq!(board.buildings.get(1).fixture()?.stock.current, 512);
+
+        let mut saved = serde_json::to_value(&board)?;
+        assert!(saved.get("fuel_reserves").is_none());
+        let restored: Scenario = serde_json::from_value(saved.clone())?;
+        assert_eq!(restored, board);
+
+        // Old recordings have no per-building amounts to show.
+        saved["fuel_reserves"] = serde_json::json!([512, 0]);
+        for building in saved["depots"].as_array_mut().fixture()? {
+            building["stock"] = serde_json::json!({"current": 0, "maximum": 0});
+        }
+        let legacy: Scenario = serde_json::from_value(saved)?;
+        assert!(
+            legacy
+                .buildings
+                .iter()
+                .all(|building| building.stock().is_none())
         );
         Ok(())
     }
@@ -1585,6 +1564,102 @@ mod tests {
         assert!(scenario.units.iter().any(|unit| unit.id() == "4"));
         assert_eq!(scenario.units.len(), 15);
 
+        Ok(())
+    }
+
+    #[test]
+    fn city_rest_requires_ownership_survival_and_the_same_square() -> TestResult<()> {
+        let mut scenario = exhaustion_fixture()?;
+        for unit in &mut scenario.units {
+            unit.set_supplies_for_test(20);
+        }
+        let red = Some(PlayerNumber::Player1);
+        let blue = Some(PlayerNumber::Player2);
+        let mut damaged = Building::new(BuildingKind::City, Coordinate::new(0, 0), red);
+        damaged.take_structural_hit();
+        let enemy = Building::new(BuildingKind::City, Coordinate::new(3, 0), red);
+        let mut ruins = Building::new(BuildingKind::City, Coordinate::new(4, 0), blue);
+        ruins.sabotage();
+        scenario.buildings = vec![damaged, enemy, ruins];
+
+        scenario.finish_turn_resources(1);
+        let supplies: Vec<_> = scenario
+            .units
+            .iter()
+            .map(|unit| unit.supplies().current())
+            .collect();
+        // Friendly city, adjacent tile, enemy city, friendly ruins.
+        assert_eq!(supplies, [17, 16, 16, 16]);
+        Ok(())
+    }
+
+    #[test]
+    fn city_supply_precedes_upkeep_and_cannot_sustain_an_exhausted_unit() -> TestResult<()> {
+        let mut scenario = exhaustion_fixture()?;
+        scenario.units.truncate(1);
+        let unit = scenario.units.first_mut().fixture()?;
+        scenario.buildings.push(Building::new(
+            BuildingKind::City,
+            unit.board_position().fixture()?,
+            Some(unit.player_number()),
+        ));
+        let maximum = unit.supplies().maximum();
+        scenario.finish_turn_resources(1);
+        let unit = scenario.units.first_mut().fixture()?;
+        assert_eq!(unit.supplies().current(), maximum - 3);
+        unit.set_supplies_for_test(4);
+        scenario.finish_turn_resources(2);
+        let unit = scenario.units.first_mut().fixture()?;
+        assert_eq!(unit.supplies().current(), 1);
+        assert_eq!(unit.exhaustion, Exhaustion::Supplied);
+        unit.set_supplies_for_test(3);
+        for turn in 3..=4 {
+            scenario.finish_turn_resources(turn);
+            let unit = scenario.units.first().fixture()?;
+            assert_eq!(unit.supplies().current(), 0);
+            assert_eq!(unit.exhaustion.turns_remaining(), Some(5 - turn));
+        }
+        let expired = scenario.finish_turn_resources(5);
+        assert_eq!(expired.losses.len(), 1);
+        assert!(scenario.units.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn city_supply_saves_finite_stock_and_combines_with_cargo_for_passengers() -> TestResult<()> {
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
+        scenario
+            .units
+            .retain(|unit| unit.id() == "1" || unit.id() == "4");
+        let truck = scenario.units.last_mut().fixture()?;
+        let position = truck.board_position().fixture()?;
+        let truck_id = truck.unit_id();
+        truck.set_supplies_for_test(truck.supplies().maximum() - 1);
+        truck.set_fuel_for_test(10);
+        truck
+            .supply_cargo
+            .push(CargoStock::new(ResourceKind::Supply, 4));
+        let passenger = scenario.units.first_mut().fixture()?;
+        passenger.board(truck_id);
+        passenger.set_supplies_for_test(0);
+        passenger.set_exhaustion_for_test(1);
+        scenario.buildings = vec![Building::new(
+            BuildingKind::City,
+            position,
+            Some(passenger.player_number()),
+        )];
+        let settlement = scenario.finish_turn_resources(1);
+        assert!(settlement.losses.is_empty());
+        let passenger = scenario.units.first().fixture()?;
+        assert_eq!(passenger.exhaustion, Exhaustion::Supplied);
+        assert_eq!(passenger.supplies().current(), 1);
+        let truck = scenario.units.last().fixture()?;
+        assert_eq!(truck.supplies().current(), truck.supplies().maximum() - 4);
+        assert_eq!(truck.fuel().fixture()?.current, 10);
+        assert!(truck.supply_cargo.is_empty());
+        scenario.finish_turn_resources(2);
+        let truck = scenario.units.last().fixture()?;
+        assert_eq!(truck.supplies().current(), truck.supplies().maximum() - 7);
         Ok(())
     }
 
@@ -1954,9 +2029,9 @@ impl Scenario {
         supplies::rules()
     }
 
-    /// Dollars paid each turn for each surviving city, factory, or refinery.
+    /// Dollars paid each turn for each surviving city.
     fn income_per_city(&self) -> i32 {
-        BUILDING_INCOME_DOLLARS
+        CITY_INCOME_DOLLARS
     }
 
     fn unit_stats(&self) -> Vec<UnitStats> {
@@ -1979,6 +2054,11 @@ impl Building {
         self.owner
     }
     fn stock(&self) -> Option<&ResourceStock> {
-        (self.kind.resource_kind().is_some() && self.stock_visible).then_some(&self.stock)
+        // Legacy recordings predate local refinery storage and have a zero maximum.
+        let stored = match self.kind {
+            BuildingKind::Refinery => !self.is_destroyed() && self.stock.maximum > 0,
+            _ => self.kind.resource_kind().is_some(),
+        };
+        (stored && self.stock_visible).then_some(&self.stock)
     }
 }

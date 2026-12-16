@@ -1,17 +1,21 @@
 module Game.Factory.Plan exposing
     ( CrateDeployment
     , Deployment
+    , DeploymentOrder(..)
     , Plan
     , Product(..)
     , Purchase
     , addCrateDeployment
     , addDeployment
     , addPurchase
+    , attackDirection
     , crateDeployments
     , deploymentFor
     , deployments
     , empty
     , finalPosition
+    , path
+    , pickupOrder
     , purchases
     , reservedSquares
     , revokeCrateDeployment
@@ -24,6 +28,7 @@ module Game.Factory.Plan exposing
 
 import Api.Enum.Direction exposing (Direction)
 import Api.Enum.FactoryProduct as FactoryProduct exposing (FactoryProduct)
+import Api.Enum.ResourceKind exposing (ResourceKind)
 import Api.Enum.UnitKind as UnitKind exposing (UnitKind)
 import Api.InputObject as Input
 import Api.Object
@@ -32,8 +37,9 @@ import Api.Object.FactoryDeployment as DeploymentApi
 import Api.Object.FactoryOrders as OrdersApi
 import Api.Object.FactoryPurchase as PurchaseApi
 import Game.Coordinate as Coordinate exposing (Coordinate)
+import Game.PlannedOrder exposing (RefineryLoad)
 import Game.UnitId as UnitId exposing (UnitId)
-import Graphql.OptionalArgument exposing (OptionalArgument(..))
+import Graphql.OptionalArgument as OptionalArgument exposing (OptionalArgument(..))
 import Graphql.SelectionSet as SS exposing (SelectionSet)
 import Util.List as ListUtil
 
@@ -60,8 +66,24 @@ type Product
 type alias Deployment =
     { unitId : UnitId
     , destination : Coordinate
-    , path : List Coordinate
-    , attackDirection : Maybe Direction
+    , order : DeploymentOrder
+    }
+
+
+type DeploymentOrder
+    = Hold
+    | Move (List Coordinate)
+    | AttackMove (List Coordinate) Direction
+    | LoadDrums RefineryLoad (Maybe ResourceKind)
+    | PickUpGroundFreight ResourceKind
+
+
+type alias AcceptedDeploymentOrder =
+    { route : List Coordinate
+    , direction : Maybe Direction
+    , drums : Int
+    , fuel : Maybe Int
+    , ground : Maybe ResourceKind
     }
 
 
@@ -95,9 +117,45 @@ crateDeployments (Plan plan) =
     plan.crateDeployments
 
 
+pickupOrder : Maybe RefineryLoad -> Maybe ResourceKind -> DeploymentOrder
+pickupOrder drums ground =
+    case ( drums, ground ) of
+        ( Just load, _ ) ->
+            LoadDrums load ground
+
+        ( Nothing, Just kind ) ->
+            PickUpGroundFreight kind
+
+        ( Nothing, Nothing ) ->
+            Hold
+
+
+path : Deployment -> List Coordinate
+path deployment =
+    case deployment.order of
+        Move route ->
+            route
+
+        AttackMove route _ ->
+            route
+
+        _ ->
+            []
+
+
+attackDirection : Deployment -> Maybe Direction
+attackDirection deployment =
+    case deployment.order of
+        AttackMove _ direction ->
+            Just direction
+
+        _ ->
+            Nothing
+
+
 finalPosition : Deployment -> Coordinate
 finalPosition deployment =
-    deployment.path
+    path deployment
         |> List.reverse
         |> List.head
         |> Maybe.withDefault deployment.destination
@@ -235,6 +293,47 @@ toApiProduct product =
             FactoryProduct.SupplyCrate
 
 
+deploymentOrder : AcceptedDeploymentOrder -> Result String DeploymentOrder
+deploymentOrder accepted =
+    let
+        hasPickup : Bool
+        hasPickup =
+            (accepted.drums /= 0)
+                || (accepted.fuel /= Nothing)
+                || (accepted.ground /= Nothing)
+    in
+    case ( accepted.route, accepted.direction ) of
+        ( [], Nothing ) ->
+            case ( accepted.drums, accepted.fuel ) of
+                ( 0, Nothing ) ->
+                    Ok (pickupOrder Nothing accepted.ground)
+
+                ( count, Just fuel ) ->
+                    if (count > 0) && (fuel > 0) then
+                        Ok (LoadDrums (RefineryLoad count fuel) accepted.ground)
+
+                    else
+                        Err "a refinery load requires fuel and drums."
+
+                ( _, Nothing ) ->
+                    Err "a deployment cannot load empty drums."
+
+        ( [], Just _ ) ->
+            Err "a factory attack move needs a route."
+
+        ( route, direction ) ->
+            if hasPickup then
+                Err "a deployment pickup must hold on its refinery."
+
+            else
+                case direction of
+                    Just facing ->
+                        Ok (AttackMove route facing)
+
+                    Nothing ->
+                        Ok (Move route)
+
+
 selection : SelectionSet Plan Api.Object.FactoryOrders
 selection =
     let
@@ -256,13 +355,22 @@ selection =
                 |> SS.with (CrateDeploymentApi.factory Coordinate.selection)
                 |> SS.with (CrateDeploymentApi.destination Coordinate.selection)
 
+        orderSelection : SelectionSet DeploymentOrder Api.Object.FactoryDeployment
+        orderSelection =
+            SS.succeed AcceptedDeploymentOrder
+                |> SS.with (DeploymentApi.path Coordinate.selection)
+                |> SS.with DeploymentApi.attackDirection
+                |> SS.with DeploymentApi.loadCrates
+                |> SS.with DeploymentApi.refineryFuel
+                |> SS.with DeploymentApi.pickupGroundFreight
+                |> SS.mapOrFail deploymentOrder
+
         deploymentSelection : SelectionSet Deployment Api.Object.FactoryDeployment
         deploymentSelection =
             SS.succeed Deployment
                 |> SS.with (SS.mapOrFail UnitId.parse DeploymentApi.unitId)
                 |> SS.with (DeploymentApi.destination Coordinate.selection)
-                |> SS.with (DeploymentApi.path Coordinate.selection)
-                |> SS.with DeploymentApi.attackDirection
+                |> SS.with orderSelection
 
         purchaseSelection : SelectionSet Purchase Api.Object.FactoryPurchase
         purchaseSelection =
@@ -304,26 +412,46 @@ toInput (Plan plan) =
                 crates ->
                     Present (List.map crateInput crates)
 
+        orderInput :
+            DeploymentOrder
+            -> Input.FactoryDeploymentInputOptionalFields
+            -> Input.FactoryDeploymentInputOptionalFields
+        orderInput order fields =
+            let
+                routeInput : List Coordinate -> OptionalArgument (List Input.CoordinateInput)
+                routeInput route =
+                    Present (List.map Input.buildCoordinateInput route)
+            in
+            case order of
+                Hold ->
+                    fields
+
+                Move route ->
+                    { fields | path = routeInput route }
+
+                AttackMove route direction ->
+                    { fields
+                        | path = routeInput route
+                        , attackDirection = Present direction
+                    }
+
+                LoadDrums load ground ->
+                    { fields
+                        | loadCrates = Present load.drums
+                        , refineryFuel = Present load.fuel
+                        , pickupGroundFreight = OptionalArgument.fromMaybe ground
+                    }
+
+                PickUpGroundFreight kind ->
+                    { fields | pickupGroundFreight = Present kind }
+
         deploymentInput : Deployment -> Input.FactoryDeploymentInput
         deploymentInput deployment =
             Input.buildFactoryDeploymentInput
                 { unitId = UnitId.toString deployment.unitId
                 , destination = Input.buildCoordinateInput deployment.destination
                 }
-                (\optionals ->
-                    { optionals
-                        | path =
-                            case deployment.path of
-                                [] ->
-                                    Absent
-
-                                path ->
-                                    Present (List.map Input.buildCoordinateInput path)
-                        , attackDirection =
-                            Maybe.map Present deployment.attackDirection
-                                |> Maybe.withDefault Absent
-                    }
-                )
+                (orderInput deployment.order)
     in
     Input.buildFactoryOrdersInput
         { purchases = List.map purchaseInput plan.purchases

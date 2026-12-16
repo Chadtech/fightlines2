@@ -1,6 +1,5 @@
 module Game.Turn exposing
     ( Event
-    , OpeningResources
     , Playback
     , Report
     , Resolution
@@ -26,7 +25,6 @@ import Game.Coordinate as Coordinate exposing (Coordinate)
 import Game.Direction as Direction
 import Game.Dollars as Dollars exposing (Dollars)
 import Game.Finances as Finances exposing (Finances)
-import Game.FuelReserve as FuelReserve exposing (FuelReserve)
 import Game.Outcome as GameOutcome exposing (GameOutcome)
 import Game.SpriteFacing as SpriteFacing
 import Game.Unit as Unit exposing (Unit)
@@ -59,13 +57,7 @@ type alias Report =
     , damageInflicted : Int
     , suppliesConsumed : Int
     , incomeEarned : Maybe Dollars
-    , openingResources : Maybe OpeningResources
-    }
-
-
-type alias OpeningResources =
-    { finances : Finances
-    , fuelReserve : FuelReserve
+    , openingFinances : Maybe Finances
     }
 
 
@@ -112,13 +104,6 @@ archivedResolutionSelection =
 
 reportSelection : SelectionSet Report Api.Object.TurnReport
 reportSelection =
-    let
-        opening : SelectionSet OpeningResources Api.Object.OpeningResources
-        opening =
-            SS.succeed OpeningResources
-                |> SS.with Finances.openingSelection
-                |> SS.with FuelReserve.openingSelection
-    in
     SS.succeed Report
         |> SS.with ReportApi.unitsLost
         |> SS.with ReportApi.enemyUnitsDestroyed
@@ -129,7 +114,7 @@ reportSelection =
                 (Maybe.map Dollars.fromInt)
                 ReportApi.incomeEarned
             )
-        |> SS.with (ReportApi.openingResources opening)
+        |> SS.with (ReportApi.openingResources Finances.openingSelection)
 
 
 viewerReport : List Report -> Result String (Maybe Report)

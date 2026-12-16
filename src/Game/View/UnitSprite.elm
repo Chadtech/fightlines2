@@ -161,11 +161,11 @@ battlefieldToSvg style column unit =
             toSvg column (appearance unit)
 
 
-truckPortraitToSvg : ArmyStyle -> Int -> Appearance -> Svg msg
-truckPortraitToSvg style column unit =
-    Lazy.lazy4 truckSpriteView
+truckPortraitToSvg : ArmyStyle -> Appearance -> Svg msg
+truckPortraitToSvg style unit =
+    armySpriteView
         (armyTruckPath style)
-        column
+        0
         unit.playerNumber
         unit.spriteFacing
 

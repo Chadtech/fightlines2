@@ -65,8 +65,8 @@ Choose **new map**, enter a unique name, and choose **create draft** to start a
 blank 17 × 17 map. Spaces in names become hyphens in filenames. Resize, choose a
 theme, and set up each side before choosing **save map**. A side can start with
 an infantry unit, tank, or field gun. To start without any of those units, give
-the side a factory with a passable infantry deployment square. The factory
-provides the cash to purchase infantry.
+the side a city and a factory with a passable infantry deployment square.
+The city provides enough starting cash to purchase infantry.
 The first save creates a new catalog file; existing maps are never replaced by
 new-map creation. New drafts stay available in the map selector until refresh.
 
@@ -74,6 +74,9 @@ Choose a map and paint terrain by clicking or dragging. Place starting units for
 either player, choose their facing, and place supply depots, fuel depots,
 fortresses, cities, factories, or refineries. Pick a player when placing a city,
 factory, or refinery.
+To give a factory fuel access on every deployment square, place a friendly
+refinery on any of the eight tiles around it. Two refineries per side provide
+256 fuel per turn while both survive. Each stores its fuel separately.
 Mirrored buildings with an owner belong to the opposite side. Larger brushes,
 horizontal mirroring, themes, tile sizes,
 resizing, and undo/redo speed up authoring. Mirroring units swaps players and reflects
@@ -156,9 +159,9 @@ The released catalog includes **supply point**, **el alamein**, **blood gulch**,
 **three crossings**, **lake of pennsylvania**, **convoy country**, **bastion pass**,
 **frostbend**, **tobruk**, **crescent bay**, **long meadows**, **cedar clearing**,
 **the millstone**, **the seam**, **stillevatn**, and **t island**. Arabian Flats,
-Black Forest Industry, Foundry Road, Locktown, Ridgewater, and Winter Front
-are drafts for local playtesting. Each map has its own starting force, with
-full starting resources.
+Black Forest Industry, Locktown, Ridgewater, and Winter Front are drafts for
+local playtesting. Each map has its own starting force, with full starting
+resources.
 Each `maps/*.json` definition includes a `description` shown with its preview in
 the map library. The editor API preserves this text when saving battlefield edits.
 The catalog below reflects the current map files. Counts are per player;
@@ -187,7 +190,6 @@ asymmetric forces use **red / blue**. All layouts remain editable.
 | T Island | 23 × 21 | 3 | 1 | 2 | 2 | 8 |
 | Arabian Flats (draft) | 27 × 21 | 1 | 0 | 0 | 1 | 2 |
 | Black Forest Industry (draft) | 47 × 31 | 4 | 1 | 1 | 2 | 8 |
-| Foundry Road (draft) | 23 × 13 | 3 | 1 | 1 | 1 | 6 |
 | Locktown (draft) | 21 × 15 | 2 | 1 | 1 | 1 | 5 |
 | Ridgewater (draft) | 17 × 23 | 3 | 1 | 2 | 1 | 7 |
 | Winter Front (draft) | 64 × 64 | 64 | 24 | 16 | 24 | 128 |
@@ -201,40 +203,29 @@ places infantry on the forward flanks, a tank on the central approach, and its
 gun and trucks near the base. Depot squares stay clear.
 
 - **Arabian Flats** draws on the open bases of Arabia in Age of Empires II.
-  Each side starts with one truck and one infantry unit to defend three cities,
-  a factory, and an exposed refinery. Five supply depots sit near the two bases,
-  in the center, and on the two flanks. On turn one, each truck can pick up
-  both the infantry and a crate at the nearest depot. Skipping the crate lets
-  the infantry reach the enemy refinery on turn two if the center stays clear.
+  Each side starts with one truck and one infantry unit. Three cities sit near
+  home and two more lie out on the open flanks. One refinery sits beside the
+  factory and a second faces the center. Five supply depots serve the two bases,
+  the center, and the flanks. On turn one, each truck can pick up both the
+  infantry and a crate at the nearest depot. Skipping the crate lets the
+  infantry reach the exposed enemy refinery on turn two if the center stays clear.
 - **Black Forest Industry** connects two large clearings with a winding road.
-  Each clearing has eight cities, four factories, and four refineries that
-  together produce $8,192 and 1,024 fuel per turn. The pass widens to two tiles
+  Four factories surround the home supply depot in each clearing. Each factory
+  has two refineries within one square. Each side's 16 cities earn $8,192 per
+  turn and its eight refineries produce 1,024 fuel per turn. The pass widens to two tiles
   at the bends and narrows to one in the middle. From the first bend outside
   red's clearing, a truck can follow the road to the opposite bend in three
   turns or head due east through the woods to reach blue's clearing in 17.
   A tank taking that forest route spends 504 of its 512 fuel. Infantry need
   fresh supplies along the way.
-- **Foundry Road** mirrors two small armies across a straight highway. Each
-  player has two cities north of the road and earns $1,536 per turn while both
-  cities and the factory survive. The city nearest the middle can be shelled from
-  the northern ridge.
-  The second city sits farther back and keeps paying if the forward city falls.
-  The highway gives tanks and trucks a quick route between the rear depots and
-  the front, while the woods south of the road give infantry a concealed approach.
-  A factory stands beside each rear road at `(4, 10)` for red and `(18, 10)`
-  for blue, measured from the upper-left tile `(0, 0)`. Infantry can approach
-  the factories through the southern woods. Each starting field gun must move
-  before it can shell an enemy city or factory.
-- **Locktown** has two road causeways across a river and five cities on each
-  bank. One city sits beside each crossing, two sit near the road between them,
-  and the fifth is farther inland. Each base has two refineries at the rear,
-  one north of the road and one south. With all five cities, the factory, and
-  both refineries intact, each side earns $4,096 and produces 512 fuel per turn.
-  Field guns can reach the bridge towns from their own bank.
-  A single factory sits farther inland on each side, beside a road that feeds
-  both crossings. To shell the enemy factory, a gun must advance onto a
-  causeway or cross the river. An infantry raid can approach along the wooded
-  bank and then turn inland.
+- **Locktown** has two causeways and eight cities along each riverbank.
+  Two cities flank each crossing and four line the road between them.
+  Each side earns $4,096 per turn while all eight cities stand. The starting
+  field gun can reach one enemy city beside the northern causeway.
+  Four refineries produce 512 fuel per turn on each side. Two sit beside
+  the inland factory, so either can fuel vehicles on all five deployment
+  squares. The other two sit at the ends of the rear roads. Infantry can
+  follow the wooded bank and turn inland to raid the southern refinery.
 - **Cedar Clearing** has one supply depot and one fuel depot, both in the
   central clearing. Trucks approach along an exposed road, while infantry can
   advance through the woods on either side.
@@ -323,10 +314,12 @@ gun and trucks near the base. Depot squares stay clear.
   two field guns, and one truck.
 - **Ridgewater** stretches Ridgeway's S-shaped valley through snowy mountains.
   Two lakes extend from opposite edges, so even infantry must round both bends.
-  Each side has three cities and a factory at home and a refinery at its bend.
-  Supply depots sit at both bends and in the center. The forward guns can cover
-  the approaches to the central depot on turn one. A gun at the depot can
-  reach either refinery, while the cities and factories remain out of range.
+  Each side has five cities at home that earn $2,560 per turn. Two refineries
+  sit beside the factory and a third stands at the bend. Together they
+  produce 384 fuel per turn. Supply depots sit at both bends and in the center.
+  The forward guns can cover the approaches to the central depot on turn one.
+  A gun at the depot can reach the refinery at either bend. All buildings
+  in the two home bases remain out of range.
 - **El Alamein**: large armored forces face off across open desert divided by a
   broken mountain ridge. Gaps funnel vehicles into exposed approaches, while
   scattered supply and fuel depots reward control of the passes.

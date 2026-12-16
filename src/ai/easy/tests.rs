@@ -310,11 +310,17 @@ fn low_supply_unit_stays_beside_stock_instead_of_spending_to_enter_depot() -> Te
     ]
     }"#).fixture()?.scenario().fixture()?;
     let infantry = scenario.units.first_mut().fixture()?;
+    infantry.set_supplies_for_test(7);
+    let orders = plan(&scenario, PlayerNumber::Player1, 1, 0).fixture()?;
+    assert_ne!(orders.first().fixture()?.dig_in, Some(true));
+
+    // With enough supplies to enter the depot, digging beside it still wins.
+    let infantry = scenario.units.first_mut().fixture()?;
     infantry.set_supplies_for_test(19);
     let orders = plan(&scenario, PlayerNumber::Player1, 1, 0).fixture()?;
     let order = orders.first().fixture()?;
     assert_eq!(order.path.len(), 1);
-    assert_ne!(order.dig_in, Some(true));
+    assert_eq!(order.dig_in, Some(true));
     let enemy_orders = defensive_orders(&scenario, PlayerNumber::Player1).fixture()?;
     let mut turns = Turns::default();
     turns

@@ -113,26 +113,41 @@ buildingView onHelp layout building =
                             accessibleLabel : String
                             accessibleLabel =
                                 Building.label building ++ " " ++ label
+
+                            help : Help
+                            help =
+                                case building.kind of
+                                    BuildingKind.Refinery ->
+                                        BuildingHelp building
+
+                                    _ ->
+                                        DepotStockHelp kind
                         in
-                        StockGauge.toHtml
+                        StockGauge.building building.kind
                             { label = label
                             , accessibleLabel = accessibleLabel
                             , help =
                                 InspectionHelp.button onHelp
                                     ("about " ++ accessibleLabel)
-                                    (DepotStockHelp kind)
+                                    help
                                     |> StockGauge.DialogButton
                             }
                             level
 
                     _ ->
+                        let
+                            unavailable : String
+                            unavailable =
+                                case building.kind of
+                                    BuildingKind.Refinery ->
+                                        "fuel stock hidden"
+
+                                    _ ->
+                                        "stock outside sight"
+                        in
                         H.p
-                            [ A.css
-                                [ S.textGray4
-                                ]
-                            ]
-                            [ H.text "stock outside sight"
-                            ]
+                            [ A.css [ S.textGray4 ] ]
+                            [ H.text unavailable ]
     in
     H.div
         [ A.css

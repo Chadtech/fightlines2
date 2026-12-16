@@ -34,7 +34,10 @@ pub(super) fn last_chance_path(
     let current = provisions.current();
     let capacity = provisions.maximum();
     let upkeep = provisions.upkeep_per_turn();
-    if current * 2 >= capacity || resupply_in_place(observed, infantry, origin) {
+    let city_supply =
+        |tile| supplies::city_supply_at(&observed.buildings, infantry.player_number(), tile);
+    let upkeep_at_origin = upkeep - city_supply(origin);
+    if current * 2 >= capacity || resupply_in_place(observed, infantry, origin, upkeep_at_origin) {
         return Ok(None);
     }
 
@@ -55,7 +58,7 @@ pub(super) fn last_chance_path(
     }
 
     let routes = RouteSearch::for_resupply(observed, infantry, reserved)?;
-    let after_holding = (current - upkeep).max(0);
+    let after_holding = (current - upkeep_at_origin).max(0);
     let mut best = None;
     for (source_kind, source) in crates {
         for destination in neighbors(source.position).chain([source.position]) {
@@ -64,8 +67,8 @@ pub(super) fn last_chance_path(
             };
             let cost = provisions.movement_cost(&observed.map, &path);
             let after_travel = current - cost;
-            let refill = source.stock.current.min(capacity - after_travel);
-            let after_refill = (after_travel + refill - upkeep).max(0);
+            let refill = source.stock.current + city_supply(destination);
+            let after_refill = ((after_travel + refill).min(capacity) - upkeep).max(0);
             if after_refill <= after_holding {
                 continue;
             }
@@ -93,8 +96,12 @@ fn supply_stock(source: &GroundSupplyCrate) -> i32 {
     }
 }
 
-fn resupply_in_place(scenario: &Scenario, infantry: &Unit, origin: Coordinate) -> bool {
-    let upkeep = infantry.supplies().upkeep_per_turn();
+fn resupply_in_place(
+    scenario: &Scenario,
+    infantry: &Unit,
+    origin: Coordinate,
+    upkeep: i32,
+) -> bool {
     scenario.buildings.iter().any(|building| {
         building.stock_visible
             && !building.is_destroyed()
@@ -123,6 +130,7 @@ mod tests {
     use super::*;
     use crate::{
         map_definition::MapDefinition,
+        scenario::{Building, BuildingKind},
         supplies::CargoStock,
         test_support::{FixtureValue, TestResult},
     };
@@ -183,6 +191,40 @@ mod tests {
                 "{current} supplies, crate stock {stock}"
             );
         }
+
+        // On a city, 33 leaves exactly 30 after holding, enough to walk
+        // next turn. With 32 the infantry needs to leave now.
+        let infantry = scenario.units.first().fixture()?;
+        let owner = infantry.player_number();
+        scenario.buildings.push(Building::new(
+            BuildingKind::City,
+            infantry.board_position().fixture()?,
+            Some(owner),
+        ));
+        scenario.supply_crates.first_mut().fixture()?.stock.current = 30;
+        for (current, last_chance) in [(33, false), (32, true)] {
+            scenario
+                .units
+                .first_mut()
+                .fixture()?
+                .set_supplies_for_test(current);
+            let infantry = scenario.units.first().fixture()?;
+            let route = last_chance_path(&scenario, &visible, &memory, infantry, &reserved)?;
+            assert_eq!(route.is_some(), last_chance);
+        }
+        let infantry = scenario.units.first().fixture()?;
+        // The city and four nearby supplies together more than cover upkeep.
+        scenario.supply_crates.push(GroundSupplyCrate {
+            position: Coordinate::new(1, 0),
+            stock: CargoStock::new(ResourceKind::Supply, 4),
+        });
+        assert!(last_chance_path(&scenario, &visible, &memory, infantry, &reserved)?.is_none());
+        scenario.supply_crates.pop().fixture()?;
+
+        // A city at the destination makes a crate that only repays the walk worthwhile.
+        scenario.buildings.first_mut().fixture()?.position = Coordinate::new(2, 0);
+        scenario.supply_crates.first_mut().fixture()?.stock.current = 26;
+        assert!(last_chance_path(&scenario, &visible, &memory, infantry, &reserved)?.is_some());
         Ok(())
     }
 }

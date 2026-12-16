@@ -57,11 +57,15 @@ the [asset catalog](public/assets/README.md) for approved artwork.
 
 ## UI sound
 
-Use short physical-switch recordings for affirm, cancel, and confirm. Use the
-recorded radio cues for valid chat sends and newly received messages, and the
-distinct roster cues for joins and departures. The matchmaking cue plays once
-on entering **get ready**. Initial history and duplicate poll responses stay
-silent. Keep continuous input and background updates quiet. Source and timing
+Use short physical-switch recordings for affirm, cancel, and confirm. Play a
+single low buzz when a player chooses an unavailable destination, target, or
+facing during planning. Play the cash register when a factory purchase enters
+production and the garage door when a unit or crate is placed on the map.
+Use recorded radio cues for valid chat sends and newly
+received messages, and distinct roster cues for joins and departures.
+The matchmaking cue plays once on entering **get ready**. Initial history
+and duplicate poll responses stay silent. Keep continuous input and
+background updates quiet. Source and timing
 details live with the [audio assets](public/audio/README.md) and
 [development guide](docs/DEVELOPMENT.md#audio-manager).
 
@@ -114,9 +118,9 @@ reloads and synchronize across tabs.
   **menu** at the left, **surrender** inside it, and **chat** and gold
   **submit turn** at the right. Keep the names together, viewer first, with
   team squares at the outer edges. Follow them with separate shallow insets
-  for the turn number and any cash and fuel balances. Center the row vertically
-  and leave the logo off the phone header. Below 640px, stack the balances.
-  Below 560px, also stack the names with both team squares on the left.
+  for the turn number and any cash balance. Center the row vertically
+  and leave the logo off the phone header. Below 560px, stack the names
+  with both team squares on the left.
   Editable friendly units get **orders** and
   **details** tabs with a separate order-guide button. Keep the tabs fixed,
   scroll their content, and put **close** in the rail footer. Hide the rail
@@ -183,10 +187,16 @@ reloads and synchronize across tabs.
   values and accessible warning text available alongside color and animation.
   Exhaustion identifies a living unit with an illustrated skull and a remaining
   resupply warning. A death uses separate loss feedback.
-- Show known depot stock with a thin, independently selectable bar. Empty
-  stock has a steady red outline and supply glyph. Keep building HP separate
-  from stock, and keep wreckage inspectable. Use the fog treatment for
-  remembered objects and omit unknown stock values.
+- Show known depot stock with a thin bar. Empty depots have a steady red
+  outline and supply glyph. Show known refinery fuel as a lower-left square
+  with the exact count. Use the warning badge blink and keep the number
+  steady with reduced motion. Use fixed colors for the numerals and inspector
+  fill. Use red below 256, yellow from 256 through 1,024, and green above
+  1,024. Stack truck cargo on the right when the refinery badge occupies
+  the left corner.
+- Keep stock independently selectable throughout the blink. Keep building HP
+  separate from stock, and keep wreckage inspectable. Use the fog treatment
+  for remembered objects and omit unknown stock values.
 
 ## Combat and playback
 

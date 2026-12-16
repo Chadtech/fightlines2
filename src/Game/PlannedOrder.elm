@@ -6,6 +6,7 @@ module Game.PlannedOrder exposing
     , FactoryCargo
     , MovePlan
     , PlannedOrder
+    , RefineryLoad
     , Rotation
     , StationaryUnload
     , SupplyHandling(..)
@@ -89,11 +90,14 @@ type SupplyHandling
 
 type BuildingLoad
     = LoadingCrates Int
-    | LoadingRefineryFuel
-        { drums : Int
-        , fuel : Int
-        }
+    | LoadingRefineryFuel RefineryLoad
     | LoadingFactoryCargo FactoryCargo
+
+
+type alias RefineryLoad =
+    { drums : Int
+    , fuel : Int
+    }
 
 
 type alias FactoryCargo =
@@ -474,9 +478,8 @@ loadingCrates plan =
             0
 
 
-{-| The exact amount reserved when the truck order was saved,
-including any partial drum. Ground freight and depots draw nothing
-from the shared reserve.
+{-| The exact fuel to load from the destination refinery,
+including any partial drum. Ground freight and depot loads are separate.
 -}
 refineryFuel : PlannedOrder -> Maybe Int
 refineryFuel order =

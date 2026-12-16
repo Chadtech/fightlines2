@@ -51,7 +51,5 @@ and reserve opponents and opening formations to test generalization. When
 testing one strategy change, pair runs on the same fixtures with that change
 enabled and disabled.
 
-The local archive at `output/ai-tournament/archive-campaign-2026-11-19/` contains
-the frozen engine, fixtures, standings, write-ups, and a copy of the retired
-runner. The runner's mutations matched specific Rust source fragments from the
-old planner. Use the current planner architecture when building a new runner.
+The November runner's mutations matched specific Rust source fragments from
+the old planner. Use the current planner architecture when building a new runner.

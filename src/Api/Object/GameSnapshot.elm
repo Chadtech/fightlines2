@@ -50,25 +50,11 @@ purse =
     Object.selectionForField "Int" "purse" [] Decode.int
 
 
-{-| The viewer's estimated cash income from surviving cities, factories, and refineries.
+{-| The viewer's estimated cash income from surviving cities.
 -}
 cityIncomeEstimate : SelectionSet (Maybe Int) Api.Object.GameSnapshot
 cityIncomeEstimate =
     Object.selectionForField "(Maybe Int)" "cityIncomeEstimate" [] (Decode.int |> Decode.nullable)
-
-
-{-| The viewer's shared fuel stock, when the map has refineries.
--}
-fuelReserve : SelectionSet (Maybe Int) Api.Object.GameSnapshot
-fuelReserve =
-    Object.selectionForField "(Maybe Int)" "fuelReserve" [] (Decode.int |> Decode.nullable)
-
-
-{-| Fuel the viewer will produce if their refineries survive this turn.
--}
-refineryIncomeEstimate : SelectionSet (Maybe Int) Api.Object.GameSnapshot
-refineryIncomeEstimate =
-    Object.selectionForField "(Maybe Int)" "refineryIncomeEstimate" [] (Decode.int |> Decode.nullable)
 
 
 factory :

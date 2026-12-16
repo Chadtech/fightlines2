@@ -54,24 +54,35 @@ for UI decisions, the [map guide](docs/MAPS.md) for map authoring, and the
   accepted plan from one snapshot. Collision retries can shorten attempted
   movement without rewriting accepted orders. The actual paths, resulting board,
   and projected playback describe what happened.
-- Movement arrivals use an exact shared timeline. Factory units deploy before
-  movement and act on that timeline with the units already on the board.
+- Movement arrivals use an exact shared timeline. Successful factory deployments
+  count as simultaneous arrivals for ambushes before the first movement step.
+  A one-square attack move needs an explicit facing and no travel fuel.
+  Its visibility check and shot resolve in the opening volley of its movement
+  phase, with deployments in place or after dismounting.
+  Passengers aboard trucks have no targetable board position. Existing units
+  retain their usual chance to leave an ambush area on their first step.
   Resolve occupancy and allied retreats before checking contacts at settled
   positions. Transport follows initial movement. Dismounted infantry act in a
   second movement phase that preserves readiness, health, supplies, and spent
   ambush shots. Attack movers can answer later frontal collisions in either
   phase while they can afford another shot and upkeep. Indirect fire follows
   that phase. Replenishment precedes upkeep and exhaustion.
-- A refinery map has a separate shared fuel reserve for each side. Planning
-  reserves vehicle starting fuel and the exact amount in each refinery load.
-  Validate their combined cost against the opening reserve, including
-  deployments that could be blocked by hidden units. Successful vehicle
-  deployments debit it before movement, refinery truck orders draw
-  from it after combat, and surviving refineries add fuel before automatic
-  replenishment. Nearby friendly vehicles draw from that reserve after depots
-  and freight have refilled them. Expose only the viewer's reserve.
-- If an accepted deployment or factory pickup loses a reserved unit, or a
-  fuel debit fails, skip the affected action and keep resolving the turn.
+- Each refinery owns its fuel in `Building.stock`. A truck deploying onto a
+  friendly refinery carries its pickup in its factory order. Only successful
+  deployments join the ordinary transport orders. Validate a truck's load
+  against the opening stock at its destination and load that amount after
+  combat only if it reaches the intact friendly refinery. Each surviving
+  refinery produces fuel before automatic replenishment. Depots and freight
+  refill first, then each refinery serves nearby friendly vehicles. Factory
+  vehicles deploy empty. For each successful deployment, carry the producing
+  factory's coordinate through this turn's settlement only. A refinery within
+  one square of that factory, including diagonals, can also refuel the new
+  vehicle. An eligible vehicle participates once per refinery even when its
+  own position also qualifies.
+  Keep refinery stock private to its owner during play, independently of
+  which players can see the building's condition.
+- If an accepted deployment or factory pickup loses a reserved unit, skip
+  the affected action and keep resolving the turn.
   Return typed issues alongside the successful transition. Only live games
   publish these issues to the server log and private Admin reports, after
   committing the turn and releasing the game lock. Simulations and archive
@@ -99,8 +110,8 @@ for UI decisions, the [map guide](docs/MAPS.md) for map authoring, and the
   resources, and hidden route segments stay out of the player response.
   Planning validates visible occupancy and resolves concealed blockers against
   the full board. A rejection must never identify a hidden blocker.
-- Keep tile sight, unit concealment, remembered freight, and firing or forest
-  contact reveals distinct. A known tile can contain a concealed unit.
+- Keep tile sight, unit concealment, remembered freight, and position
+  reveals distinct. A known tile can contain a concealed unit.
   Remembered objects support inspection without granting current targeting or
   pickup information.
 - Position reveals expire when a unit leaves the revealed tile or at the end
@@ -108,9 +119,10 @@ for UI decisions, the [map guide](docs/MAPS.md) for map authoring, and the
   arrivals and use the same visibility for playback.
 - Encounter portraits can show information omitted from the map. Camera
   framing, routes, map effects, audio, and loss notices must use only their
-  permitted projected inputs. An indirect hit that destroys an enemy unit
-  grants the same firing reveal as direct fire. Other indirect shots can
-  produce a visible landing while the gun stays concealed.
+  permitted projected inputs. Damaging an enemy unit or building with indirect
+  fire or successfully sabotaging an enemy building reveals the attacker just
+  like direct fire. Owners see impacts on their buildings in fog without gaining
+  sight of the tile or its occupants from the impact alone.
 - Preserve the projected final-turn frames before revealing the complete
   battlefield. In archive replay, the viewer can opt out of fog. Live clients
   cannot request the authoritative board of an active game.

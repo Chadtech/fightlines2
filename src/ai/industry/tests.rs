@@ -1,19 +1,13 @@
 use super::*;
 use crate::{
     factory::{FactoryCrateStock, FactoryProduct, FactoryUnit},
+    map::Map,
     map_definition::MapDefinition,
     test_support::{FixtureValue, TestResult},
     turns::Turns,
 };
 
-const FIRST_LEAGUE: Profile = Profile {
-    checkpoint: IndustryCheckpoint::Checkpoint05h,
-    seed: 5,
-};
-const SECOND_LEAGUE: Profile = Profile {
-    checkpoint: IndustryCheckpoint::Checkpoint05b,
-    seed: 5,
-};
+const PROFILE: Profile = Profile { seed: 5 };
 const RED: PlayerNumber = PlayerNumber::Player1;
 const BLUE: PlayerNumber = PlayerNumber::Player2;
 const HOME: Coordinate = Coordinate::new(1, 1);
@@ -29,7 +23,10 @@ fn board() -> TestResult<Scenario> {
             {"position": {"x": 0, "y": 0}, "kind": "Refinery", "owner": "Player1"},
             {"position": {"x": 1, "y": 0}, "kind": "City", "owner": "Player1"},
             {"position": {"x": 2, "y": 0}, "kind": "City", "owner": "Player1"},
-            {"position": {"x": 3, "y": 0}, "kind": "City", "owner": "Player1"}
+            {"position": {"x": 3, "y": 0}, "kind": "City", "owner": "Player1"},
+            {"position": {"x": 0, "y": 3}, "kind": "City", "owner": "Player1"},
+            {"position": {"x": 1, "y": 3}, "kind": "City", "owner": "Player1"},
+            {"position": {"x": 12, "y": 0}, "kind": "City", "owner": "Player2"}
         ],
         "units": []
     }"#,
@@ -50,7 +47,7 @@ fn decide(
         RED,
         turn,
         orders,
-        FIRST_LEAGUE,
+        PROFILE,
         &PlayerObservation::new(board, RED),
         memory,
     )
@@ -84,7 +81,74 @@ fn empty_army_buys_and_deploys_reinforcements() -> TestResult {
 }
 
 #[test]
-fn only_05b_advances_new_infantry_on_deployment() -> TestResult {
+fn a_diagonal_refinery_frees_vehicles_to_use_the_best_exits() -> TestResult {
+    let mut board = board()?;
+    let refinery = board
+        .buildings
+        .iter_mut()
+        .find(|building| building.kind == BuildingKind::Refinery)
+        .fixture()?;
+    refinery.stock.current = 0;
+    let source = refinery.position;
+    for (id, kind) in [("1", UnitKind::Tank), ("2", UnitKind::Truck)] {
+        board.factory_units.push(FactoryUnit {
+            id: UnitId::parse(id).fixture()?,
+            factory: HOME,
+            kind,
+            turns_left: 0,
+        });
+    }
+
+    let orders = decide(&board, 1, &mut [], &mut Memory::default())?;
+    assert_eq!(orders.deployments.len(), 2);
+    for deployment in &orders.deployments {
+        assert!(deployment.path.is_none());
+        assert!(!supplies::adjacent(
+            source,
+            coordinate(&deployment.destination)
+        ));
+    }
+    let mut turns = Turns::default();
+    assert!(
+        turns
+            .submit_with_factories(&mut board, RED, 1, vec![], orders)?
+            .is_empty()
+    );
+    assert!(turns.submit(&mut board, BLUE, 1, vec![])?.is_empty());
+    assert_eq!(board.units.len(), 2);
+    for vehicle in &board.units {
+        assert_eq!(vehicle.fuel().fixture()?.current, 64);
+    }
+    Ok(())
+}
+
+#[test]
+fn only_a_friendly_refinery_can_supply_a_factory_across_blocked_exits() -> TestResult {
+    let mut board = board()?;
+    // The only squares touching both the refinery and the factory are impassable.
+    board.map = Map::from_ascii(
+        ".^...........\n^............\n.............\n.............\n.............",
+    )
+    .fixture()?;
+    board.buildings.retain(|b| b.kind != BuildingKind::Refinery);
+    let can_refuel = |source: Building| {
+        let mut board = board.clone();
+        board.buildings.push(source);
+        let sources = logistics::stationary_fuel_sources(&board, RED);
+        has_refueling_exit(&board, RED, &sources, HOME, UnitKind::Truck)
+    };
+    let diagonal = Coordinate::new(0, 0);
+    let refinery = |side| Building::new(BuildingKind::Refinery, diagonal, Some(side));
+    let depot = |position| Building::new(BuildingKind::Fuel, position, None);
+    assert!(can_refuel(refinery(RED)));
+    assert!(!can_refuel(refinery(BLUE)));
+    assert!(!can_refuel(depot(diagonal)));
+    assert!(can_refuel(depot(Coordinate::new(3, 1))));
+    Ok(())
+}
+
+#[test]
+fn checkpoint_05b_advances_new_infantry_on_deployment() -> TestResult {
     let mut board = board()?;
     board.factory_units.push(FactoryUnit {
         id: UnitId::parse("1").fixture()?,
@@ -92,18 +156,7 @@ fn only_05b_advances_new_infantry_on_deployment() -> TestResult {
         kind: UnitKind::Infantry,
         turns_left: 0,
     });
-    let original = decide(&board, 1, &mut [], &mut Memory::default())?;
-    assert!(original.deployments.first().fixture()?.path.is_none());
-
-    let result = plan(
-        &board,
-        RED,
-        1,
-        &mut [],
-        SECOND_LEAGUE,
-        &PlayerObservation::new(&board, RED),
-        &mut Memory::default(),
-    )?;
+    let result = decide(&board, 1, &mut [], &mut Memory::default())?;
     let moving = result.deployments.first().fixture()?;
     let path = moving.path.as_ref().fixture()?;
     assert_eq!(
@@ -134,15 +187,7 @@ fn checkpoint_05b_supplies_depleted_units_only_from_finished_crates() -> TestRes
             count,
             turns_left: vec![1],
         }];
-        let result = plan(
-            &board,
-            RED,
-            1,
-            &mut orders.clone(),
-            SECOND_LEAGUE,
-            &PlayerObservation::new(&board, RED),
-            &mut Memory::default(),
-        )?;
+        let result = decide(&board, 1, &mut orders.clone(), &mut Memory::default())?;
         assert_eq!(
             result.crate_deployments.as_ref().map_or(0, Vec::len),
             count as usize
@@ -160,7 +205,7 @@ fn checkpoint_05b_restarts_assault_clock_after_factory_damage() -> TestResult {
             board,
             player: RED,
             turn,
-            policy: Policy::for_turn(SECOND_LEAGUE, turn),
+            policy: Policy::for_turn(PROFILE, turn),
             memory: &mut memory,
         };
         planner.observe_progress();
@@ -209,6 +254,176 @@ fn factory_pickup_reserves_the_passenger_before_deployment() -> TestResult {
     assert_eq!(cargo.passengers, ["2"]);
     assert_eq!(cargo.crates, 1);
     assert!(result.deployments.is_empty());
+    Ok(())
+}
+
+fn refinery_target(origin: Coordinate) -> TestResult<(Scenario, UnitOrderInput)> {
+    let mut board = board()?;
+    let target = board
+        .buildings
+        .iter_mut()
+        .find(|building| building.position == AWAY)
+        .fixture()?;
+    *target = Building::new(BuildingKind::Refinery, AWAY, Some(BLUE));
+    let gun = Unit::starting(
+        UnitId::parse("1").fixture()?,
+        RED,
+        UnitKind::FieldGun,
+        origin,
+        None,
+    );
+    let order = hold(&gun, origin);
+    board.units.push(gun);
+    Ok((board, order))
+}
+
+#[test]
+fn an_unseen_intact_refinery_requires_two_estimated_hits() -> TestResult {
+    let (board, order) = refinery_target(Coordinate::new(3, 1))?;
+    assert!(!visibility::visible_tiles(&board, RED).contains(&AWAY));
+    let mut memory = Memory::default();
+    for (turn, expected) in [(1, Some(AWAY)), (2, Some(AWAY)), (3, None)] {
+        let mut orders = [order.clone()];
+        decide(&board, turn, &mut orders, &mut memory)?;
+        let planned = orders.first().fixture()?.indirect_fire.as_ref();
+        assert_eq!(planned.map(coordinate), expected);
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RefinerySight {
+    Hidden,
+    UntilMovement,
+    ThroughImpact,
+    Continuous,
+}
+
+#[test]
+fn only_blind_shells_after_the_last_refinery_sighting_remain_estimates() -> TestResult {
+    for sight in [
+        RefinerySight::ThroughImpact,
+        RefinerySight::UntilMovement,
+        RefinerySight::Hidden,
+        RefinerySight::Continuous,
+    ] {
+        check_refinery_follow_up(sight)?;
+    }
+    Ok(())
+}
+
+fn check_refinery_follow_up(sight: RefinerySight) -> TestResult {
+    let origin = match sight {
+        RefinerySight::Continuous => Coordinate::new(8, 1),
+        _ => Coordinate::new(3, 1),
+    };
+    let (mut board, hold_fire) = refinery_target(origin)?;
+    let mut defender = Unit::starting(
+        UnitId::parse("2").fixture()?,
+        BLUE,
+        UnitKind::Infantry,
+        AWAY,
+        None,
+    );
+    let mut defense = hold(&defender, AWAY);
+    // A previous reveal expires on movement or at the end of the turn.
+    match sight {
+        RefinerySight::UntilMovement => {
+            defender.reveal_position();
+            defense.path.push(coordinate_input(Coordinate::new(11, 2)));
+        }
+        RefinerySight::ThroughImpact => defender.reveal_position(),
+        RefinerySight::Hidden | RefinerySight::Continuous => {}
+    }
+    board.units.push(defender);
+    let mut observation = PlayerObservation::new(&board, RED);
+    let mut memory = Memory::default();
+    let mut orders = [hold_fire.clone()];
+    let factory_orders = plan(
+        &board,
+        RED,
+        1,
+        &mut orders,
+        PROFILE,
+        &observation,
+        &mut memory,
+    )?;
+    let mut turns = Turns::default();
+    assert!(
+        turns
+            .submit_with_factories(&mut board, RED, 1, orders.into(), factory_orders)?
+            .is_empty()
+    );
+    assert!(turns.submit(&mut board, BLUE, 1, vec![defense])?.is_empty());
+    observation.resolve(&board, RED, turns.last_resolution.as_ref().fixture()?);
+
+    let projected = observation.last_resolution.as_ref().fixture()?;
+    let opening = projected.frames.first().fixture()?;
+    assert_eq!(
+        opening.visible_tiles.contains(&AWAY),
+        sight != RefinerySight::Hidden
+    );
+    let impact = projected
+        .frames
+        .iter()
+        .flat_map(|frame| &frame.indirect_impacts)
+        .find(|impact| impact.destination == AWAY)
+        .fixture()?;
+    let observed_hp = match sight {
+        RefinerySight::ThroughImpact | RefinerySight::Continuous => Some(1),
+        RefinerySight::Hidden | RefinerySight::UntilMovement => None,
+    };
+    assert_eq!(
+        impact.building.as_ref().map(|b| b.after.current),
+        observed_hp
+    );
+    assert_eq!(
+        visibility::visible_tiles(&board, RED).contains(&AWAY),
+        sight == RefinerySight::Continuous
+    );
+
+    let mut orders = [hold_fire];
+    plan(
+        &board,
+        RED,
+        2,
+        &mut orders,
+        PROFILE,
+        &observation,
+        &mut memory,
+    )?;
+    let follow_up = orders.first().fixture()?.indirect_fire.as_ref();
+    assert_eq!(follow_up.map(coordinate), Some(AWAY), "{sight:?}");
+    let estimated = memory.targets.get(&AWAY).fixture()?.shots;
+    assert_eq!(
+        estimated,
+        if observed_hp.is_some() { 1 } else { 2 },
+        "{sight:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_visible_enemy_refinery_corrects_assumed_damage_even_with_private_fuel() -> TestResult {
+    let mut board = board()?;
+    let refinery = board
+        .buildings
+        .iter_mut()
+        .find(|building| building.kind == BuildingKind::Refinery)
+        .fixture()?;
+    refinery.owner = Some(BLUE);
+    let position = refinery.position;
+    assert!(visibility::visible_tiles(&board, RED).contains(&position));
+    let mut memory = Memory::default();
+    memory.targets.insert(
+        position,
+        Bombardment {
+            shots: 1,
+            last_turn: 1,
+        },
+    );
+    decide(&board, 2, &mut [], &mut memory)?;
+    assert!(!memory.targets.contains_key(&position));
     Ok(())
 }
 

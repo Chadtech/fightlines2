@@ -30,13 +30,13 @@ test('the header identifies each player’s opponent and fits mobile resources',
     await graphql(guestPage, `mutation { joinLobby(id: ${id}, name: ${JSON.stringify(guestName)}) { id } }`);
     await graphql(page, `mutation { startGame(id: ${id}) { id } }`);
 
-    // The visual fixture has no income buildings. Supply both optional readouts for the phone.
+    // The visual fixture has no income buildings. Supply a cash readout for the phone.
     await guestPage.route('**/graphql', async route => {
       if (!/\bgameEntry\s*\(/.test(route.request().postDataJSON()?.query ?? '')) return route.continue();
       const response = await route.fetch();
       const json = await response.json();
       Object.assign(json.data.gameEntry.snapshot, {
-        purse: 12288, cityIncomeEstimate: 1536, fuelReserve: 2048, refineryIncomeEstimate: 256,
+        purse: 12288, cityIncomeEstimate: 1536,
       });
       await route.fulfill({ response, json });
     });
@@ -54,7 +54,6 @@ test('the header identifies each player’s opponent and fits mobile resources',
       if (viewer === guestPage) {
         const turn = header.getByRole('status');
         const cash = header.getByText('$12,288', { exact: true });
-        const fuel = header.getByText('2048', { exact: true });
         const centerY = box => box.y + box.height / 2;
         const actions = viewer.getByLabel('turn actions', { exact: true });
         for (const width of [852, 772, 667, 640, 639, 560, 559, 480]) {
@@ -77,17 +76,9 @@ test('the header identifies each player’s opponent and fits mobile resources',
           }
           expect(other.x + other.width).toBeLessThanOrEqual(turnBox.x);
           await expect(cash).toBeInViewport({ ratio: 1 });
-          await expect(fuel).toBeInViewport({ ratio: 1 });
           const cashBox = await cash.boundingBox();
-          const fuelBox = await fuel.boundingBox();
-          if (width >= 640) {
-            expect(centerY(cashBox)).toBe(centerY(turnBox));
-            expect(centerY(fuelBox)).toBe(centerY(turnBox));
-            expect(cashBox.x + cashBox.width).toBeLessThan(fuelBox.x);
-          } else {
-            expect(cashBox.y + cashBox.height).toBeLessThanOrEqual(fuelBox.y);
-            expect(cashBox.x + cashBox.width).toBe(fuelBox.x + fuelBox.width);
-          }
+          expect(centerY(cashBox)).toBe(centerY(turnBox));
+          expect(turnBox.x + turnBox.width).toBeLessThan(cashBox.x);
           await expect(viewer.getByRole('button', { name: 'submit turn' })).toBeInViewport({ ratio: 1 });
         }
       } else {
@@ -322,7 +313,10 @@ for (const order of ['move', 'attack move']) {
     await tank.tap();
     const orders = page.getByRole('region', { name: 'unit orders', exact: true });
     await orders.getByRole('button', { name: order, exact: true }).tap();
-    await expect(page.getByText('drag to trace a route, or tap a destination.')).toBeVisible();
+    const instruction = order === 'attack move'
+      ? 'drag a route or tap your square to attack in place.'
+      : 'drag to trace a route, or tap a destination.';
+    await expect(page.getByText(instruction)).toBeVisible();
 
     const tile = (x, y) => tilePoint(battlefield, x, y);
     const pinchAnchor = await tile(4, 8);
@@ -397,6 +391,18 @@ for (const order of ['move', 'attack move']) {
     if (order === 'move') {
       await test.step('holding at the selection rail reveals a reachable tile', async () => {
         await checkTouchEdgePan(page, battlefield, orders);
+      });
+    } else {
+      await test.step('tapping the attacker after revoking its route allows any facing in place', async () => {
+        await tank.tap();
+        await orders.getByRole('button', { name: 'attack move', exact: true }).tap();
+        await tank.tap();
+        await expect(battlefield.locator('[data-attack-direction]')).toHaveCount(4);
+        await battlefield.getByRole('button', { name: 'face west', exact: true }).tap();
+        await expect(summary).toBeVisible();
+        await expect(saved).toHaveCount(0);
+        await expect(battlefield.locator('[data-combat-facing="attack move"] > path'))
+          .toHaveAttribute('transform', 'rotate(270 8 8)');
       });
     }
   });
@@ -699,17 +705,281 @@ async function startFactoryGame(page, request) {
   await page.clock.install();
   const peerSubmit = number => graphql(peer,
     `mutation { submitTurn(id: ${id}, turnNumber: ${number}, orders: []) { turnNumber } }`);
-  return { id, peerSubmit, url: `/game/${createLobby.id}` };
-}
-
-test('ready infantry deploy directly into a truck parked beside the factory', gameSession, async ({ page, request }) => {
-  const { id, peerSubmit, url } = await startFactoryGame(page, request);
   const prepare = async (turn, purchases, deployments = []) => {
     await graphql(page, `mutation ($plan: FactoryOrdersInput!) {
       submitTurn(id: ${id}, turnNumber: ${turn}, orders: [], factoryOrders: $plan) { submitted }
     }`, { plan: { purchases, deployments } });
     await peerSubmit(turn);
   };
+  return { id, peerSubmit, prepare, url: `/game/${createLobby.id}` };
+}
+
+async function expectTruckFuel(page, id, { tank, drum }) {
+  const { game } = await graphql(page, `{ game(id: ${id}) {
+    scenario { units { resources { fuel { current } supplyCargo { kind current } } } }
+  } }`);
+  expect(game.scenario.units[0].resources).toEqual({
+    fuel: { current: tank }, supplyCargo: [{ kind: 'FUEL', current: drum }],
+  });
+}
+
+test('a refinery badge and truck pickup use only the fuel stored there', gameSession, async ({ page, request }) => {
+  const { id, peerSubmit, prepare, url } = await startFactoryGame(page, request);
+  const factory = { x: 2, y: 3 };
+  await page.goto(url);
+  const board = page.getByRole('group', { name: 'battlefield', exact: true });
+  const stock = amount => board.getByRole('button', { name: `player 1 refinery · ${amount} / 4096` });
+  const badge = amount => stock(amount).locator('..').locator('[data-refinery-fuel]');
+  const button = name => page.getByRole('button', { name, exact: true });
+  const red = 'rgb(242, 29, 35)';
+  const yellow = 'rgb(227, 211, 75)';
+  const green = 'rgb(75, 191, 99)';
+  const expectColor = (amount, color) => expect(badge(amount).first().locator('text')).toHaveCSS('fill', color);
+  await expect(badge(256)).toHaveText(['256', '256', '256']);
+  await expectColor(256, yellow);
+  await prepare(1, [{ factory, product: 'TRUCK' }]);
+  await prepare(2, []);
+  await page.reload();
+  await expect(badge(512)).toHaveText(['512', '512', '512']);
+  await board.getByRole('button', { name: /^player 1 factory/ }).tap();
+  await expect(page.getByText('vehicles deploy with empty tanks')).toBeVisible();
+  await button('deploy truck').tap();
+  await board.locator('#building-battlefield-tile-1-3').tap();
+  await expect(button('move')).toBeDisabled();
+  await expect(button('move')).toHaveAttribute('title', 'out of fuel');
+  await expect(button('hold position')).toBeFocused();
+  await button('hold position').tap();
+  const picker = page.getByRole('dialog', { name: 'load fuel drums' });
+  await expect(picker.getByText('refinery · 512 fuel available')).toBeVisible();
+  await picker.getByRole('button', { name: 'proceed without loading' }).tap();
+  await expect(picker).toHaveCount(0);
+  await peerSubmit(3);
+  await button('submit turn').tap();
+
+  // The first refinery delivers 512 of its 640 fuel. Both others keep their stock.
+  await expect(badge(128)).toHaveText('128');
+  await expect(badge(640)).toHaveText(['640', '640']);
+  await expect(board.locator('[data-refinery-fuel]')).toHaveCount(3);
+  await expect(board.getByRole('button', { name: /player 2 refinery ·/ })).toHaveCount(0);
+  await expectColor(128, red);
+  await expectColor(640, yellow);
+
+  const tile = await board.locator('#building-battlefield-tile-1-3').boundingBox();
+  const marker = await badge(128).boundingBox();
+  const leftGap = marker.x - tile.x;
+  const bottomGap = tile.y + tile.height - marker.y - marker.height;
+  expect(leftGap).toBeGreaterThanOrEqual(0);
+  expect(leftGap).toBeLessThan(tile.width * 0.1);
+  expect(bottomGap).toBeGreaterThanOrEqual(0);
+  expect(bottomGap).toBeLessThan(tile.height * 0.1);
+  expect(Math.abs(marker.width - marker.height)).toBeLessThan(tile.width * 0.1);
+
+  const blinking = badge(128).locator('..');
+  await expect(blinking).toHaveCSS('animation-name', 'none');
+  await expect(blinking).toHaveCSS('opacity', '1');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await expect(blinking).toHaveCSS('animation-duration', '2s');
+  await expect(blinking).toHaveCSS('opacity', '0');
+  await stock(128).tap();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const panel = page.getByRole('complementary', { name: 'selection panel' });
+  const hp = panel.getByRole('meter', { name: 'player 1 refinery hp' });
+  await expect(hp).toHaveAttribute('aria-valuenow', '2');
+  await expect(hp).toHaveAttribute('aria-valuemax', '2');
+  const gauge = panel.getByRole('meter', { name: 'player 1 refinery fuel' });
+  await expect(gauge).toHaveAttribute('aria-valuenow', '128');
+  await expect(gauge).toHaveAttribute('aria-valuemax', '4096');
+  await expect(gauge.locator('div')).toHaveCSS('background-color', red);
+  await expect(panel.getByText('low', { exact: true })).toHaveCount(0);
+  await panel.getByRole('button', { name: 'about player 1 refinery fuel' }).tap();
+  const help = page.getByRole('dialog', { name: 'about player 1 refinery' });
+  await expect(help).toContainText('produces 128 fuel');
+  await expect(help).toContainText('one square away, even diagonally');
+  await help.getByRole('button', { name: 'close', exact: true }).tap();
+  await panel.getByRole('button', { name: 'close', exact: true }).tap();
+
+  await board.getByRole('button', { name: /^player 1 truck / }).tap();
+  await expect(button('move')).toBeEnabled();
+  await button('hold position').tap();
+  await expect(picker.getByText('refinery · 128 fuel available')).toBeVisible();
+  await picker.getByRole('checkbox', { name: /128 \/ 1024 fuel/ }).tap();
+  await button('load cargo').tap();
+  await button('submit turn').tap();
+  await expect(button('turn submitted')).toBeVisible();
+  await peerSubmit(4);
+  await expect(badge(768)).toHaveText(['768', '768']);
+  await expect(badge(128)).toHaveText('128');
+  const freightBadge = board.locator('[data-unit-freight]');
+  await expect(freightBadge).toBeVisible();
+  const freight = await freightBadge.boundingBox();
+  const counter = await badge(128).boundingBox();
+  expect(counter.x + counter.width).toBeLessThanOrEqual(freight.x);
+  await expectTruckFuel(page, id, { tank: 512, drum: 128 });
+
+  // Exercise the remaining cutoffs without playing out turns of production.
+  await page.route('**/graphql', async route => {
+    if (!/\bgameEntry\s*\(/.test(route.request().postDataJSON()?.query ?? '')) return route.continue();
+    const response = await route.fetch();
+    const json = await response.json();
+    const { buildings } = json.data.gameEntry.snapshot.scenario;
+    const refineries = buildings.filter(building => building.stock);
+    for (const [index, fuel] of [255, 1024, 1025].entries()) {
+      refineries[index].stock.current = fuel;
+    }
+    await route.fulfill({ response, json });
+  });
+  await page.reload();
+  await expectColor(255, red);
+  await expectColor(1024, yellow);
+  await expectColor(1025, green);
+});
+
+test('a truck deploying onto a refinery loads a drum on its first turn', gameSession, async ({ page, request }) => {
+  const { id, peerSubmit, prepare, url } = await startFactoryGame(page, request);
+  await prepare(1, [{ factory: { x: 2, y: 3 }, product: 'TRUCK' }]);
+  await prepare(2, []);
+  // Let the refinery store more than the new truck needs for its own tank.
+  await prepare(3, []);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(url);
+
+  const board = page.getByRole('group', { name: 'battlefield', exact: true });
+  const button = name => page.getByRole('button', { name, exact: true });
+  await board.getByRole('button', { name: /^player 1 factory/ }).click();
+  const picker = page.getByRole('dialog', { name: 'load fuel drums' });
+  const truck = board.getByRole('button', { name: /^player 1 truck / });
+  const selectDrum = async () => {
+    await button('deploy truck').click();
+    await board.locator('#building-battlefield-tile-1-3').click();
+    await expect(page.getByRole('button', { name: /^hold position/ })).toBeFocused();
+    await page.keyboard.press('h');
+    await expect(picker.getByText('refinery · 640 fuel available')).toBeVisible();
+    await expect(button('load cargo')).toBeDisabled();
+    await picker.getByRole('checkbox', { name: /640 \/ 1024 fuel/ }).click();
+  };
+  await selectDrum();
+  await page.keyboard.press('Escape');
+  await expect(picker).toHaveCount(0);
+  await truck.click();
+  await expect(page.getByRole('heading', { name: 'deploy', exact: true })).toBeVisible();
+  await button('revoke order').click();
+
+  await selectDrum();
+  await button('load cargo').click();
+  const loadOrder = page.getByRole('heading', { name: 'deploy and load fuel drums' });
+  await truck.click();
+  await expect(loadOrder).toBeVisible();
+  await expect(button('revoke order')).toBeVisible();
+  await button('submit turn').click();
+  await expect(button('turn submitted')).toBeVisible();
+  await page.reload();
+  await expect(button('turn submitted')).toBeVisible();
+  await truck.click();
+  await expect(loadOrder).toBeVisible();
+  await expect(button('revoke order')).toHaveCount(0);
+  const { game: submitted } = await graphql(page, `{ game(id: ${id}) {
+    factory { submitted { deployments { destination { x y } loadCrates refineryFuel } } }
+  } }`);
+  expect(submitted.factory.submitted.deployments).toEqual([
+    { destination: { x: 1, y: 3 }, loadCrates: 1, refineryFuel: 640 },
+  ]);
+
+  await peerSubmit(4);
+  // The drum refills the truck before the refinery distributes its new production.
+  await expect(board.locator('[data-unit-freight]')).toBeVisible();
+  await expect(button('player 1 refinery · 128 / 4096')).toBeVisible();
+  await expectTruckFuel(page, id, { tank: 512, drum: 128 });
+});
+
+test('tapping refinery stock chooses the attack move facing before inspecting fuel', gameSession, async ({ page, request }) => {
+  const { id, prepare, url } = await startFactoryGame(page, request);
+  const start = { x: 2, y: 2 };
+  const destination = { x: 1, y: 2 };
+  await prepare(1, [{ factory: { x: 2, y: 3 }, product: 'INFANTRY' }]);
+  await prepare(2, []);
+  const { game } = await graphql(page, `{ game(id: ${id}) { factory { units { id } } } }`);
+  const unitId = game.factory.units[0].id;
+  await prepare(3, [], [{ unitId, destination: start }]);
+  await page.goto(url);
+
+  const board = page.getByRole('group', { name: 'battlefield', exact: true });
+  const button = name => page.getByRole('button', { name, exact: true });
+  await board.getByRole('button', { name: `player 1 infantry ${unitId}` }).tap();
+  await button('attack move').tap();
+  await button('attack move to (1, 2)').tap();
+  await expect(button('face south')).toBeVisible();
+
+  // Hit the counter at (1, 3) with a real touch at its center.
+  const counter = board.locator('g[transform="translate(16 48)"] [data-refinery-fuel]');
+  await expect(counter).toBeVisible();
+  await expect(board.getByRole('button', { name: /^player 1 refinery ·/ })).toHaveCount(0);
+  const box = await counter.boundingBox();
+  const tapCounter = () => page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  await tapCounter();
+  await expect(button('revoke order')).toBeVisible();
+  await tapCounter();
+  await expect(page.getByRole('meter', { name: 'player 1 refinery fuel' })).toBeVisible();
+
+  await button('submit turn').tap();
+  await expect(button('turn submitted')).toBeVisible();
+  const { game: submitted } = await graphql(page, `{ game(id: ${id}) {
+    acceptedUnitOrders { unitId kind direction path { x y } }
+  } }`);
+  expect(submitted.acceptedUnitOrders).toEqual([
+    { unitId, kind: 'ATTACK_MOVE', direction: 'SOUTH', path: [start, destination] },
+  ]);
+});
+
+test('the factory badge tracks the last available unit during planning', gameSession, async ({ page, request }) => {
+  const { prepare, url } = await startFactoryGame(page, request);
+  const infantry = { factory: { x: 2, y: 3 }, product: 'INFANTRY' };
+  await prepare(1, [infantry, infantry]);
+  await page.goto(url);
+
+  const board = page.getByRole('group', { name: 'battlefield', exact: true });
+  const factory = board.getByRole('button', { name: /^player 1 factory/ });
+  const badge = board.locator('[data-factory-ready]');
+  const button = name => page.getByRole('button', { name, exact: true });
+  await expect(factory).toHaveAccessibleName('player 1 factory');
+  await expect(badge).toHaveCount(0);
+  await prepare(2, []);
+  await page.reload();
+  await expect(factory).toHaveAccessibleName('player 1 factory, deployment available');
+  await expect(badge).toHaveCount(1);
+  const tile = await factory.boundingBox();
+  const marker = await badge.boundingBox();
+  const inset = tile.width * 0.08;
+  expect(marker.y - tile.y).toBeGreaterThanOrEqual(0);
+  expect(marker.y - tile.y).toBeLessThan(inset);
+  const rightGap = tile.x + tile.width - marker.x - marker.width;
+  expect(rightGap).toBeGreaterThanOrEqual(0);
+  expect(rightGap).toBeLessThan(inset);
+  await expect(badge.locator('..')).toHaveCSS('animation-name', 'none');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await expect(badge.locator('..')).toHaveCSS('animation-duration', '2s');
+
+  const deploy = async square => {
+    await factory.tap();
+    await button('deploy infantry').first().tap();
+    await board.getByRole('button', { name: square }).tap();
+    await button('hold position').tap();
+  };
+  await deploy(/at \(3, 3\)$/);
+  await expect(badge).toHaveCount(1);
+  await deploy(/at \(2, 4\)$/);
+  await expect(badge).toHaveCount(0);
+  await expect(factory).toHaveAccessibleName('player 1 factory');
+  await factory.tap();
+  await button('revoke infantry deployment').first().tap();
+  await button('done').tap();
+  await expect(badge).toHaveCount(1);
+  await button('submit turn').tap();
+  await expect(button('turn submitted')).toBeVisible();
+  await expect(badge).toHaveCount(0);
+});
+
+test('ready infantry deploy directly into a truck parked beside the factory', gameSession, async ({ page, request }) => {
+  const { id, peerSubmit, prepare, url } = await startFactoryGame(page, request);
   const factory = { x: 2, y: 3 };
   const parking = { x: 3, y: 3 };
   await prepare(1, [{ factory, product: 'TRUCK' }]);
@@ -721,12 +991,40 @@ test('ready infantry deploy directly into a truck parked beside the factory', ga
 
   await page.goto(url);
   const board = page.getByRole('group', { name: 'battlefield', exact: true });
+  // The truck is two squares from the refinery, on the far side of its factory.
+  await expect(board.getByRole('button', { name: 'player 1 refinery · 128 / 4096' })).toBeVisible();
   const button = name => page.getByRole('button', { name, exact: true });
-  await board.getByRole('button', { name: 'player 1 factory' }).tap();
+  const factoryButton = board.getByRole('button', { name: /^player 1 factory/ });
+  const deploy = page.getByRole('region', { name: 'deploy', exact: true });
+  const badge = board.locator('[data-factory-ready]');
+  const truckButton = button(`player 1 truck ${truck.id}`);
+
+  await test.step('revoking a factory pickup frees the infantry for deployment', async () => {
+    await expect(badge).toHaveCount(1);
+    await truckButton.tap();
+    await button('move').tap();
+    await factoryButton.tap();
+    await page.getByRole('checkbox', { name: 'infantry, ready to board' }).tap();
+    await button('load cargo').tap();
+    await expect(badge).toHaveCount(0);
+    await factoryButton.tap();
+    await expect(button('deploy infantry')).toBeDisabled();
+    await expect(deploy).toContainText('loading onto truck');
+    await button('done').tap();
+    await truckButton.tap();
+    await button('revoke order').tap();
+    await expect(badge).toHaveCount(1);
+  });
+
+  await factoryButton.tap();
   await button('deploy infantry').tap();
-  await board.getByRole('button', { name: `player 1 truck ${truck.id}` }).tap();
+  await truckButton.tap();
   const loaded = board.getByRole('button', { name: /truck .*passengers: 1/ });
   await expect(loaded).toBeVisible();
+  await expect(badge).toHaveCount(0);
+  await factoryButton.tap();
+  await expect(deploy).toContainText('truck on east square planned');
+  await button('done').tap();
   await button('submit turn').tap();
   await expect(button('turn submitted')).toBeVisible();
   await page.reload();
@@ -747,9 +1045,11 @@ test('factory supply crates take two turns and deploy beside the factory', gameS
   await page.goto(url);
 
   const battlefield = page.getByRole('group', { name: 'battlefield', exact: true });
-  const factory = battlefield.getByRole('button', { name: 'player 1 factory', exact: true });
+  const factory = battlefield.getByRole('button', { name: /^player 1 factory/ });
+  const badge = battlefield.locator('[data-factory-ready]');
   const dialog = page.getByRole('dialog', { name: 'factory', exact: true });
-  const buy = dialog.getByRole('button', { name: 'buy supply crate for $512' });
+  const buy = dialog.getByRole('button', { name: 'buy supply crate for $64', exact: true });
+  const cash = dialog.getByLabel('available cash');
   const production = dialog.getByRole('region', { name: 'production', exact: true });
   const deploy = dialog.getByRole('button', { name: 'deploy supply crate', exact: true });
   const done = dialog.getByRole('button', { name: 'done', exact: true });
@@ -758,15 +1058,19 @@ test('factory supply crates take two turns and deploy beside the factory', gameS
 
   await factory.tap();
   await buy.tap();
+  await expect(cash).toHaveText('$1,984');
   await buy.tap();
+  await expect(cash).toHaveText('$1,920');
   await expect(production.getByRole('listitem')).toHaveCount(2);
   await done.tap();
   await peerSubmit(1);
   await submit.tap();
   await expect(turn).toHaveText('turn 2');
   await expect(submit).toBeEnabled();
+  await expect(badge).toHaveCount(0);
 
   await factory.tap();
+  await expect(cash).toHaveText('$2,944');
   await expect(production.getByRole('listitem')).toHaveText([
     /supply crate.*1 turn left/, /supply crate.*1 turn left/,
   ]);
@@ -777,6 +1081,8 @@ test('factory supply crates take two turns and deploy beside the factory', gameS
   await expect(turn).toHaveText('turn 3');
   await expect(submit).toBeEnabled();
 
+  await expect(badge).toHaveCount(1);
+  await expect(factory).toHaveAccessibleName('player 1 factory, deployment available');
   const planned = battlefield.locator('[data-freight-unload="supply"]');
   const place = async () => {
     await deploy.first().tap();
@@ -792,6 +1098,7 @@ test('factory supply crates take two turns and deploy beside the factory', gameS
   await page.keyboard.press('Escape');
   await expect(deploy.first()).toBeFocused();
   await place();
+  await expect(badge).toHaveCount(1);
   await factory.tap();
   await expect(deploy).toHaveCount(1);
   await dialog.getByRole('button', { name: 'revoke supply crate deployment' }).tap();
@@ -799,6 +1106,7 @@ test('factory supply crates take two turns and deploy beside the factory', gameS
   await place();
   await submit.tap();
   await expect(page.getByRole('button', { name: 'turn submitted' })).toBeVisible();
+  await expect(badge).toHaveCount(0);
   await page.reload();
   await expect(planned).toHaveCount(1);
   await peerSubmit(3);
@@ -808,8 +1116,16 @@ test('factory supply crates take two turns and deploy beside the factory', gameS
   const { game } = await graphql(page,
     `{ game(id: ${id}) { scenario { supplyCrates { position { x y } stock { current } } } } }`);
   expect(game.scenario.supplyCrates).toEqual([{ position: { x: 3, y: 3 }, stock: { current: 256 } }]);
+  await expect(badge).toHaveCount(1);
   await factory.tap();
   await expect(deploy).toHaveCount(1);
+  await deploy.tap();
+  await battlefield.getByRole('button', { name: /at \(2, 4\)$/ }).tap();
+  await expect(badge).toHaveCount(0);
+  await factory.tap();
+  await dialog.getByRole('button', { name: 'revoke supply crate deployment' }).tap();
+  await done.tap();
+  await expect(badge).toHaveCount(1);
 });
 
 test('canceling surrender and closing help restore focus to their opening controls', gameSession, async ({ page }) => {

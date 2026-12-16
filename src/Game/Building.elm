@@ -111,7 +111,7 @@ resourceKind building =
             Nothing
 
         BuildingKind.Refinery ->
-            Nothing
+            Just ResourceKind.Fuel
 
 
 loadingSource : Building -> Maybe LoadingSource
@@ -123,7 +123,8 @@ loadingSource building =
             , stock = building.stock
             }
     in
-    if isDestroyed building then
+    -- Refinery loading requires an owner check and a known local stock.
+    if isDestroyed building || (building.kind == BuildingKind.Refinery) then
         Nothing
 
     else
@@ -243,13 +244,13 @@ description building =
             "a neutral defensive position for either player. units occupying its square take 75% less damage from direct and indirect fire."
 
         BuildingKind.City ->
-            "the owner earns $512 at the end of each turn the city survives. indirect fire and infantry sabotage can destroy it. infantry who sabotage the city refill their supplies before upkeep."
+            "while this city stands, its owner's units on this square take 25% less damage from direct and indirect fire before the damage cap. each turn it pays its owner $512 and gives each friendly unit here 1 supply before upkeep. resting here costs 3 supplies per turn. indirect fire and infantry sabotage can destroy it. infantry who sabotage the city refill their supplies before upkeep."
 
         BuildingKind.Factory ->
-            "a factory keeps its starting owner and earns cash for them each turn it survives. indirect fire and infantry sabotage can destroy it."
+            "a factory keeps its starting owner and builds units and supply crates. new vehicles deploy empty. at turn end, a friendly refinery one square from the factory, even diagonally, can refuel them on any deployment square. indirect fire and infantry sabotage can destroy the factory."
 
         BuildingKind.Refinery ->
-            "each surviving refinery earns cash and adds 256 fuel to its owner's reserve at turn end. it uses that reserve to refill friendly vehicles on this square or one square away horizontally or vertically. trucks can load fuel drums here, and factory deployments use the same reserve."
+            "friendly trucks can load drums here. at turn end, this refinery produces 128 fuel and refuels friendly vehicles here or one square north, south, east or west. if a friendly factory is one square away, even diagonally, the refinery can refuel its new vehicles on any deployment square. destroying the refinery destroys its stored fuel."
 
 
 stockDescription : ResourceKind -> String

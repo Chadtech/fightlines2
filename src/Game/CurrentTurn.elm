@@ -10,7 +10,7 @@ module Game.CurrentTurn exposing
     , introductionPending
     , mapPhase
     , mapPlanning
-    , playbackResources
+    , playbackFinances
     , pollFailed
     , pollSucceeded
     , replay
@@ -24,6 +24,7 @@ module Game.CurrentTurn exposing
     , subscriptions
     )
 
+import Game.Finances exposing (Finances)
 import Game.OrderPlanning as OrderPlanning
 import Game.Outcome as GameOutcome exposing (GameOutcome)
 import Game.PlaybackPresentation as PlaybackPresentation
@@ -124,13 +125,13 @@ acknowledgeIntroduction model =
         |> setIntroduction IntroductionAcknowledged
 
 
-playbackResources : Model -> Maybe Turn.OpeningResources
-playbackResources model =
+playbackFinances : Model -> Maybe Finances
+playbackFinances model =
     case TurnLifecycle.playback model.phase of
         Just _ ->
             model.resolution
                 |> Maybe.andThen .report
-                |> Maybe.andThen .openingResources
+                |> Maybe.andThen .openingFinances
 
         Nothing ->
             Nothing

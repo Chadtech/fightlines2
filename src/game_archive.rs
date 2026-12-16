@@ -578,7 +578,7 @@ mod tests {
                 RecordedPlayer {
                     player_number: PlayerNumber::Player2,
                     name: "Blue".into(),
-                    controller: Controller::Checkpoint05h,
+                    controller: Controller::Checkpoint05b,
                 },
             ],
             scenario: scenario.clone(),
@@ -684,14 +684,14 @@ mod tests {
                 game["players"],
                 json!([
                     { "name": "Red", "playerNumber": "PLAYER1", "controller": "HUMAN" },
-                    { "name": "Blue", "playerNumber": "PLAYER2", "controller": "AI_CHECKPOINT_05H" },
+                    { "name": "Blue", "playerNumber": "PLAYER2", "controller": "AI_CHECKPOINT_05B" },
                 ])
             );
             assert_eq!(
                 result["data"]["loggedTurn"]["players"],
                 json!([
                     { "name": "Red", "playerNumber": "PLAYER1", "isAi": false, "controller": "HUMAN" },
-                    { "name": "Blue", "playerNumber": "PLAYER2", "isAi": true, "controller": "AI_CHECKPOINT_05H" },
+                    { "name": "Blue", "playerNumber": "PLAYER2", "isAi": true, "controller": "AI_CHECKPOINT_05B" },
                 ])
             );
             assert!(!game["startedAt"].as_str().fixture()?.is_empty());

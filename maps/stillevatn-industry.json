@@ -1,5 +1,5 @@
 {
-  "description": "a road loops around a glacial lake, under pines on one side and open to the shore on the other. towns, factories, and refineries line the ring. staggered supply depots give convoys a reason to take either shore.",
+  "description": "a road loops around a glacial lake. each army starts between two factories, with most towns nearby and one outlying town on each shore. staggered supply depots give convoys a reason to take either route.",
   "releaseStatus": "Draft",
   "matchMaking": false,
   "width": 29,
@@ -2105,22 +2105,6 @@
     },
     {
       "position": {
-        "x": 3,
-        "y": 3
-      },
-      "kind": "Factory",
-      "owner": "Player1"
-    },
-    {
-      "position": {
-        "x": 5,
-        "y": 3
-      },
-      "kind": "Refinery",
-      "owner": "Player1"
-    },
-    {
-      "position": {
         "x": 16,
         "y": 3
       },
@@ -2128,19 +2112,11 @@
     },
     {
       "position": {
-        "x": 23,
-        "y": 3
+        "x": 5,
+        "y": 5
       },
-      "kind": "Refinery",
-      "owner": "Player2"
-    },
-    {
-      "position": {
-        "x": 25,
-        "y": 3
-      },
-      "kind": "Factory",
-      "owner": "Player2"
+      "kind": "City",
+      "owner": "Player1"
     },
     {
       "position": {
@@ -2160,7 +2136,23 @@
     },
     {
       "position": {
+        "x": 23,
+        "y": 5
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
         "x": 1,
+        "y": 6
+      },
+      "kind": "Refinery",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 2,
         "y": 6
       },
       "kind": "City",
@@ -2176,6 +2168,182 @@
     },
     {
       "position": {
+        "x": 27,
+        "y": 6
+      },
+      "kind": "Refinery",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 7
+      },
+      "kind": "Factory",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 5,
+        "y": 7
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 7
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 27,
+        "y": 7
+      },
+      "kind": "Factory",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 8
+      },
+      "kind": "Refinery",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 4,
+        "y": 8
+      },
+      "kind": "Refinery",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 27,
+        "y": 8
+      },
+      "kind": "Refinery",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 2,
+        "y": 9
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 24,
+        "y": 9
+      },
+      "kind": "Refinery",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 26,
+        "y": 9
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 2,
+        "y": 11
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 4,
+        "y": 11
+      },
+      "kind": "Refinery",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 26,
+        "y": 11
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 12
+      },
+      "kind": "Refinery",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 24,
+        "y": 12
+      },
+      "kind": "Refinery",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 27,
+        "y": 12
+      },
+      "kind": "Refinery",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 13
+      },
+      "kind": "Factory",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 5,
+        "y": 13
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 13
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 27,
+        "y": 13
+      },
+      "kind": "Factory",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 14
+      },
+      "kind": "Refinery",
+      "owner": "Player1"
+    },
+    {
+      "position": {
         "x": 2,
         "y": 14
       },
@@ -2184,11 +2352,27 @@
     },
     {
       "position": {
-        "x": 27,
+        "x": 26,
         "y": 14
       },
       "kind": "City",
       "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 27,
+        "y": 14
+      },
+      "kind": "Refinery",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 5,
+        "y": 15
+      },
+      "kind": "City",
+      "owner": "Player1"
     },
     {
       "position": {
@@ -2208,19 +2392,11 @@
     },
     {
       "position": {
-        "x": 3,
-        "y": 17
+        "x": 23,
+        "y": 15
       },
-      "kind": "Factory",
-      "owner": "Player1"
-    },
-    {
-      "position": {
-        "x": 5,
-        "y": 17
-      },
-      "kind": "Refinery",
-      "owner": "Player1"
+      "kind": "City",
+      "owner": "Player2"
     },
     {
       "position": {
@@ -2228,22 +2404,6 @@
         "y": 17
       },
       "kind": "Supply"
-    },
-    {
-      "position": {
-        "x": 23,
-        "y": 17
-      },
-      "kind": "Refinery",
-      "owner": "Player2"
-    },
-    {
-      "position": {
-        "x": 25,
-        "y": 17
-      },
-      "kind": "Factory",
-      "owner": "Player2"
     },
     {
       "position": {

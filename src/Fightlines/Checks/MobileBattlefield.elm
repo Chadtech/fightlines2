@@ -11,8 +11,10 @@ import Api.Enum.ResourceKind as ResourceKind
 import Api.Enum.SpriteFacing as SpriteFacing
 import Api.Enum.UnitKind as Kind
 import Api.Scalar exposing (MapId(..))
+import Audio
 import Browser
 import Browser.Dom
+import Effect as E exposing (Eff)
 import Error
 import Fightlines.GameChat as GameChat
 import Fightlines.GameOrigin as GameOrigin
@@ -38,7 +40,6 @@ import Game.Factory as Factory
 import Game.Factory.Plan as Plan
 import Game.Factory.QueuedUnit exposing (QueuedUnit)
 import Game.Finances exposing (Finances)
-import Game.FuelReserve exposing (FuelReserve)
 import Game.Inactivity as Inactivity
 import Game.Map as Map
 import Game.Matchup as Matchup
@@ -59,10 +60,13 @@ import Game.UnitId as UnitId exposing (UnitId)
 import Game.UnitOrder as UnitOrder
 import Game.View.Battlefield as Battlefield
 import Game.View.Chat as ChatView
+import Game.View.RotationChoices as RotationChoices
 import Game.View.TurnControls as TurnControls
 import LobbyId exposing (LobbyId)
 import LocalStorage
 import OperatingSystem
+import Point exposing (Point)
+import Ports.Js.To as ToJs
 import Random
 import SessionId
 import Shared
@@ -157,14 +161,13 @@ checks lobbyId friendlyId enemyId shared =
                     { balance = Purse.fromDollars (Dollars.fromInt 0)
                     , estimatedIncome = Nothing
                     }
-                , fuelReserve = { balance = 0, incomePerTurn = Nothing }
                 , factory =
                     { stock =
                         { buildTurns = 2
                         , productionSlots = 4
                         , catalog = []
                         , units = []
-                        , cratePrice = Dollars.fromInt 512
+                        , cratePrice = Dollars.fromInt 64
                         , crateStock = []
                         }
                     , submitted = Plan.empty
@@ -323,13 +326,16 @@ checks lobbyId friendlyId enemyId shared =
                 before =
                     observeInactivity Nothing model
 
-                after : GamePage.Model
-                after =
-                    step holdPositionPick before
+                ( after, effect ) =
+                    GamePage.superUpdate
+                        lobbyId
+                        holdPositionPick
+                        before
             in
             (after.currentTurn == before.currentTurn)
                 && (after.planningReports == before.planningReports)
                 && (after.session == before.session)
+                && List.isEmpty (playedSounds effect)
 
         matchingOrderPickRenewsActivity : Bool
         matchingOrderPickRenewsActivity =
@@ -397,6 +403,62 @@ checks lobbyId friendlyId enemyId shared =
             , shots = []
             , durationMs = 180
             }
+
+        combatEnterConfirmsOnce : Bool
+        combatEnterConfirmsOnce =
+            let
+                landing : TurnPlayback.Frame
+                landing =
+                    { playbackFrame
+                        | indirectImpacts =
+                            [ { destination = { x = 1, y = 1 }
+                              , attacker = Nothing
+                              , target = Nothing
+                              , building = Nothing
+                              }
+                            ]
+                    }
+
+                phase : TurnLifecycle.Phase
+                phase =
+                    TurnLifecycle.startTurn
+                        Nothing
+                        [ playbackFrame, landing ]
+
+                playback :
+                    PlaybackPresentation.Msg
+                    -> GamePage.Msg
+                playback msg =
+                    CurrentTurn.GotPlaybackPresentationMsg msg
+                        |> GamePage.CurrentTurnMsg
+
+                advance :
+                    Float
+                    -> GamePage.Model
+                    -> GamePage.Model
+                advance milliseconds =
+                    PlaybackPresentation.FrameElapsed
+                        milliseconds
+                        |> playback
+                        |> step
+
+                held : GamePage.Model
+                held =
+                    { ready
+                        | currentTurn =
+                            CurrentTurn.setPhase
+                                phase
+                                ready.currentTurn
+                    }
+                        |> advance (toFloat landing.durationMs)
+                        -- Finish the landing spotlight.
+                        |> advance 500
+                        |> step GamePage.CombatEnterPressed
+            in
+            confirmsOnce
+                lobbyId
+                (playback PlaybackPresentation.CombatEnterReleased)
+                held
 
         mobileCamera : TurnLifecycle.PlaybackCamera
         mobileCamera =
@@ -525,7 +587,7 @@ checks lobbyId friendlyId enemyId shared =
             Int
             -> List Coordinate
             -> Maybe PlannedOrder.SupplyHandling
-        refineryPickup balance visibleTiles =
+        refineryPickup stock visibleTiles =
             let
                 truck : Unit
                 truck =
@@ -540,15 +602,21 @@ checks lobbyId friendlyId enemyId shared =
                     { position = position
                     , kind = BuildingKind.Refinery
                     , owner = Just PlayerNumber.Player1
-                    , hp = { current = 3, maximum = 3 }
-                    , stock = Nothing
+                    , hp = { current = 2, maximum = 2 }
+                    , stock = Just { current = stock, maximum = 100 }
+                    }
+
+                otherRefinery : Building
+                otherRefinery =
+                    { refinery
+                        | position = { x = 1, y = 0 }
+                        , stock = Just { current = 100, maximum = 100 }
                     }
 
                 after : GamePage.Model
                 after =
                     { ready
-                        | buildings = [ refinery ]
-                        , fuelReserve = { balance = balance, incomePerTurn = Just 10 }
+                        | buildings = [ otherRefinery, refinery ]
                         , visibleTiles = visibleTiles
                         , supplyCrates =
                             [ { position = position
@@ -764,34 +832,22 @@ checks lobbyId friendlyId enemyId shared =
         advancedWithReports =
             step (GamePage.PollResponseReceived (Ok resolvedFlags.snapshot)) distinctFailure
 
-        playbackKeepsOpeningResources : Bool
-        playbackKeepsOpeningResources =
+        playbackKeepsOpeningFinances : Bool
+        playbackKeepsOpeningFinances =
             let
                 { snapshot } =
                     resolvedFlags
 
-                opening : Turn.OpeningResources
+                opening : Finances
                 opening =
-                    { finances =
-                        { balance = Purse.fromDollars (Dollars.fromInt 3072)
-                        , estimatedIncome = Just (Dollars.fromInt 1536)
-                        }
-                    , fuelReserve =
-                        { balance = 1024
-                        , incomePerTurn = Just 512
-                        }
+                    { balance = Purse.fromDollars (Dollars.fromInt 3072)
+                    , estimatedIncome = Just (Dollars.fromInt 1536)
                     }
 
                 settledFinances : Finances
                 settledFinances =
                     { balance = Purse.fromDollars (Dollars.fromInt 4096)
                     , estimatedIncome = Just (Dollars.fromInt 1024)
-                    }
-
-                settledReserve : FuelReserve
-                settledReserve =
-                    { balance = 0
-                    , incomePerTurn = Just 0
                     }
 
                 turn : Turn.Snapshot
@@ -809,7 +865,7 @@ checks lobbyId friendlyId enemyId shared =
                             , damageInflicted = 0
                             , suppliesConsumed = 0
                             , incomeEarned = Just (Dollars.fromInt 1024)
-                            , openingResources = Just opening
+                            , openingFinances = Just opening
                             }
                     }
 
@@ -821,7 +877,6 @@ checks lobbyId friendlyId enemyId shared =
                                 | turn =
                                     { turn | resolution = Just resolution }
                                 , finances = settledFinances
-                                , fuelReserve = settledReserve
                                 , playbackFrames = [ playbackFrame, playbackFrame ]
                             }
                     }
@@ -868,19 +923,18 @@ checks lobbyId friendlyId enemyId shared =
 
                 keepsSettled : GamePage.Model -> Bool
                 keepsSettled model =
-                    (model.finances == settledFinances)
-                        && (model.fuelReserve == settledReserve)
+                    model.finances == settledFinances
 
                 duringPlayback : GamePage.Model -> Bool
                 duringPlayback model =
                     keepsSettled model
-                        && (CurrentTurn.playbackResources model.currentTurn == Just opening)
+                        && (CurrentTurn.playbackFinances model.currentTurn == Just opening)
 
                 onIntroduction : GamePage.Model -> Bool
                 onIntroduction model =
                     keepsSettled model
                         && CurrentTurn.introductionPending model.currentTurn
-                        && (CurrentTurn.playbackResources model.currentTurn == Nothing)
+                        && (CurrentTurn.playbackFinances model.currentTurn == Nothing)
             in
             duringPlayback polledAgain
                 && onIntroduction refreshed
@@ -959,11 +1013,18 @@ checks lobbyId friendlyId enemyId shared =
                     False
     in
     List.concat
-        [ factoryPurchaseChecks step ready
+        [ factoryPurchaseChecks lobbyId ready
         , factoryRevocationChecks step savedThenClosed
         , factoryDeploymentChecks step ready
+        , planningAudioChecks
+            lobbyId
+            friendlyId
+            enemyId
+            measuredWithoutSelection
+        , expect "only the first Enter release confirms the combat encounter"
+            combatEnterConfirmsOnce
         , factorySubmissionResponseChecks step savedThenClosed resolvedFlags
-        , expect "the refinery picker confirms both a visible ground crate and a reserve drum"
+        , expect "the refinery picker confirms both a visible ground crate and a drum"
             (refineryPickup 20 [ { x = 0, y = 0 } ]
                 == Just
                     (PlannedOrder.PickingUpGroundFreight
@@ -973,7 +1034,7 @@ checks lobbyId friendlyId enemyId shared =
             )
         , expect "a remembered crate cannot join a refinery load"
             (refineryPickup 20 [] == Just (PlannedOrder.Loading fullDrum))
-        , expect "a partially filled drum reserves exactly the available fuel"
+        , expect "a partial drum takes only the selected refinery’s fuel"
             (refineryPickup 6 []
                 == Just
                     (PlannedOrder.Loading
@@ -984,7 +1045,7 @@ checks lobbyId friendlyId enemyId shared =
                         )
                     )
             )
-        , expect "a truck can still collect visible freight when the reserve is empty"
+        , expect "an empty refinery offers ground freight even when another refinery has fuel"
             (refineryPickup 0 [ { x = 0, y = 0 } ]
                 == Just (PlannedOrder.PickingUpGroundFreight ResourceKind.Supply Nothing)
             )
@@ -999,8 +1060,10 @@ checks lobbyId friendlyId enemyId shared =
             (ignoresDelayedOrderPick
                 (step (GamePage.OrderMenuMsg OrderMenu.CancelClicked) selected)
             )
-        , expect "an order pick from the active menu renews activity"
-            matchingOrderPickRenewsActivity
+        , expect "an order pick from the active menu renews activity and confirms once"
+            (matchingOrderPickRenewsActivity
+                && confirmsOnce lobbyId holdPositionPick selected
+            )
         , expect "an order pick from the active menu reports a missing unit"
             (List.map .violation missingSelectedUnit.planningReports.pending
                 == [ OrderPlanning.PlanningUnitNotFound friendlyId ]
@@ -1116,8 +1179,8 @@ checks lobbyId friendlyId enemyId shared =
             )
         , expect "resignation needs no new playback frames"
             ((resigned.currentTurn.outcome /= Nothing) && List.isEmpty resigned.shared.errors.errors)
-        , expect "only playback uses opening balances and forecasts after polling or refreshing"
-            playbackKeepsOpeningResources
+        , expect "only playback uses the opening cash balance and forecast after polling or refreshing"
+            playbackKeepsOpeningFinances
         , expect "mobile surrender confirms and cancels back to the menu without changing the turn"
             ((Maybe.map Dialog.htmlId (GamePage.dialog surrenderRequested) == Just GameMenu.resignationDialogHtmlId)
                 && (surrenderRequested.currentTurn == ready.currentTurn)
@@ -1138,6 +1201,247 @@ checks lobbyId friendlyId enemyId shared =
         , expect "close deselects the unit" (TurnLifecycle.selection closed.currentTurn.phase == Nothing)
         , expect "enemy selection opens details" (enemy.mobileTab == MobileBattlefield.Details)
         , expect "selecting a friendly unit again resets to orders" (nextFriendly.mobileTab == MobileBattlefield.Orders)
+        ]
+
+
+playedSounds : Eff msg -> List Audio.Audio
+playedSounds effect =
+    case effect of
+        E.Batch effects ->
+            List.concatMap playedSounds effects
+
+        E.ToJsMsg (ToJs.Audio (Audio.Play sound)) ->
+            [ sound ]
+
+        _ ->
+            []
+
+
+confirmsOnce : LobbyId -> GamePage.Msg -> GamePage.Model -> Bool
+confirmsOnce lobbyId msg before =
+    let
+        ( after, accepted ) =
+            GamePage.superUpdate lobbyId msg before
+
+        ( repeated, ignored ) =
+            GamePage.superUpdate lobbyId msg after
+    in
+    (before.currentTurn.phase /= after.currentTurn.phase)
+        && (playedSounds accepted == [ Audio.Confirm ])
+        && (repeated.currentTurn.phase == after.currentTurn.phase)
+        && List.isEmpty (playedSounds ignored)
+
+
+planningAudioChecks :
+    LobbyId
+    -> UnitId
+    -> UnitId
+    -> GamePage.Model
+    -> List String
+planningAudioChecks lobbyId id passengerId ready =
+    let
+        step : GamePage.Msg -> GamePage.Model -> GamePage.Model
+        step msg model =
+            GamePage.superUpdate lobbyId msg model |> Tuple.first
+
+        sounds : GamePage.Msg -> GamePage.Model -> List Audio.Audio
+        sounds msg model =
+            GamePage.superUpdate lobbyId msg model
+                |> Tuple.second
+                |> playedSounds
+
+        select : GamePage.Msg
+        select =
+            GamePage.BattlefieldMsg (Battlefield.ClickedUnit id { detail = 1 })
+
+        click : Coordinate -> GamePage.Msg
+        click position =
+            GamePage.BattlefieldMsg (Battlefield.ClickedTile position { detail = 1 })
+
+        order : UnitOrder.Order -> GamePage.Model -> GamePage.Model
+        order choice model =
+            model
+                |> step select
+                |> step (GamePage.OrderMenuMsg (OrderMenu.OrderPicked id choice))
+
+        nearby : Coordinate
+        nearby =
+            { x = 1, y = 0 }
+
+        distant : Coordinate
+        distant =
+            { x = 3, y = 3 }
+
+        moving : GamePage.Model
+        moving =
+            order UnitOrder.Move ready
+
+        rejected : GamePage.Model
+        rejected =
+            step (click distant) moving
+
+        touch : BattlefieldNavigation.TouchInput -> GamePage.Msg
+        touch input =
+            Battlefield.TouchInputReceived input
+                |> GamePage.BattlefieldMsg
+
+        -- Touch positions are relative to the center of the 4×4 board.
+        distantPoint : Point
+        distantPoint =
+            { x = 120, y = 120 }
+
+        startDrag : GamePage.Msg
+        startDrag =
+            BattlefieldNavigation.TouchStarted
+                [ { x = -120, y = -120 } ]
+                |> touch
+
+        trace : GamePage.Msg
+        trace =
+            BattlefieldNavigation.TouchMoved [ distantPoint ]
+                |> touch
+
+        release : Point -> GamePage.Msg
+        release point =
+            touch
+                (BattlefieldNavigation.TouchEnded
+                    { remaining = []
+                    , released = [ point ]
+                    }
+                )
+
+        dragging : GamePage.Model
+        dragging =
+            step startDrag
+                { moving
+                    | battlefieldViewport = ready.battlefieldViewport
+                }
+
+        traced : GamePage.Model
+        traced =
+            step trace dragging
+
+        released : GamePage.Model
+        released =
+            step (release distantPoint) traced
+
+        ( tapped, tapEffect ) =
+            released
+                |> step
+                    (BattlefieldNavigation.TouchStarted [ distantPoint ]
+                        |> touch
+                    )
+                |> GamePage.superUpdate lobbyId (release distantPoint)
+
+        expectBuzz : String -> GamePage.Model -> List String
+        expectBuzz action model =
+            expect ("unavailable " ++ action ++ " plays only the buzz")
+                (sounds (click distant) model == [ Audio.Invalid ])
+
+        attackPreview : GamePage.Model
+        attackPreview =
+            order UnitOrder.AttackMove ready
+                |> step
+                    (GamePage.PathDirectionKeyPressed Direction.East)
+
+        facing : GamePage.Model
+        facing =
+            order UnitOrder.AttackMove ready |> step (click nearby)
+
+        face : Direction.Direction -> GamePage.Msg
+        face direction =
+            RotationChoices.ClickedDirection direction
+                |> Battlefield.RotationChoicesMsg
+                |> GamePage.BattlefieldMsg
+
+        mover : Unit
+        mover =
+            unit id PlayerNumber.Player1 0
+
+        targeting : GamePage.Model
+        targeting =
+            ready
+                |> GamePage.setUnits [ Unit.setKind Kind.FieldGun mover ]
+                |> order UnitOrder.IndirectFire
+
+        unloading : GamePage.Model
+        unloading =
+            ready
+                |> GamePage.setUnits
+                    [ { mover | kind = Kind.Truck, cargoCapacity = 2 }
+                    , unit passengerId PlayerNumber.Player1 1
+                        |> Unit.setLocation (Location.Aboard id)
+                    ]
+                |> order UnitOrder.HoldPosition
+                |> step (GamePage.UnloadUnitToggled passengerId True)
+                |> step GamePage.UnloadChoicesConfirmed
+
+        deploying : GamePage.Model
+        deploying =
+            { ready
+                | currentTurn =
+                    CurrentTurn.setPhase
+                        (TurnLifecycle.beginPlanning
+                            (OrderPlanning.ChoosingCrateDeployment
+                                { factory = { x = 1, y = 1 }
+                                , squares = [ nearby ]
+                                , orders = []
+                                }
+                            )
+                        )
+                        ready.currentTurn
+            }
+
+        enterOnExit : GamePage.Msg
+        enterOnExit =
+            Battlefield.PressedEnterOnTile nearby
+                |> GamePage.BattlefieldMsg
+    in
+    List.concat
+        [ expectBuzz "move" moving
+        , expectBuzz "move retry" rejected
+        , expect "tracing an unavailable tile stays silent until release"
+            (List.isEmpty (sounds trace dragging)
+                && (sounds (release distantPoint) traced == [ Audio.Invalid ])
+                && (released.currentTurn == rejected.currentTurn)
+                && List.isEmpty (sounds (click distant) released)
+            )
+        , expect "a valid drag retry plays the same cue as a tap"
+            (sounds
+                (release { x = -40, y = -120 })
+                (step startDrag released)
+                == [ Audio.Affirm ]
+            )
+        , expect "canceling a drag or releasing off the board stays silent"
+            (List.isEmpty (sounds (touch BattlefieldNavigation.TouchCancelled) traced)
+                && List.isEmpty (sounds (release { x = -300, y = 0 }) traced)
+            )
+        , expect "a tap after a rejected drag leaves the sound to the click"
+            (List.isEmpty (playedSounds tapEffect)
+                && (sounds (click distant) tapped == [ Audio.Invalid ])
+            )
+        , expectBuzz "attack move" (order UnitOrder.AttackMove ready)
+        , expectBuzz "indirect target" targeting
+        , expectBuzz "passenger exit" unloading
+        , expectBuzz "factory placement" deploying
+        , expect "click and Enter each play only the deployment sound on placement"
+            ((sounds (click nearby) deploying == [ Audio.FactoryDeploy ])
+                && (sounds enterOnExit deploying == [ Audio.FactoryDeploy ])
+            )
+        , expect "a rejected move does not affect hover, deselection or the next legal pick"
+            (List.isEmpty (sounds (GamePage.BattlefieldMsg (Battlefield.MouseOverTile distant)) rejected)
+                && (sounds select rejected == [ Audio.Affirm ])
+                && (sounds (click nearby) rejected == [ Audio.Affirm ])
+            )
+        , expect "only accepted attack facing plays confirm"
+            ((sounds (face Direction.West) facing == [ Audio.Invalid ])
+                && (sounds (GamePage.DirectionKeyPressed Direction.West) facing == [ Audio.Invalid ])
+                && (sounds (face Direction.East) facing == [ Audio.Confirm ])
+            )
+        , expect "only the first Enter confirms the attack move path before facing"
+            (confirmsOnce lobbyId GamePage.PathEnterPressed attackPreview)
+        , expect "a late path confirmation during targeting stays silent"
+            (List.isEmpty (sounds GamePage.PathEnterPressed targeting))
         ]
 
 
@@ -1270,11 +1574,8 @@ waitingPlan model =
             Nothing
 
 
-factoryPurchaseChecks :
-    (GamePage.Msg -> GamePage.Model -> GamePage.Model)
-    -> GamePage.Model
-    -> List String
-factoryPurchaseChecks step model =
+factoryPurchaseChecks : LobbyId -> GamePage.Model -> List String
+factoryPurchaseChecks lobbyId model =
     let
         factory : Coordinate
         factory =
@@ -1293,9 +1594,13 @@ factoryPurchaseChecks step model =
         stock =
             model.factory
 
-        buy : Plan.Product -> GamePage.Model -> GamePage.Model
+        buy :
+            Plan.Product
+            -> GamePage.Model
+            -> ( GamePage.Model, Eff GamePage.Msg )
         buy product =
-            step (GamePage.FactoryMsg (FactoryDialog.BuyClicked product))
+            GamePage.superUpdate lobbyId
+                (GamePage.FactoryMsg (FactoryDialog.BuyClicked product))
 
         infantry : Plan.Product
         infantry =
@@ -1325,8 +1630,7 @@ factoryPurchaseChecks step model =
                             ]
                     }
 
-                full : GamePage.Model
-                full =
+                ( opened, _ ) =
                     { model
                         | buildings = [ building ]
                         , factory = queue
@@ -1335,26 +1639,38 @@ factoryPurchaseChecks step model =
                             , estimatedIncome = Nothing
                             }
                     }
-                        |> step
+                        |> GamePage.superUpdate lobbyId
                             (GamePage.BattlefieldMsg
                                 (Battlefield.ClickedDepot factory { detail = 1 })
                             )
-                        |> buy infantry
-                        |> buy infantry
-                        |> buy Plan.SupplyCrate
 
-                reordered : GamePage.Model
-                reordered =
+                ( filled, infantryEffect ) =
+                    buy infantry opened
+
+                ( afterRejection, rejectedEffect ) =
+                    buy infantry filled
+
+                ( full, crateEffect ) =
+                    buy Plan.SupplyCrate afterRejection
+
+                ( revoked, _ ) =
                     full
-                        |> step
+                        |> GamePage.superUpdate lobbyId
                             (GamePage.FactoryMsg
                                 (FactoryDialog.RevokePurchaseClicked 0)
                             )
-                        |> buy infantry
+
+                ( reordered, _ ) =
+                    buy infantry revoked
             in
             List.concat
                 [ expect "only unfinished units and draft units use the server's slots"
                     (purchases full == [ infantry, Plan.SupplyCrate ])
+                , expect "only accepted unit and crate purchases play the register once"
+                    ((playedSounds infantryEffect == [ Audio.FactoryPurchase ])
+                        && List.isEmpty (playedSounds rejectedEffect)
+                        && (playedSounds crateEffect == [ Audio.FactoryPurchase ])
+                    )
                 , expect "revoking a unit frees a slot immediately"
                     (purchases reordered == [ Plan.SupplyCrate, infantry ])
                 ]
@@ -1385,8 +1701,7 @@ factoryRevocationChecks step model =
                     Plan.addDeployment
                         { unitId = factoryUnitId
                         , destination = { x = 2, y = 1 }
-                        , path = [ { x = 2, y = 1 }, { x = 2, y = 0 } ]
-                        , attackDirection = Nothing
+                        , order = Plan.Move [ { x = 2, y = 1 }, { x = 2, y = 0 } ]
                         }
                         Plan.empty
 
@@ -1394,7 +1709,7 @@ factoryRevocationChecks step model =
                 queue =
                     { buildTurns = 2
                     , productionSlots = 4
-                    , cratePrice = Dollars.fromInt 512
+                    , cratePrice = Dollars.fromInt 64
                     , crateStock = []
                     , catalog = []
                     , units =
@@ -1562,6 +1877,19 @@ factoryDeploymentChecks step model =
                                 |> confirmRoute
                                 |> step (GamePage.DirectionKeyPressed Direction.East)
 
+                        clickDeployment : GamePage.Model -> GamePage.Model
+                        clickDeployment =
+                            step
+                                (GamePage.BattlefieldMsg
+                                    (Battlefield.ClickedUnit id { detail = 1 })
+                                )
+
+                        attackedInPlace : GamePage.Model
+                        attackedInPlace =
+                            pickOrder UnitOrder.AttackMove
+                                |> clickDeployment
+                                |> step (GamePage.DirectionKeyPressed Direction.South)
+
                         savedOnBoard :
                             List Coordinate
                             -> GamePage.Model
@@ -1579,7 +1907,7 @@ factoryDeploymentChecks step model =
                             in
                             (GamePage.dialog state == Nothing)
                                 && (TurnLifecycle.selection phase == Nothing)
-                                && (Maybe.map .path deployment == Just route)
+                                && (Maybe.map Plan.path deployment == Just route)
 
                         reopened : GamePage.Model
                         reopened =
@@ -1595,11 +1923,7 @@ factoryDeploymentChecks step model =
 
                         canceled : GamePage.Model
                         canceled =
-                            step
-                                (GamePage.BattlefieldMsg
-                                    (Battlefield.ClickedUnit id { detail = 1 })
-                                )
-                                retracted
+                            clickDeployment retracted
                     in
                     List.concat
                         [ expect "holding a new unit leaves the factory closed"
@@ -1608,6 +1932,14 @@ factoryDeploymentChecks step model =
                             (savedOnBoard [ exit, destination ] moved)
                         , expect "completing a new unit's attack move leaves the factory closed"
                             (savedOnBoard [ exit, destination ] attacked)
+                        , expect "tapping a new attacker chooses its exit and allows facing back toward the factory"
+                            (savedOnBoard [ exit ] attackedInPlace
+                                && (TurnLifecycle.draftFactoryPlan attackedInPlace.currentTurn.phase
+                                        |> Plan.deploymentFor id
+                                        |> Maybe.andThen Plan.attackDirection
+                                        |> (==) (Just Direction.South)
+                                   )
+                            )
                         , expect "clicking the factory again opens the dialog with the saved deployment"
                             ((Maybe.map Dialog.htmlId (GamePage.dialog reopened) == Just "factory-dialog")
                                 && (TurnLifecycle.draftFactoryPlan reopened.currentTurn.phase

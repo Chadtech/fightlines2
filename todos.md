@@ -3,42 +3,15 @@
 ## doing now
 
 ## Bugs
-- Its confusing to see how much cash I have, maybe the income per turn should not be so visible
-- Units moved out of factories are not darkened as if they moved
-- still cannot pick up a unit that has come out of a factory
-- Supply crates are disappearing when I produce them, they never show up in production or deploy
 
 
 ## Immediately
-- Ambushes should stop units
-- Can I not load two drums from a refinery?
-- American trucks are animated in combat theater
-- Hitting a building does not reveal the attacker
-- Disable ambush on unload
-- City defense buff
-- City supply +1 for friendly units in them
-- Cut income from cities by half
-- Remove refinery and factory income
-- Dramatically cut supply crate cost
-- Refactor fuel to be a per refinery value and not a player field
-- Make digging in free or very cheap
 
-- Invalid click noise (such as clicking a tile you cannot move to)
-- Check how ambushes work on units coming out of a factory into an ambush area
-- Game start is slow with no units, maybe maps should start with some units?
-- What happens if I make a field gun do an ambush, and then I make a truck drive onto it? Does it go into the truck or does it stay there and ambush?
-- After deploying a unit from a factory it should just finish and not re-open the factory dialog
-- City backdrop
-- Refinery backdrop
-- Factory build sounds
-- Factory indicator
-- Review decision to have separate `checks` modules.
 
+## Soon
 - Frontend AI engine
 - Tutorial missions
 - Key commands section in settings
-
-## Soon
 - Style cities and city backdrops by army style
 - (i) icon for factory dialog
 - Highlighting factories to indicate they should be interacted with

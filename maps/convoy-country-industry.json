@@ -1,5 +1,5 @@
 {
-  "description": "a desert highway passes two roadside towns and a fuel stop at the crossroads. the woods and hills offer cover and gun positions. side roads reach small towns in the woods, with supply caches deeper in the trees.",
+  "description": "a desert highway passes roadside towns and a fuel stop at the crossroads. two refineries supply each factory. side roads lead to towns and supply caches in the woods.",
   "releaseStatus": "Draft",
   "matchMaking": false,
   "width": 27,
@@ -2608,11 +2608,19 @@
     },
     {
       "position": {
-        "x": 2,
+        "x": 8,
+        "y": 6
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 23,
         "y": 7
       },
       "kind": "Refinery",
-      "owner": "Player1"
+      "owner": "Player2"
     },
     {
       "position": {
@@ -2640,10 +2648,42 @@
     },
     {
       "position": {
+        "x": 18,
+        "y": 8
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 24,
+        "y": 8
+      },
+      "kind": "Refinery",
+      "owner": "Player2"
+    },
+    {
+      "position": {
         "x": 13,
         "y": 9
       },
       "kind": "Fuel"
+    },
+    {
+      "position": {
+        "x": 2,
+        "y": 10
+      },
+      "kind": "Refinery",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 8,
+        "y": 10
+      },
+      "kind": "City",
+      "owner": "Player1"
     },
     {
       "position": {
@@ -2671,10 +2711,18 @@
     },
     {
       "position": {
-        "x": 24,
+        "x": 3,
         "y": 11
       },
       "kind": "Refinery",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 18,
+        "y": 12
+      },
+      "kind": "City",
       "owner": "Player2"
     },
     {

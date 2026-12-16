@@ -15,7 +15,6 @@ import Css
 import Fightlines.View.Matchup as Matchup
 import Game.Dollars as Dollars exposing (Dollars)
 import Game.Finances as Finances
-import Game.FuelReserve as FuelReserve
 import Game.Matchup
     exposing
         ( Matchup
@@ -57,21 +56,6 @@ type alias Panel =
     , mobile : Bool
     , matchup : Matchup
     , finances : Maybe Finances.Status
-    , fuelReserve : Maybe FuelReserve.Status
-    }
-
-
-type alias Resources =
-    { cash : Maybe Resource
-    , fuel : Maybe Resource
-    }
-
-
-type alias Resource =
-    { label : String
-    , balance : String
-    , estimate : String
-    , color : Css.Style
     }
 
 
@@ -188,19 +172,13 @@ panel config =
                 ]
                 [ logo, turnStatus ]
 
-        resources : Resources
-        resources =
-            { cash = Maybe.map financialStatus config.finances
-            , fuel = Maybe.map fuelStatus config.fuelReserve
-            }
-
         layout : Css.Style
         layout =
             if config.mobile then
-                mobileColumns resources
+                mobileColumns config.finances
 
             else
-                desktopColumns resources
+                desktopColumns config.finances
 
         contents : List (Html Msg)
         contents =
@@ -208,7 +186,7 @@ panel config =
                 [ menu
                 , Matchup.mobileNames config.matchup
                 , turnStatus
-                , mobileResources resources
+                , mobileCash config.finances
                 , chat
                 ]
 
@@ -216,7 +194,7 @@ panel config =
                 let
                     standaloneLogo : Html Msg
                     standaloneLogo =
-                        if resources.cash == Nothing then
+                        if config.finances == Nothing then
                             logo
 
                         else
@@ -224,7 +202,7 @@ panel config =
 
                     status : Html Msg
                     status =
-                        desktopStatus resources
+                        desktopStatus config.finances
                             { turn = turnStatus
                             , logoAndTurn = logoAndTurn
                             }
@@ -267,15 +245,8 @@ mobileInset =
         ]
 
 
-stackBalances : Resources -> List Css.Style -> Css.Style
-stackBalances resources styles =
-    S.when
-        ((resources.cash /= Nothing) && (resources.fuel /= Nothing))
-        [ S.belowWidth 639 styles ]
-
-
-mobileColumns : Resources -> Css.Style
-mobileColumns resources =
+mobileColumns : Maybe Finances.Status -> Css.Style
+mobileColumns finances =
     let
         button : String
         button =
@@ -293,43 +264,32 @@ mobileColumns resources =
 
         nameSpace : String
         nameSpace =
-            case ( resources.cash, resources.fuel ) of
-                ( Just _, Just _ ) ->
-                    "1fr"
-
-                ( Nothing, Nothing ) ->
+            case finances of
+                Nothing ->
                     "2fr"
 
-                _ ->
+                Just _ ->
                     "1.5fr"
     in
     S.batch
         [ S.minW0
         , columns nameSpace
-        , stackBalances resources [ columns "1.5fr" ]
         , S.belowWidth 699 [ S.g1 ]
         , S.childButtons [ S.minH11 ]
         ]
 
 
-desktopColumns : Resources -> Css.Style
-desktopColumns resources =
+desktopColumns : Maybe Finances.Status -> Css.Style
+desktopColumns finances =
     let
-        statusColumn : String
-        statusColumn =
-            if (resources.cash /= Nothing) || (resources.fuel /= Nothing) then
-                "minmax(0, max-content)"
+        center : String
+        center =
+            case finances of
+                Just _ ->
+                    "minmax(0, max-content)"
 
-            else
-                "4.5rem"
-
-        logoColumn : String
-        logoColumn =
-            if resources.cash == Nothing then
-                "minmax(0, 6rem) "
-
-            else
-                ""
+                Nothing ->
+                    "minmax(0, 6rem) 4.5rem"
     in
     S.batch
         [ S.bgGray1
@@ -339,21 +299,19 @@ desktopColumns resources =
         , S.px1p5
         , S.gridColumns
             ("minmax(0, 8rem) minmax(0, 4.5rem) "
-                ++ logoColumn
-                ++ statusColumn
+                ++ center
                 ++ " minmax(0, 4.5rem) minmax(0, 8rem)"
             )
         ]
 
 
 desktopStatus :
-    Resources
+    Maybe Finances.Status
     -> { turn : Html msg, logoAndTurn : Html msg }
     -> Html msg
-desktopStatus resources center =
-    let
-        readouts : List (Html msg) -> Html msg
-        readouts =
+desktopStatus finances center =
+    case finances of
+        Just cash ->
             H.div
                 [ A.css
                     [ S.row
@@ -364,71 +322,30 @@ desktopStatus resources center =
                     , S.minW0
                     ]
                 ]
-    in
-    case ( resources.cash, resources.fuel ) of
-        ( Just cash, Just fuel ) ->
-            readouts
-                [ resourceStatus cash
-                , center.logoAndTurn
-                , resourceStatus fuel
-                ]
-
-        ( Nothing, Just fuel ) ->
-            readouts
-                [ center.turn
-                , resourceStatus fuel
-                ]
-
-        ( Just cash, Nothing ) ->
-            readouts
-                [ resourceStatus cash
+                [ desktopCash cash
                 , center.logoAndTurn
                 ]
 
-        ( Nothing, Nothing ) ->
+        Nothing ->
             center.turn
 
 
-financialStatus : Finances.Status -> Resource
-financialStatus finances =
-    { label = "cash"
-    , balance = Purse.label finances.balance
-    , estimate = Dollars.label finances.estimatedIncome
-    , color = S.textGreen1
-    }
-
-
-fuelStatus : FuelReserve.Status -> Resource
-fuelStatus reserve =
-    { label = "fuel"
-    , balance = String.fromInt reserve.balance
-    , estimate = fuelLabel reserve.incomePerTurn
-    , color = S.textRed1Light
-    }
-
-
-fuelLabel : Int -> String
-fuelLabel amount =
-    String.fromInt amount ++ " fuel"
-
-
-resourceTitle : Resource -> String
-resourceTitle resource =
-    resource.label
-        ++ " "
-        ++ resource.balance
+cashTitle : Finances.Status -> String
+cashTitle cash =
+    "cash "
+        ++ Purse.label cash.balance
         ++ " · estimated income "
-        ++ resource.estimate
+        ++ Dollars.label cash.estimatedIncome
         ++ " per turn"
 
 
-resourceStatus : Resource -> Html msg
-resourceStatus resource =
+desktopCash : Finances.Status -> Html msg
+desktopCash cash =
     H.span
-        [ A.title (resourceTitle resource)
+        [ A.title (cashTitle cash)
         , A.css
             [ S.bgNightwood3
-            , resource.color
+            , S.textGreen1
             , S.indentStrong
             , S.tabularNums
             , S.col
@@ -443,109 +360,74 @@ resourceStatus resource =
         ]
         [ H.span
             [ A.css [ S.wrapAnywhere ] ]
-            [ H.text (resource.label ++ " " ++ resource.balance) ]
+            [ H.text ("cash " ++ Purse.label cash.balance) ]
         ]
 
 
-mobileResources : Resources -> Html msg
-mobileResources resources =
-    let
-        balances : List Resource
-        balances =
-            List.filterMap identity [ resources.cash, resources.fuel ]
+mobileCash : Maybe Finances.Status -> Html msg
+mobileCash finances =
+    case finances of
+        Nothing ->
+            H.div [] []
 
-        inset : Resource -> Html msg
-        inset resource =
+        Just cash ->
             H.span
-                [ A.title (resourceTitle resource)
+                [ A.title (cashTitle cash)
                 , A.css
                     [ S.row
-                    , S.justifySpaceBetween
+                    , S.justifySelfCenter
+                    , S.tabularNums
+                    , S.noWrap
                     , S.bgNightwood3
                     , S.indentStrong
                     , mobileInset
                     , S.g2
-                    , resource.color
-                    , stackBalances resources
-                        [ S.p0
-                        , S.px1
-                        ]
+                    , S.textGreen1
                     ]
                 ]
-                [ H.text (resource.label ++ " ")
+                [ H.text "cash "
                 , H.span
                     []
-                    [ H.text resource.balance ]
+                    [ H.text (Purse.label cash.balance) ]
                 ]
-    in
-    H.div
-        [ A.css
-            [ S.row
-            , S.justifySelfCenter
-            , S.tabularNums
-            , S.noWrap
-            , S.g2
-            , S.belowWidth 699 [ S.g1 ]
-            , stackBalances resources
-                [ S.col
-                , S.g1
+
+
+incomeSummary : Maybe Dollars -> Html msg
+incomeSummary estimate =
+    case estimate of
+        Nothing ->
+            H.text ""
+
+        Just cash ->
+            H.div
+                [ A.css
+                    [ Css.property "grid-column" "1 / -1"
+                    , S.row
+                    , S.flexWrap
+                    , S.justifyCenter
+                    , S.g3
+                    , S.p1
+                    , S.bgNightwood3
+                    , S.indentStrong
+                    , S.textGray5
+                    , S.tabularNums
+                    ]
                 ]
-            ]
-        ]
-        (List.map inset balances)
-
-
-incomeEstimates : Maybe Dollars -> Maybe Int -> List (Html msg)
-incomeEstimates cash fuel =
-    let
-        amount : Css.Style -> String -> Html msg
-        amount color label =
-            H.span
-                [ A.css [ color ] ]
-                [ H.text label ]
-    in
-    List.filterMap identity
-        [ Maybe.map (Dollars.label >> amount S.textGreen1) cash
-        , Maybe.map (fuelLabel >> amount S.textRed1Light) fuel
-        ]
-
-
-incomeSummary : List (Html msg) -> Html msg
-incomeSummary estimates =
-    if List.isEmpty estimates then
-        H.text ""
-
-    else
-        H.div
-            [ A.css
-                [ Css.property "grid-column" "1 / -1"
-                , S.row
-                , S.flexWrap
-                , S.justifyCenter
-                , S.g3
-                , S.p1
-                , S.bgNightwood3
-                , S.indentStrong
-                , S.textGray5
-                , S.tabularNums
+                [ H.text "estimated per turn"
+                , H.span
+                    [ A.css [ S.textGreen1 ] ]
+                    [ H.text (Dollars.label cash) ]
                 ]
-            ]
-            (H.text "estimated per turn" :: estimates)
 
 
 dialog :
     { surrender : TurnControls.SurrenderState
     , mobile : Bool
     , cashIncome : Maybe Dollars
-    , fuelProduction : Maybe Int
     }
     -> Dialog Msg
 dialog config =
     let
-        estimates : List (Html Msg)
-        estimates =
-            incomeEstimates config.cashIncome config.fuelProduction
-
         homeButton : Button Msg
         homeButton =
             if config.surrender == TurnControls.SurrenderPending then
@@ -595,7 +477,7 @@ dialog config =
                 , S.batch layoutStyles
                 ]
             ]
-            [ incomeSummary estimates
+            [ incomeSummary config.cashIncome
             , Button.secondary "settings" SettingsClicked
                 |> Button.fullWidth
                 |> Button.toHtml

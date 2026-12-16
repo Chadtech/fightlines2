@@ -46,10 +46,7 @@ impl From<AdminPlayer> for DeploymentPlayer {
         let (controller, recorded_controller) = match player.controller {
             Controller::ArtillerySpotters => (Controller::Ai, Some(player.controller)),
             // Earlier dashboards also decode recorded_controller as an enum.
-            Controller::Learned
-            | Controller::Checkpoint040
-            | Controller::Checkpoint05h
-            | Controller::Checkpoint05b => (Controller::Ai, None),
+            Controller::Learned | Controller::Checkpoint05b => (Controller::Ai, None),
             Controller::Human | Controller::Ai => (player.controller, None),
         };
         Self {
@@ -221,12 +218,7 @@ mod tests {
         let decoded: AdminPlayer = serde_json::from_value(published)?;
         assert_eq!(decoded.controller, Controller::ArtillerySpotters);
 
-        for controller in [
-            Controller::Learned,
-            Controller::Checkpoint040,
-            Controller::Checkpoint05h,
-            Controller::Checkpoint05b,
-        ] {
+        for controller in [Controller::Learned, Controller::Checkpoint05b] {
             player.controller = controller;
             let published = serde_json::to_value(&player)?;
             assert_eq!(published["controller"], "Ai");
