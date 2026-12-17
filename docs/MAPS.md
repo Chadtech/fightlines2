@@ -76,7 +76,7 @@ fortresses, cities, factories, or refineries. Pick a player when placing a city,
 factory, or refinery.
 To give a factory fuel access on every deployment square, place a friendly
 refinery on any of the eight tiles around it. Two refineries per side provide
-256 fuel per turn while both survive. Each stores its fuel separately.
+128 fuel per turn while both survive. Each stores its fuel separately.
 Mirrored buildings with an owner belong to the opposite side. Larger brushes,
 horizontal mirroring, themes, tile sizes,
 resizing, and undo/redo speed up authoring. Mirroring units swaps players and reflects
@@ -212,7 +212,7 @@ gun and trucks near the base. Depot squares stay clear.
 - **Black Forest Industry** connects two large clearings with a winding road.
   Four factories surround the home supply depot in each clearing. Each factory
   has two refineries within one square. Each side's 16 cities earn $8,192 per
-  turn and its eight refineries produce 1,024 fuel per turn. The pass widens to two tiles
+  turn and its eight refineries produce 512 fuel per turn. The pass widens to two tiles
   at the bends and narrows to one in the middle. From the first bend outside
   red's clearing, a truck can follow the road to the opposite bend in three
   turns or head due east through the woods to reach blue's clearing in 17.
@@ -222,7 +222,7 @@ gun and trucks near the base. Depot squares stay clear.
   Two cities flank each crossing and four line the road between them.
   Each side earns $4,096 per turn while all eight cities stand. The starting
   field gun can reach one enemy city beside the northern causeway.
-  Four refineries produce 512 fuel per turn on each side. Two sit beside
+  Four refineries produce 256 fuel per turn on each side. Two sit beside
   the inland factory, so either can fuel vehicles on all five deployment
   squares. The other two sit at the ends of the rear roads. Infantry can
   follow the wooded bank and turn inland to raid the southern refinery.
@@ -316,7 +316,7 @@ gun and trucks near the base. Depot squares stay clear.
   Two lakes extend from opposite edges, so even infantry must round both bends.
   Each side has five cities at home that earn $2,560 per turn. Two refineries
   sit beside the factory and a third stands at the bend. Together they
-  produce 384 fuel per turn. Supply depots sit at both bends and in the center.
+  produce 192 fuel per turn. Supply depots sit at both bends and in the center.
   The forward guns can cover the approaches to the central depot on turn one.
   A gun at the depot can reach the refinery at either bend. All buildings
   in the two home bases remain out of range.

@@ -606,6 +606,28 @@ fn fuel_sources(
     Ok(sources)
 }
 
+/// Check the return trip using actual road and terrain costs. Future
+/// occupancy is unknown, so only terrain constrains that trip.
+pub(super) fn can_refuel_after(
+    scenario: &Scenario,
+    vehicle: &Unit,
+    path: &[Coordinate],
+    sources: &[Destination],
+) -> Result<bool, &'static str> {
+    let fuel = vehicle.fuel().ok_or("the AI vehicle has no fuel.")?;
+    let end = *path.last().ok_or("the AI vehicle has no destination.")?;
+    let passengers = scenario.passenger_count(vehicle.unit_id());
+    let remaining = fuel.current - vehicle.fuel_movement_cost(&scenario.map, path, passengers);
+    for source in sources {
+        if let Some(route) = path_to(scenario, vehicle, end, *source, &BTreeSet::new())?
+            && vehicle.fuel_movement_cost(&scenario.map, &route, passengers) <= remaining
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn protect_reserve(
     scenario: &Scenario,
     vehicle: &Unit,
@@ -620,7 +642,6 @@ fn protect_reserve(
     if sources.is_empty() {
         return Ok(false);
     }
-    let end = planned_destination(orders, vehicle)?;
     let order = orders
         .iter()
         .find(|order| order.unit_id == vehicle.id())
@@ -628,25 +649,16 @@ fn protect_reserve(
     if vehicle.kind() == UnitKind::Truck && order.path.len() == 1 {
         return Ok(false);
     }
-    let passengers = scenario.passenger_count(vehicle.unit_id());
     let planned_path: Vec<_> = order
         .path
         .iter()
         .map(|position| Coordinate::new(position.x as u16, position.y as u16))
         .collect();
-    let remaining =
-        fuel.current - vehicle.fuel_movement_cost(&scenario.map, &planned_path, passengers);
-    let mut reserve = None;
-    for source in &sources {
-        if let Some(path) = path_to(scenario, vehicle, end, *source, &BTreeSet::new())? {
-            let cost = vehicle.fuel_movement_cost(&scenario.map, &path, passengers);
-            reserve = Some(reserve.map_or(cost, |known: i32| known.min(cost)));
-        }
-    }
     let tank_needs_fuel = vehicle.kind() == UnitKind::Tank && fuel.current < fuel.maximum / 2;
-    if !tank_needs_fuel && reserve.is_some_and(|cost| remaining >= cost) {
+    if can_refuel_after(scenario, vehicle, &planned_path, &sources)? && !tank_needs_fuel {
         return Ok(false);
     }
+    let passengers = scenario.passenger_count(vehicle.unit_id());
     let blocked = blocked_tiles(scenario, vehicle, orders)?;
     let mut routes = Vec::new();
     for source in sources {
@@ -965,8 +977,8 @@ mod tests {
         let truck = scenario.units.get(1).fixture()?;
         assert_eq!(tank.board_position(), Some(Coordinate::new(2, 1)));
         assert_eq!(truck.board_position(), Some(Coordinate::new(1, 2)));
-        assert_eq!(tank.fuel().fixture()?.current, 64);
-        assert_eq!(truck.fuel().fixture()?.current, 64);
+        assert_eq!(tank.fuel().fixture()?.current, 32);
+        assert_eq!(truck.fuel().fixture()?.current, 32);
         Ok(())
     }
 
@@ -999,8 +1011,8 @@ mod tests {
         let drum = truck.supply_cargo.first().fixture()?;
         assert_eq!(drum.kind, ResourceKind::Fuel);
         assert!(drum.current > 0 && drum.current <= 256);
-        assert_eq!(scenario.buildings.first().fixture()?.stock.current, 128);
-        assert_eq!(scenario.buildings.get(1).fixture()?.stock.current, 384);
+        assert_eq!(scenario.buildings.first().fixture()?.stock.current, 64);
+        assert_eq!(scenario.buildings.get(1).fixture()?.stock.current, 320);
         Ok(())
     }
 

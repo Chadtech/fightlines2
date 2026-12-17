@@ -166,13 +166,13 @@ mod tests {
         let memory = EnemyMemory::default();
         let reserved = BTreeSet::new();
 
-        // Two forest steps cost 26. At 31 supplies, a crate with 30 leaves
-        // 31 after upkeep; holding leaves 27 and puts the route out of reach.
+        // Two forest steps cost 34. At 39 supplies, a crate with 38 leaves
+        // 39 after upkeep. Holding leaves 35 and puts the route out of reach.
         for (current, stock, expected) in [
-            (31, 30, Some(path.as_slice())),
-            (31, 26, None), // The refill ties with holding.
-            (29, 30, None), // The route is already unaffordable.
-            (34, 30, None), // The route will still be affordable next turn.
+            (39, 38, Some(path.as_slice())),
+            (39, 34, None), // The refill ties with holding.
+            (37, 38, None), // The route is already unaffordable.
+            (42, 38, None), // The route will still be affordable next turn.
         ] {
             scenario
                 .units
@@ -192,8 +192,8 @@ mod tests {
             );
         }
 
-        // On a city, 33 leaves exactly 30 after holding, enough to walk
-        // next turn. With 32 the infantry needs to leave now.
+        // On a city, 41 leaves exactly 38 after holding, enough to walk
+        // next turn. With 40 the infantry needs to leave now.
         let infantry = scenario.units.first().fixture()?;
         let owner = infantry.player_number();
         scenario.buildings.push(Building::new(
@@ -201,8 +201,8 @@ mod tests {
             infantry.board_position().fixture()?,
             Some(owner),
         ));
-        scenario.supply_crates.first_mut().fixture()?.stock.current = 30;
-        for (current, last_chance) in [(33, false), (32, true)] {
+        scenario.supply_crates.first_mut().fixture()?.stock.current = 38;
+        for (current, last_chance) in [(41, false), (40, true)] {
             scenario
                 .units
                 .first_mut()
@@ -223,7 +223,7 @@ mod tests {
 
         // A city at the destination makes a crate that only repays the walk worthwhile.
         scenario.buildings.first_mut().fixture()?.position = Coordinate::new(2, 0);
-        scenario.supply_crates.first_mut().fixture()?.stock.current = 26;
+        scenario.supply_crates.first_mut().fixture()?.stock.current = 34;
         assert!(last_chance_path(&scenario, &visible, &memory, infantry, &reserved)?.is_some());
         Ok(())
     }

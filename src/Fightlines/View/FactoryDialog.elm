@@ -77,6 +77,7 @@ type DeployAction
 type alias Details =
     { player : PlayerNumber
     , cash : Dollars
+    , fuel : Int
     , buildTurns : Int
     , catalog : List Price
     , cratePrice : Dollars
@@ -178,6 +179,14 @@ dialog details =
                 , htmlId = balanceHtmlId
                 }
 
+        fuel : Html Msg
+        fuel =
+            readout
+                { label = "available fuel"
+                , value = String.fromInt details.fuel
+                , htmlId = "factory-available-fuel"
+                }
+
         slots : Html Msg
         slots =
             readout
@@ -202,9 +211,7 @@ dialog details =
             ]
             [ cash
             , slots
-            , H.span
-                [ A.css [ S.textGray4 ] ]
-                [ H.text "vehicles deploy with empty tanks" ]
+            , fuel
             ]
         , H.div
             [ A.css

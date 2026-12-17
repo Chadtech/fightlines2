@@ -247,10 +247,10 @@ description building =
             "while this city stands, its owner's units on this square take 25% less damage from direct and indirect fire before the damage cap. each turn it pays its owner $512 and gives each friendly unit here 1 supply before upkeep. resting here costs 3 supplies per turn. indirect fire and infantry sabotage can destroy it. infantry who sabotage the city refill their supplies before upkeep."
 
         BuildingKind.Factory ->
-            "a factory keeps its starting owner and builds units and supply crates. new vehicles deploy empty. at turn end, a friendly refinery one square from the factory, even diagonally, can refuel them on any deployment square. indirect fire and infantry sabotage can destroy the factory."
+            "a factory keeps its starting owner and builds units and supply crates. friendly refineries one square from the factory, even diagonally, fuel new vehicles as they deploy. vehicles can move right away from any exit if they have enough fuel. indirect fire and infantry sabotage can destroy the factory."
 
         BuildingKind.Refinery ->
-            "friendly trucks can load drums here. at turn end, this refinery produces 128 fuel and refuels friendly vehicles here or one square north, south, east or west. if a friendly factory is one square away, even diagonally, the refinery can refuel its new vehicles on any deployment square. destroying the refinery destroys its stored fuel."
+            "friendly trucks can load drums here. at turn end, this refinery produces 64 fuel and refuels friendly vehicles here or one square north, south, east or west. if a friendly factory is one square away, even diagonally, its vehicles draw stored fuel here as they deploy from any exit. destroying the refinery destroys its stored fuel."
 
 
 stockDescription : ResourceKind -> String

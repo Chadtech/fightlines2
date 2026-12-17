@@ -3340,7 +3340,7 @@ mod tests {
         assert_eq!(units[0].hit_points().current(), 16);
         assert_eq!(units[1].hit_points().current(), 2);
         assert_eq!(units[0].supplies().current(), 184);
-        assert_eq!(units[1].supplies().current(), 183);
+        assert_eq!(units[1].supplies().current(), 179);
         assert!(
             result
                 .frames

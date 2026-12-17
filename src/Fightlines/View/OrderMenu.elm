@@ -339,6 +339,9 @@ orderButton layout unit { order, availability } =
             if enabled then
                 label
 
+            else if availability == Order.NoMoveDestination then
+                "no destination reachable with the available fuel"
+
             else if availability == Order.NoAttackDestination then
                 "your square is reserved and no other attack destination is reachable"
 

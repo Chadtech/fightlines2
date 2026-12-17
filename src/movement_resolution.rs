@@ -1517,7 +1517,7 @@ mod tests {
                 .ok_or("missing attacker")?
                 .supplies()
                 .current(),
-            175
+            171
         );
         let target = units.iter().find(|unit| unit.id() == "6").fixture()?;
         assert_eq!(target.supplies().current(), 192);
@@ -1821,7 +1821,7 @@ mod tests {
                     .iter()
                     .find(|unit| unit.id() == attacker)
                     .ok_or("missing attacker")?;
-                let supplies = if attacker == "11" { 96 } else { 175 };
+                let supplies = if attacker == "11" { 96 } else { 171 };
                 assert_eq!(unit.supplies().current(), supplies);
                 assert_eq!(result.stopped.len(), 2);
             }

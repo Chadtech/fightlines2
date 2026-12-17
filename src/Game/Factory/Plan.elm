@@ -74,8 +74,8 @@ type DeploymentOrder
     = Hold
     | Move (List Coordinate)
     | AttackMove (List Coordinate) Direction
-    | LoadDrums RefineryLoad (Maybe ResourceKind)
-    | PickUpGroundFreight ResourceKind
+    | LoadDrums (List Coordinate) RefineryLoad (Maybe ResourceKind)
+    | PickUpGroundFreight (List Coordinate) ResourceKind
 
 
 type alias AcceptedDeploymentOrder =
@@ -117,17 +117,26 @@ crateDeployments (Plan plan) =
     plan.crateDeployments
 
 
-pickupOrder : Maybe RefineryLoad -> Maybe ResourceKind -> DeploymentOrder
-pickupOrder drums ground =
+pickupOrder :
+    List Coordinate
+    -> Maybe RefineryLoad
+    -> Maybe ResourceKind
+    -> DeploymentOrder
+pickupOrder route drums ground =
     case ( drums, ground ) of
         ( Just load, _ ) ->
-            LoadDrums load ground
+            LoadDrums route load ground
 
         ( Nothing, Just kind ) ->
-            PickUpGroundFreight kind
+            PickUpGroundFreight route kind
 
         ( Nothing, Nothing ) ->
-            Hold
+            case route of
+                [] ->
+                    Hold
+
+                _ ->
+                    Move route
 
 
 path : Deployment -> List Coordinate
@@ -139,7 +148,13 @@ path deployment =
         AttackMove route _ ->
             route
 
-        _ ->
+        LoadDrums route _ _ ->
+            route
+
+        PickUpGroundFreight route _ ->
+            route
+
+        Hold ->
             []
 
 
@@ -303,14 +318,17 @@ deploymentOrder accepted =
                 || (accepted.ground /= Nothing)
     in
     case ( accepted.route, accepted.direction ) of
-        ( [], Nothing ) ->
+        ( route, Nothing ) ->
             case ( accepted.drums, accepted.fuel ) of
                 ( 0, Nothing ) ->
-                    Ok (pickupOrder Nothing accepted.ground)
+                    Ok (pickupOrder route Nothing accepted.ground)
 
                 ( count, Just fuel ) ->
                     if (count > 0) && (fuel > 0) then
-                        Ok (LoadDrums (RefineryLoad count fuel) accepted.ground)
+                        LoadDrums route
+                            (RefineryLoad count fuel)
+                            accepted.ground
+                            |> Ok
 
                     else
                         Err "a refinery load requires fuel and drums."
@@ -321,17 +339,12 @@ deploymentOrder accepted =
         ( [], Just _ ) ->
             Err "a factory attack move needs a route."
 
-        ( route, direction ) ->
+        ( route, Just facing ) ->
             if hasPickup then
-                Err "a deployment pickup must hold on its refinery."
+                Err "an attack move cannot pick up cargo."
 
             else
-                case direction of
-                    Just facing ->
-                        Ok (AttackMove route facing)
-
-                    Nothing ->
-                        Ok (Move route)
+                Ok (AttackMove route facing)
 
 
 selection : SelectionSet Plan Api.Object.FactoryOrders
@@ -413,37 +426,40 @@ toInput (Plan plan) =
                     Present (List.map crateInput crates)
 
         orderInput :
-            DeploymentOrder
+            Deployment
             -> Input.FactoryDeploymentInputOptionalFields
             -> Input.FactoryDeploymentInputOptionalFields
-        orderInput order fields =
+        orderInput deployment fields =
             let
-                routeInput : List Coordinate -> OptionalArgument (List Input.CoordinateInput)
-                routeInput route =
-                    Present (List.map Input.buildCoordinateInput route)
+                routed : Input.FactoryDeploymentInputOptionalFields
+                routed =
+                    case path deployment of
+                        [] ->
+                            fields
+
+                        route ->
+                            { fields
+                                | path =
+                                    List.map Input.buildCoordinateInput route
+                                        |> Present
+                            }
             in
-            case order of
-                Hold ->
-                    fields
+            case deployment.order of
+                AttackMove _ direction ->
+                    { routed | attackDirection = Present direction }
 
-                Move route ->
-                    { fields | path = routeInput route }
-
-                AttackMove route direction ->
-                    { fields
-                        | path = routeInput route
-                        , attackDirection = Present direction
-                    }
-
-                LoadDrums load ground ->
-                    { fields
+                LoadDrums _ load ground ->
+                    { routed
                         | loadCrates = Present load.drums
                         , refineryFuel = Present load.fuel
                         , pickupGroundFreight = OptionalArgument.fromMaybe ground
                     }
 
-                PickUpGroundFreight kind ->
-                    { fields | pickupGroundFreight = Present kind }
+                PickUpGroundFreight _ kind ->
+                    { routed | pickupGroundFreight = Present kind }
+
+                _ ->
+                    routed
 
         deploymentInput : Deployment -> Input.FactoryDeploymentInput
         deploymentInput deployment =
@@ -451,7 +467,7 @@ toInput (Plan plan) =
                 { unitId = UnitId.toString deployment.unitId
                 , destination = Input.buildCoordinateInput deployment.destination
                 }
-                (orderInput deployment.order)
+                (orderInput deployment)
     in
     Input.buildFactoryOrdersInput
         { purchases = List.map purchaseInput plan.purchases

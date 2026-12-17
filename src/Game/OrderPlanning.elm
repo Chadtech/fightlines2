@@ -193,7 +193,7 @@ the battlefield orders until the server places the truck.
 -}
 type alias DeploymentPickup =
     { unit : Unit
-    , position : Coordinate
+    , deployment : Plan.Deployment
     , stock : Supply.Stock
     , ground : Maybe Supply.GroundCrate
     , choices : List CargoChoice
@@ -826,11 +826,7 @@ dismissDialog model =
             OrdinaryPlanning pickup.drafts
 
         ChoosingDeploymentCargo pickup ->
-            saveUnitDeployment
-                pickup.unit.id
-                pickup.position
-                Plan.Hold
-                pickup.orders
+            saveUnitDeployment pickup.deployment pickup.orders
 
         ChoosingPassengers _ ->
             setSelection (selection model) model
@@ -877,11 +873,17 @@ confirmCargoPickup drumCapacity model =
                 drums : Maybe PlannedOrder.RefineryLoad
                 drums =
                     selectedDrums drumCapacity pickup.stock pickup.choices
+
+                deployment : Plan.Deployment
+                deployment =
+                    pickup.deployment
+
+                order : Plan.DeploymentOrder
+                order =
+                    Plan.pickupOrder (Plan.path deployment) drums ground
             in
             saveUnitDeployment
-                pickup.unit.id
-                pickup.position
-                (Plan.pickupOrder drums ground)
+                { deployment | order = order }
                 pickup.orders
                 |> IC.happy
 
@@ -1386,40 +1388,62 @@ orderChoices reinforcements map units rules buildings unit model =
         projected =
             Factory.transport reinforcements units (orders model)
 
-        withDestination : Bool -> UnitOrder.Availability
-        withDestination found =
-            if found then
-                UnitOrder.Enabled
+        movementStatus :
+            MovePurpose
+            -> InvariantCheck InvariantViolation UnitOrder.Availability
+        movementStatus purpose =
+            let
+                status : Bool -> UnitOrder.Availability
+                status allowed =
+                    if allowed then
+                        UnitOrder.Enabled
 
-            else
-                UnitOrder.NoAttackDestination
+                    else
+                        case purpose of
+                            NormalMove ->
+                                UnitOrder.NoMoveDestination
 
-        attackStatus : InvariantCheck InvariantViolation UnitOrder.Availability
-        attackStatus =
-            if not (UnitOrder.canUse map buildings unit UnitOrder.AttackMove) then
+                            AttackMove ->
+                                UnitOrder.NoAttackDestination
+            in
+            MovePlanning.canStart purpose map projected rules unit
+                |> IC.mapError MovementInvariantViolated
+                |> IC.map status
+
+        availability :
+            UnitOrder.Order
+            -> InvariantCheck InvariantViolation UnitOrder.Availability
+        availability order =
+            if not (UnitOrder.canUse map buildings unit order) then
                 IC.happy UnitOrder.Disabled
 
             else
-                MovePlanning.hasAttackDestination map projected rules unit
-                    |> IC.mapError MovementInvariantViolated
-                    |> IC.map withDestination
+                case order of
+                    UnitOrder.Move ->
+                        movementStatus NormalMove
 
-        choice : UnitOrder.Availability -> UnitOrder.Order -> UnitOrder.Choice
-        choice attack order =
-            if order == UnitOrder.AttackMove then
-                { order = order, availability = attack }
+                    UnitOrder.AttackMove ->
+                        movementStatus AttackMove
 
-            else if UnitOrder.canUse map buildings unit order then
-                { order = order, availability = UnitOrder.Enabled }
+                    _ ->
+                        IC.happy UnitOrder.Enabled
 
-            else
-                { order = order, availability = UnitOrder.Disabled }
-
-        choices : UnitOrder.Availability -> List UnitOrder.Choice
-        choices attack =
-            List.map (choice attack) (availableOrders projected buildings unit model)
+        addChoice :
+            UnitOrder.Order
+            -> InvariantCheck InvariantViolation (List UnitOrder.Choice)
+            -> InvariantCheck InvariantViolation (List UnitOrder.Choice)
+        addChoice order rest =
+            let
+                prepend :
+                    UnitOrder.Availability
+                    -> InvariantCheck InvariantViolation (List UnitOrder.Choice)
+                prepend status =
+                    IC.map ((::) (UnitOrder.Choice order status)) rest
+            in
+            IC.andThen prepend (availability order)
     in
-    IC.map choices attackStatus
+    availableOrders projected buildings unit model
+        |> List.foldr addChoice (IC.happy [])
 
 
 applyOrder :
@@ -1628,7 +1652,7 @@ saveDirection map units ownPlayer direction model =
                         Just order ->
                             case model of
                                 ChoosingFactoryDeployment draft ->
-                                    finishFactoryDeployment draft order
+                                    saveDeploymentAttack draft order
 
                                 _ ->
                                     model
@@ -1854,7 +1878,8 @@ deployUnit draft target =
     let
         deployForPickup : List PlannedOrder -> Model
         deployForPickup =
-            saveUnitDeployment draft.unit.id target.position Plan.Hold
+            saveUnitDeployment
+                (Plan.Deployment draft.unit.id target.position Plan.Hold)
     in
     case target.action of
         Factory.ChooseOrder ->
@@ -2475,7 +2500,7 @@ applyUnitOrder reinforcements map units ownPlayer movementRules supplyCrates dep
             UnitOrder.HoldPosition ->
                 case model of
                     ChoosingFactoryDeployment draft ->
-                        holdDeployment supplyCrates depots draft
+                        planDeployment supplyCrates depots draft Plan.Hold
 
                     _ ->
                         holdPosition map units movementRules supplyCrates depots unit model
@@ -2533,33 +2558,43 @@ saveIndirectFire map units target model =
             missingSelectedUnit (selection model) model
 
 
-holdDeployment :
+planDeployment :
     List Supply.GroundCrate
     -> List Building
     -> FactoryDraft
+    -> Plan.DeploymentOrder
     -> InvariantCheck InvariantViolation Model
-holdDeployment freight buildings draft =
+planDeployment freight buildings draft order =
     case Unit.mapPosition draft.unit of
-        Just position ->
-            case ( draft.unit.kind, loadingTargetAt buildings draft.unit position ) of
+        Just exit ->
+            let
+                deployment : Plan.Deployment
+                deployment =
+                    Plan.Deployment draft.unit.id exit order
+
+                destination : Coordinate
+                destination =
+                    Plan.finalPosition deployment
+
+                target : Maybe LoadingTarget
+                target =
+                    loadingTargetAt buildings draft.unit destination
+            in
+            case ( draft.unit.kind, target ) of
                 ( Kind.Truck, Just (RefineryLoading stock) ) ->
                     IC.happy
                         (ChoosingDeploymentCargo
                             { unit = draft.unit
-                            , position = position
+                            , deployment = deployment
                             , stock = stock
-                            , ground = groundFreightAt freight position
+                            , ground = groundFreightAt freight destination
                             , choices = []
                             , orders = draft.orders
                             }
                         )
 
                 _ ->
-                    saveUnitDeployment
-                        draft.unit.id
-                        position
-                        Plan.Hold
-                        draft.orders
+                    saveUnitDeployment deployment draft.orders
                         |> IC.happy
 
         Nothing ->
@@ -3120,7 +3155,11 @@ selectMovementTile map units ownPlayer movementRules supplyCrates depots positio
                             saveOrders drafts =
                                 case model of
                                     ChoosingFactoryDeployment draft ->
-                                        saveDeploymentMove draft drafts
+                                        saveDeploymentMove
+                                            supplyCrates
+                                            depots
+                                            draft
+                                            drafts
 
                                     _ ->
                                         setOrders drafts model
@@ -3163,10 +3202,12 @@ selectMovementTile map units ownPlayer movementRules supplyCrates depots positio
 Only the reinforcement's move belongs in the factory plan.
 -}
 saveDeploymentMove :
-    FactoryDraft
+    List Supply.GroundCrate
+    -> List Building
+    -> FactoryDraft
     -> List PlannedOrder
     -> InvariantCheck InvariantViolation Model
-saveDeploymentMove draft drafts =
+saveDeploymentMove freight buildings draft drafts =
     let
         deploying : PlannedOrder -> Bool
         deploying order =
@@ -3174,52 +3215,46 @@ saveDeploymentMove draft drafts =
     in
     case List.partition deploying drafts of
         ( [ move ], others ) ->
-            finishFactoryDeployment
+            planDeployment freight
+                buildings
                 { draft | orders = others }
-                move
+                (Plan.Move (PlannedOrder.path move))
 
         _ ->
             -- A failed transport check retained the original orders.
             IC.happy (ChoosingFactoryDeployment draft)
 
 
-finishFactoryDeployment : FactoryDraft -> PlannedOrder -> InvariantCheck InvariantViolation Model
-finishFactoryDeployment draft order =
-    case Unit.mapPosition draft.unit of
-        Just square ->
+saveDeploymentAttack :
+    FactoryDraft
+    -> PlannedOrder
+    -> InvariantCheck InvariantViolation Model
+saveDeploymentAttack draft order =
+    case ( Unit.mapPosition draft.unit, order.action ) of
+        ( Just square, PlannedOrder.AttackMove attack ) ->
             let
                 deploymentOrder : Plan.DeploymentOrder
                 deploymentOrder =
-                    case order.action of
-                        PlannedOrder.AttackMove attack ->
-                            Plan.AttackMove attack.move.path attack.direction
-
-                        PlannedOrder.Move plan ->
-                            Plan.Move plan.move.path
-
-                        _ ->
-                            Plan.Hold
+                    Plan.AttackMove attack.move.path attack.direction
             in
-            saveUnitDeployment order.unitId
-                square
-                deploymentOrder
+            saveUnitDeployment
+                (Plan.Deployment order.unitId square deploymentOrder)
                 draft.orders
                 |> IC.happy
 
-        Nothing ->
+        ( Nothing, _ ) ->
             IC.violated (OrderUnitHasNoPosition draft.unit.id) (ChoosingFactoryDeployment draft)
+
+        _ ->
+            IC.happy (ChoosingFactoryDeployment draft)
 
 
 saveUnitDeployment :
-    UnitId
-    -> Coordinate
-    -> Plan.DeploymentOrder
+    Plan.Deployment
     -> List PlannedOrder
     -> Model
-saveUnitDeployment id position order retained =
-    FactoryDeploymentOrdered
-        (UnitDeployment (Plan.Deployment id position order))
-        retained
+saveUnitDeployment deployment retained =
+    FactoryDeploymentOrdered (UnitDeployment deployment) retained
 
 
 setUnitInteraction : UnitId -> UnitInteraction -> Model -> Model

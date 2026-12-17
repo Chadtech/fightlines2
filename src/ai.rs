@@ -683,7 +683,7 @@ mod tests {
         let origin = Coordinate::new(1, 1);
         let destination = Coordinate::new(2, 2);
         infantry.move_to(origin);
-        infantry.set_supplies_for_test(22);
+        infantry.set_supplies_for_test(30);
         scenario.map = Map::from_ascii("....\n....\n.#..\n.~..").fixture()?;
         scenario.buildings.clear();
         scenario.units = vec![infantry];

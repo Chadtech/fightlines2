@@ -16,7 +16,7 @@ import Game.Map as Map exposing (Map)
 import Game.Supply as Supply
 import Game.Terrain as Terrain exposing (Terrain)
 import Game.UnitKind as UnitKindUtil
-import Game.UnitStats exposing (UnitStats)
+import Game.UnitStats as UnitStats exposing (UnitStats)
 import Game.View.TerrainTile as TerrainTile
 import Game.View.UnitSprite as UnitSprite
 import Game.View.UnitStats as UnitStatsView
@@ -26,7 +26,6 @@ import Html.Styled.Events as Ev
 import Style as S
 import Svg.Styled as Svg
 import Svg.Styled.Attributes as SA
-import Util.List as ListUtil
 import View.Aria as Aria
 import View.Button as Button
 import View.Dialog as Dialog exposing (Dialog)
@@ -272,7 +271,7 @@ unitReference mobile stats unit =
     let
         statistics : List (Html msg)
         statistics =
-            case ListUtil.find (\entry -> entry.movement.kind == unit.kind) stats of
+            case UnitStats.forKind unit.kind stats of
                 Just entry ->
                     [ UnitStatsView.toHtml entry ]
 
@@ -417,7 +416,7 @@ supplyExplanation =
 
 fuelExplanation : String
 fuelExplanation =
-    "tanks and trucks spend fuel to move. an empty tank can still attack in place with enough supplies. vehicles can replenish fuel on or beside a fuel depot, ground drums, or a friendly refinery. friendly trucks carrying drums also refuel themselves and nearby friendly vehicles."
+    "tanks and trucks spend fuel to move. at deployment they draw fuel from friendly refineries next to their factory, including diagonals. an empty tank can still attack in place with enough supplies. vehicles can replenish fuel on or beside a fuel depot, ground drums, or a friendly refinery. friendly trucks carrying drums also refuel themselves and nearby friendly vehicles."
 
 
 terrainDescription : Terrain -> String

@@ -1,4 +1,6 @@
 //! Factory orders are accepted with the turn and settled on the authoritative board.
+mod fuel;
+
 use crate::{
     map::Coordinate,
     movement,
@@ -11,6 +13,8 @@ use crate::{
     turns::{CoordinateInput, ResolutionIssue, TurnReport, UnitOrderInput},
     unit_order::{Journey, OrderAction, UnitOrder, UnitOrderKind},
 };
+pub(crate) use fuel::deployment_fuel;
+use fuel::{FuelDraw, RefineryStock};
 use juniper::{GraphQLEnum, GraphQLInputObject, GraphQLObject, graphql_object};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -72,8 +76,12 @@ impl FactoryUnit {
         factory_owner(buildings, self.factory) == Some(player)
     }
 
-    fn deployed_unit(self, player: PlayerNumber, destination: Coordinate) -> Unit {
-        // New vehicles first receive fuel during ordinary end-of-turn replenishment.
+    pub(crate) fn deployed_unit(
+        self,
+        player: PlayerNumber,
+        destination: Coordinate,
+        fuel: i32,
+    ) -> Unit {
         Unit::starting(
             self.id,
             player,
@@ -81,7 +89,7 @@ impl FactoryUnit {
             destination,
             Some(deployment_facing(player, self.factory, destination)),
         )
-        .with_starting_fuel(0)
+        .with_starting_fuel(fuel)
     }
 }
 
@@ -180,6 +188,7 @@ struct FactoryCrateDeployment {
 struct FactoryDeployment {
     unit: Unit,
     destination: Coordinate,
+    fuel: FuelDraw,
     order: UnitOrder,
 }
 
@@ -431,6 +440,7 @@ impl CargoReservations {
 pub(crate) struct DeploymentDraft {
     pub(crate) unit: Unit,
     pub(crate) destination: Coordinate,
+    fuel: FuelDraw,
     pub(crate) legacy_origin: Option<Coordinate>,
     pub(crate) input: UnitOrderInput,
 }
@@ -441,6 +451,7 @@ impl DeploymentDraft {
         queued: FactoryUnit,
         destination: Coordinate,
         input: FactoryDeploymentInput,
+        fuel: FuelDraw,
     ) -> Result<Self, &'static str> {
         let (path, legacy_origin) = match input.path {
             Some(path) => {
@@ -461,7 +472,8 @@ impl DeploymentDraft {
             None => return Err("a factory attack move needs a route."),
         };
         Ok(Self {
-            unit: queued.deployed_unit(player, destination),
+            unit: queued.deployed_unit(player, destination, fuel.total()),
+            fuel,
             destination,
             legacy_origin,
             input: UnitOrderInput {
@@ -506,6 +518,10 @@ pub(crate) fn normalize_deployment_order(
         let journey = Journey::from_path(path.to_vec())?;
         order.action = match order.action {
             OrderAction::AttackMove { facing, .. } => OrderAction::AttackMove { journey, facing },
+            OrderAction::Transport(mut plan) => {
+                plan.journey = journey;
+                OrderAction::Transport(plan)
+            }
             _ => match journey {
                 Journey::Moving(route) => OrderAction::Move(route),
                 Journey::Stationary(position) => OrderAction::Hold(position),
@@ -531,6 +547,7 @@ impl FactoryPlanDraft {
         scenario: &Scenario,
         observed: &Scenario,
         player: PlayerNumber,
+        orders: &[UnitOrderInput],
         input: FactoryOrdersInput,
     ) -> Result<Self, &'static str> {
         let mut purchases = Vec::new();
@@ -595,6 +612,7 @@ impl FactoryPlanDraft {
         if input.deployments.is_empty() {
             return Ok(draft);
         }
+        let mut stock = RefineryStock::for_plan(observed, player, orders, &input.deployments)?;
         let occupied: BTreeMap<_, _> = observed
             .units
             .iter()
@@ -621,14 +639,19 @@ impl FactoryPlanDraft {
             if !draft.reservations.passengers.insert(unit_id) {
                 return Err("a factory unit can only be deployed or loaded once per turn.");
             }
-            let mut spawn = DeploymentDraft::new(player, *unit, destination, deployment)?;
+            let mut spawn =
+                DeploymentDraft::new(player, *unit, destination, deployment, stock.draw(unit))?;
             let loading = spawn.input.load_crates.is_some_and(|count| count > 0)
                 || spawn.input.pickup_ground_freight.is_some();
-            if loading
-                && (spawn.input.path.len() != 1
-                    || supplies::refinery_fuel_at(observed, destination, player).is_none())
-            {
-                return Err("deployment pickup requires holding on a friendly refinery.");
+            if loading {
+                let pickup = spawn
+                    .input
+                    .path
+                    .last()
+                    .ok_or("a deployment pickup needs a destination.")?;
+                if supplies::refinery_fuel_at(observed, coordinate(pickup)?, player).is_none() {
+                    return Err("deployment pickup must end on a friendly refinery.");
+                }
             }
             if let Some(truck) = occupied.get(&destination) {
                 // A stationary deployment beside the factory can reserve a berth
@@ -661,6 +684,7 @@ impl FactoryPlanDraft {
             .map(|(deployment, order)| FactoryDeployment {
                 unit: deployment.unit,
                 destination: deployment.destination,
+                fuel: deployment.fuel,
                 order,
             })
             .collect();
@@ -713,12 +737,9 @@ fn start_supply_crate(scenario: &mut Scenario, factory: Coordinate) {
     }
 }
 
-/// Only successful deployments retain their source factory, and only for this turn.
-pub(crate) type DeploymentOrigins = BTreeMap<UnitId, Coordinate>;
-
 #[derive(Default)]
 pub(crate) struct Deployments {
-    pub(crate) origins: DeploymentOrigins,
+    pub(crate) ids: BTreeSet<UnitId>,
     pub(crate) orders: Vec<UnitOrder>,
 }
 
@@ -768,13 +789,20 @@ pub(crate) fn deploy(
     for (deployment, factory) in exits.into_values().flatten().chain(passengers) {
         let unit = deployment.unit;
         let id = unit.unit_id();
-        deployed.origins.insert(id, factory);
+        if !deployment
+            .fuel
+            .withdraw(scenario, unit.player_number(), factory)
+        {
+            issues.push(ResolutionIssue::DeploymentUnavailable(id));
+            continue;
+        }
+        deployed.ids.insert(id);
         scenario.units.push(unit);
         deployed.orders.push(deployment.order);
     }
     scenario
         .factory_units
-        .retain(|unit| !deployed.origins.contains_key(&unit.id));
+        .retain(|unit| !deployed.ids.contains(&unit.id));
     deployed
 }
 
@@ -916,7 +944,7 @@ pub(crate) fn load_passengers(
             continue;
         };
         let queued = queue.remove(index);
-        let mut passenger = queued.deployed_unit(player, factory);
+        let mut passenger = queued.deployed_unit(player, factory, 0);
         passenger.board(truck.unit_id());
         boarded.push(passenger);
     }
@@ -949,7 +977,7 @@ mod tests {
         combat::CombatKind,
         map::{Map, Terrain},
         map_definition::{BuildingPlacement, MapDefinition, TerrainPlacement},
-        scenario::ResourceKind,
+        scenario::{FUEL_PER_REFINERY_PER_TURN, ResourceKind},
         supplies::{CargoStock, GroundSupplyCrate},
         test_support::{FixtureValue, TestResult},
         turns::{
@@ -1674,7 +1702,7 @@ mod tests {
     }
 
     #[test]
-    fn vehicles_deploy_empty_and_cannot_move_on_arrival() -> TestResult {
+    fn vehicles_without_a_linked_refinery_deploy_empty() -> TestResult {
         for kind in [UnitKind::Tank, UnitKind::Truck] {
             let mut board = board()?;
             let mut turns = Turns::default();
@@ -1855,7 +1883,7 @@ mod tests {
     }
 
     #[test]
-    fn diagonal_refinery_serves_every_exit_only_on_the_deployment_turn() -> TestResult {
+    fn diagonal_refinery_fuels_every_exit_before_movement() -> TestResult {
         let refinery = Coordinate::new(0, 2);
         let exits = [
             WEST,
@@ -1896,14 +1924,146 @@ mod tests {
                 },
             )?;
             submit(&mut turns, &mut board, BLUE, FactoryOrdersInput::default())?;
-            assert_eq!(fuel(&board)?, 384);
-            assert_eq!(supplies::refinery_fuel_at(&board, refinery, RED), Some(0));
+            let opening = turns
+                .last_resolution
+                .as_ref()
+                .fixture()?
+                .frames
+                .first()
+                .fixture()?;
+            let vehicle = opening
+                .units
+                .iter()
+                .find(|unit| unit.unit_id() == tank.id)
+                .fixture()?;
+            assert_eq!(vehicle.fuel().fixture()?.current, 256);
+            let source = opening
+                .buildings
+                .iter()
+                .find(|b| b.position == refinery)
+                .fixture()?;
+            assert_eq!(source.stock.current, 0);
+            let (top_up, stored) = if supplies::adjacent(refinery, exit) {
+                (FUEL_PER_REFINERY_PER_TURN, 0)
+            } else {
+                (0, FUEL_PER_REFINERY_PER_TURN)
+            };
+            assert_eq!(fuel(&board)?, 256 + top_up);
+            assert_eq!(
+                supplies::refinery_fuel_at(&board, refinery, RED),
+                Some(stored)
+            );
 
             for side in PlayerNumber::ALL {
                 submit(&mut turns, &mut board, side, FactoryOrdersInput::default())?;
             }
-            let nearby = supplies::adjacent(refinery, exit);
-            assert_eq!(fuel(&board)?, if nearby { 512 } else { 384 });
+            assert_eq!(fuel(&board)?, 256 + 2 * top_up);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn shared_refineries_fund_routes_in_saved_order_and_only_charge_successes() -> TestResult {
+        let first = Coordinate::new(2, 1);
+        let second = Coordinate::new(2, 2);
+        let east_exit = Coordinate::new(4, 1);
+        let east_end = Coordinate::new(4, 2);
+        let west_exit = Coordinate::new(0, 1);
+        let west_end = Coordinate::new(0, 2);
+        for contested in [false, true] {
+            let mut board = board()?;
+            // Both factories draw from both refineries. Insert them in reverse order.
+            for (position, amount) in [(second, 240), (first, 300)] {
+                let mut source = Building::new(BuildingKind::Refinery, position, Some(RED));
+                source.stock.current = amount;
+                board.buildings.push(source);
+            }
+            let tank = FactoryUnit {
+                id: UnitId::parse("4").fixture()?,
+                factory: CENTER,
+                kind: UnitKind::Tank,
+                turns_left: 0,
+            };
+            let other = FactoryUnit {
+                id: UnitId::parse("3").fixture()?,
+                factory: WEST,
+                ..tank
+            };
+            board.factory_units.extend([other, tank]);
+            let mut advance = deploy(tank, east_exit);
+            advance.path = Some(vec![input(east_exit), input(east_end)]);
+            advance.attack_direction = Some(Direction::South);
+            let plan = |path| FactoryOrdersInput {
+                deployments: vec![
+                    advance.clone(),
+                    FactoryDeploymentInput {
+                        path: Some(path),
+                        ..deploy(other, west_exit)
+                    },
+                ],
+                ..Default::default()
+            };
+            // Only 28 remains for the second tank. Future production cannot fund its route.
+            let mut turns = Turns::default();
+            let steps = vec![input(west_exit), input(west_end)];
+            let mut too_far = steps.clone();
+            too_far.push(input(Coordinate::new(0, 3)));
+            let orders = holds(&board, RED)?;
+            assert_eq!(
+                turns.submit_with_factories(&mut board, RED, 1, orders, plan(too_far)),
+                Err("movement exceeds the unit's available fuel.")
+            );
+            assert!(turns.accepted_plan(RED).is_none());
+            let mut opponent = FactoryOrdersInput::default();
+            if contested {
+                let enemy = FactoryUnit {
+                    id: UnitId::parse("5").fixture()?,
+                    factory: EAST,
+                    kind: UnitKind::Infantry,
+                    turns_left: 0,
+                };
+                board.factory_units.push(enemy);
+                opponent.deployments.push(deploy(enemy, east_exit));
+            }
+            submit(&mut turns, &mut board, RED, plan(steps))?;
+            assert_eq!(supplies::refinery_fuel_at(&board, first, RED), Some(300));
+            assert_eq!(supplies::refinery_fuel_at(&board, second, RED), Some(240));
+            submit(&mut turns, &mut board, BLUE, opponent)?;
+
+            let opening = turns
+                .last_resolution
+                .as_ref()
+                .fixture()?
+                .frames
+                .first()
+                .fixture()?;
+            let stock = |position| -> TestResult<i32> {
+                Ok(opening
+                    .buildings
+                    .iter()
+                    .find(|b| b.position == position)
+                    .fixture()?
+                    .stock
+                    .current)
+            };
+            assert_eq!(stock(first)?, if contested { 300 } else { 0 });
+            assert_eq!(stock(second)?, if contested { 212 } else { 0 });
+            let moved = board
+                .units
+                .iter()
+                .find(|u| u.unit_id() == other.id)
+                .fixture()?;
+            assert_eq!(moved.board_position(), Some(west_end));
+            assert_eq!(moved.fuel().fixture()?.current, 0);
+            let attacker = board.units.iter().find(|u| u.unit_id() == tank.id);
+            if contested {
+                assert!(attacker.is_none());
+                assert!(board.factory_units.contains(&tank));
+            } else {
+                let attacker = attacker.fixture()?;
+                assert_eq!(attacker.board_position(), Some(east_end));
+                assert_eq!(attacker.fuel().fixture()?.current, 484);
+            }
         }
         Ok(())
     }
@@ -1949,8 +2109,8 @@ mod tests {
             assert_eq!(unit.fuel().fixture()?.current, received);
             let remaining = supplies::refinery_fuel_at(&board, first, RED).fixture()?
                 + supplies::refinery_fuel_at(&board, second, RED).fixture()?;
-            assert_eq!(remaining, 768 - received);
-            assert_eq!(supplies::refinery_fuel_at(&board, enemy, BLUE), Some(384));
+            assert_eq!(remaining, 640 - received);
+            assert_eq!(supplies::refinery_fuel_at(&board, enemy, BLUE), Some(320));
         }
         Ok(())
     }
@@ -1970,7 +2130,7 @@ mod tests {
     }
 
     #[test]
-    fn refinery_deployment_loads_freight_before_the_empty_truck_refuels() -> TestResult {
+    fn deploying_truck_draws_only_fuel_not_reserved_for_drums() -> TestResult {
         let exit = Coordinate::new(4, 1);
         let mut board = board()?;
         let truck = ready_truck_at_refinery(&mut board, exit)?;
@@ -1992,6 +2152,7 @@ mod tests {
         submit(&mut turns, &mut board, RED, factories)?;
         let plan = turns.accepted_plan(RED).fixture()?;
         let accepted = plan.factory_orders.deployments.first().fixture()?;
+        assert_eq!(accepted.unit.fuel().fixture()?.current, 176);
         assert!(accepted.path().is_empty());
         assert_eq!(accepted.load_crates(), 1);
         assert_eq!(accepted.refinery_fuel(), Some(1_024));
@@ -2006,18 +2167,90 @@ mod tests {
             .fixture()?;
         assert_eq!(deployed.board_position(), Some(exit));
         assert!(board.supply_crates.is_empty());
-        // Replenishment draws 512 from the newly loaded drum before the refinery.
+        // The truck tops up the remaining 336 from its drum at turn end.
         assert_eq!(deployed.fuel().fixture()?.current, 512);
         assert_eq!(
             deployed.supply_cargo,
-            [stock, CargoStock::new(ResourceKind::Fuel, 512)]
+            [stock, CargoStock::new(ResourceKind::Fuel, 688)]
         );
-        assert_eq!(supplies::refinery_fuel_at(&board, exit, RED), Some(304));
+        assert_eq!(supplies::refinery_fuel_at(&board, exit, RED), Some(64));
         Ok(())
     }
 
     #[test]
-    fn refinery_deployment_checks_the_exit_stock_and_boarding_passengers() -> TestResult {
+    fn deploying_truck_reserves_drums_at_its_route_end_and_only_loads_on_arrival() -> TestResult {
+        let exit = Coordinate::new(2, 1);
+        let refinery = Coordinate::new(4, 1);
+        for interrupted in [false, true] {
+            let mut board = board()?;
+            let truck = ready_truck_at_refinery(&mut board, refinery)?;
+            if interrupted {
+                board.units.last_mut().fixture()?.move_to(CENTER);
+            }
+            let tank = FactoryUnit {
+                id: UnitId::parse("4").fixture()?,
+                kind: UnitKind::Tank,
+                ..truck
+            };
+            board.factory_units.push(tank);
+            let stock = CargoStock::new(ResourceKind::Supply, 85);
+            board.supply_crates.push(GroundSupplyCrate {
+                position: refinery,
+                stock: stock.clone(),
+            });
+            let pickup = FactoryDeploymentInput {
+                path: Some(vec![input(exit), input(CENTER), input(refinery)]),
+                load_crates: Some(1),
+                refinery_fuel: Some(688),
+                pickup_ground_freight: Some(ResourceKind::Supply),
+                ..deploy(truck, exit)
+            };
+            let factories = FactoryOrdersInput {
+                deployments: vec![pickup, deploy(tank, Coordinate::new(3, 2))],
+                ..Default::default()
+            };
+            let mut turns = Turns::default();
+            submit(&mut turns, &mut board, RED, factories)?;
+            let plan = turns.accepted_plan(RED).fixture()?;
+            let accepted = &plan.factory_orders.deployments;
+            let moving = accepted.first().fixture()?;
+            assert_eq!(moving.destination(), exit);
+            assert_eq!(moving.path(), [exit, CENTER, refinery]);
+            assert_eq!(moving.load_crates(), 1);
+            assert_eq!(moving.refinery_fuel(), Some(688));
+            assert_eq!(moving.pickup_ground_freight(), Some(ResourceKind::Supply));
+            // The truck's 512 fuel and its drum exhaust the opening stock.
+            assert_eq!(moving.unit.fuel().fixture()?.current, 512);
+            assert_eq!(accepted.get(1).fixture()?.unit.fuel().fixture()?.current, 0);
+            submit(&mut turns, &mut board, BLUE, FactoryOrdersInput::default())?;
+            let deployed = board
+                .units
+                .iter()
+                .find(|unit| unit.unit_id() == truck.id)
+                .fixture()?;
+            let remaining = supplies::refinery_fuel_at(&board, refinery, RED).fixture()?;
+            if interrupted {
+                assert_eq!(deployed.board_position(), Some(exit));
+                assert!(deployed.supply_cargo.is_empty());
+                assert_eq!(board.supply_crates.first().fixture()?.stock, stock);
+                assert_eq!(remaining, 688 + FUEL_PER_REFINERY_PER_TURN);
+            } else {
+                assert_eq!(deployed.board_position(), Some(refinery));
+                assert!(board.supply_crates.is_empty());
+                // The drum replaces the 16 fuel spent before the pickup.
+                assert_eq!(deployed.fuel().fixture()?.current, 512);
+                assert_eq!(
+                    deployed.supply_cargo,
+                    [stock, CargoStock::new(ResourceKind::Fuel, 672)]
+                );
+                assert_eq!(remaining, FUEL_PER_REFINERY_PER_TURN);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn refinery_deployment_checks_the_pickup_stock_and_boarding_passengers() -> TestResult {
         let exit = Coordinate::new(4, 1);
         let mut board = board()?;
         let truck = ready_truck_at_refinery(&mut board, exit)?;
@@ -2043,7 +2276,21 @@ mod tests {
         elsewhere.destination = input(CENTER);
         assert_eq!(
             validate(elsewhere, orders.clone()).err(),
-            Some("deployment pickup requires holding on a friendly refinery.")
+            Some("deployment pickup must end on a friendly refinery.")
+        );
+        let mut leaving = load.clone();
+        leaving.path = Some(vec![input(exit), input(CENTER)]);
+        assert_eq!(
+            validate(leaving, orders.clone()).err(),
+            Some("deployment pickup must end on a friendly refinery.")
+        );
+        let mut arriving = load.clone();
+        arriving.destination = input(CENTER);
+        arriving.path = Some(vec![input(CENTER), input(exit)]);
+        // Reserving all 1,200 for drums leaves no fuel to reach the refinery.
+        assert_eq!(
+            validate(arriving, orders.clone()).err(),
+            Some("movement exceeds the unit's available fuel.")
         );
         let mut excess = load.clone();
         excess.refinery_fuel = Some(1_201);
@@ -2055,6 +2302,16 @@ mod tests {
         let deployment = accepted.factory_orders.deployments.first().fixture()?;
         assert_eq!(deployment.load_crates(), 2);
         assert_eq!(deployment.refinery_fuel(), Some(1_200));
+
+        // Trimming an older route's placement step must preserve the pickup.
+        let legacy = FactoryDeploymentInput {
+            path: Some(vec![input(CENTER), input(exit)]),
+            ..load.clone()
+        };
+        let normalized = validate(legacy, orders.clone()).fixture()?;
+        let pickup = normalized.factory_orders.deployments.first().fixture()?;
+        assert!(pickup.path().is_empty());
+        assert_eq!(pickup.refinery_fuel(), Some(1_200));
 
         orders.first_mut().fixture()?.path.push(input(exit));
         assert_eq!(
@@ -2087,12 +2344,12 @@ mod tests {
             submit(&mut turns, &mut board, player, factories)?;
         }
         assert_eq!(board.factory_units, [truck, enemy]);
-        assert_eq!(supplies::refinery_fuel_at(&board, exit, RED), Some(1_328));
+        assert_eq!(supplies::refinery_fuel_at(&board, exit, RED), Some(1_264));
         Ok(())
     }
 
     #[test]
-    fn drum_loading_precedes_factory_refueling_at_a_distant_exit() -> TestResult {
+    fn deployment_draw_leaves_promised_fuel_for_a_truck_at_the_refinery() -> TestResult {
         let mut definition = definition()?;
         let refinery = Coordinate::new(1, 2);
         let other = Coordinate::new(3, 3);
@@ -2140,7 +2397,7 @@ mod tests {
             .iter()
             .find(|unit| unit.unit_id() == tank.id)
             .fixture()?;
-        assert_eq!(deployed.fuel().fixture()?.current, 256);
+        assert_eq!(deployed.fuel().fixture()?.current, 128);
         let loaded = board
             .units
             .iter()
@@ -2150,8 +2407,8 @@ mod tests {
             loaded.supply_cargo,
             vec![CargoStock::new(ResourceKind::Fuel, 128)]
         );
-        assert_eq!(supplies::refinery_fuel_at(&board, refinery, RED), Some(0));
-        assert_eq!(supplies::refinery_fuel_at(&board, other, RED), Some(384));
+        assert_eq!(supplies::refinery_fuel_at(&board, refinery, RED), Some(64));
+        assert_eq!(supplies::refinery_fuel_at(&board, other, RED), Some(320));
         assert_eq!(
             serde_json::from_slice::<Scenario>(&serde_json::to_vec(&board)?)?,
             board
@@ -2225,7 +2482,7 @@ mod tests {
         submit(&mut turns, &mut board, RED, FactoryOrdersInput::default())?;
         submit(&mut turns, &mut board, BLUE, FactoryOrdersInput::default())?;
         assert_eq!(board.purse(RED).dollars(), 0);
-        assert_eq!(supplies::refinery_fuel_at(&board, refinery, RED), Some(384));
+        assert_eq!(supplies::refinery_fuel_at(&board, refinery, RED), Some(320));
         let resolution = turns.last_resolution.as_ref().fixture()?;
         assert!(
             resolution
@@ -2839,7 +3096,7 @@ mod tests {
     }
 
     #[test]
-    fn a_truck_deployed_beside_a_refinery_can_pick_up_a_field_gun_next_turn() -> TestResult {
+    fn a_truck_can_move_to_pick_up_a_field_gun_on_deployment() -> TestResult {
         let mut definition = definition()?;
         let refinery = Coordinate::new(2, 2);
         definition.buildings.push(BuildingPlacement {
@@ -2866,46 +3123,17 @@ mod tests {
             ..Default::default()
         };
         *board.units.first_mut().fixture()? = occupant(UnitKind::FieldGun);
-        assert_eq!(
-            AcceptedTurnPlan::validate(&board, RED, holds(&board, RED)?, plan).err(),
-            Some("movement exceeds the unit's available fuel.")
-        );
         let occupied_exit = FactoryOrdersInput {
             deployments: vec![deploy(truck, pickup)],
             ..Default::default()
         };
         assert!(accept_factories(&board, RED, occupied_exit).is_err());
-
-        let mut turns = Turns::default();
-        submit(
-            &mut turns,
-            &mut board,
-            RED,
-            FactoryOrdersInput {
-                deployments: vec![deploy(truck, exit)],
-                ..Default::default()
-            },
-        )?;
-        submit(&mut turns, &mut board, BLUE, FactoryOrdersInput::default())?;
-        let deployed = board
-            .units
-            .iter()
-            .find(|unit| unit.unit_id() == truck.id)
-            .fixture()?;
-        assert_eq!(deployed.board_position(), Some(exit));
-        assert_eq!(deployed.fuel().fixture()?.current, 384);
-        assert_eq!(supplies::refinery_fuel_at(&board, refinery, RED), Some(0));
-
-        let mut orders = holds(&board, RED)?;
-        let collect = orders
-            .iter_mut()
-            .find(|order| UnitId::parse(&order.unit_id) == Some(truck.id))
-            .fixture()?;
-        collect.path.extend([input(WEST), input(pickup)]);
         let mut blocked = board.clone();
         *blocked.units.first_mut().fixture()? = occupant(UnitKind::Tank);
-        assert!(turns::validate(&blocked, RED, orders.clone()).is_err());
-        turns.submit(&mut board, RED, 2, orders)?;
+        assert!(accept_factories(&blocked, RED, plan.clone()).is_err());
+
+        let mut turns = Turns::default();
+        submit(&mut turns, &mut board, RED, plan)?;
         submit(&mut turns, &mut board, BLUE, FactoryOrdersInput::default())?;
         let deployed = board
             .units
@@ -2913,6 +3141,12 @@ mod tests {
             .find(|unit| unit.unit_id() == truck.id)
             .fixture()?;
         assert_eq!(deployed.board_position(), Some(pickup));
+        // Two empty-truck steps before boarding and local replenishment.
+        assert_eq!(
+            deployed.fuel().fixture()?.current,
+            256 - 16 + FUEL_PER_REFINERY_PER_TURN
+        );
+        assert_eq!(supplies::refinery_fuel_at(&board, refinery, RED), Some(0));
         let gun = board
             .units
             .iter()
@@ -3518,7 +3752,7 @@ mod tests {
         let mut issues = Vec::new();
         let contested = super::deploy(&mut board, &mut [red.clone(), blue], &mut issues);
         assert!(contested.orders.is_empty());
-        assert!(contested.origins.is_empty());
+        assert!(contested.ids.is_empty());
         assert_eq!(board.factory_units.len(), 3);
         board.units.first_mut().fixture()?.move_to(destination);
         let blocked = super::deploy(
@@ -3527,7 +3761,7 @@ mod tests {
             &mut issues,
         );
         assert!(blocked.orders.is_empty());
-        assert!(blocked.origins.is_empty());
+        assert!(blocked.ids.is_empty());
         assert!(issues.is_empty());
         assert_eq!(board.factory_units.len(), 3);
         board

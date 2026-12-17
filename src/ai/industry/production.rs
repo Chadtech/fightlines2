@@ -1,7 +1,5 @@
 //! Spend the shared cash budget and find local fuel for new vehicles.
-use super::{
-    Planner, coordinate, destination, has_refueling_exit, in_fuel_range, refinery_supplies_factory,
-};
+use super::{Planner, coordinate, destination, has_refueling_exit, in_fuel_range};
 use crate::{
     ai::{
         coordinate_input, distance,
@@ -10,11 +8,10 @@ use crate::{
     },
     factory::{
         self, FactoryDeploymentInput, FactoryOrdersInput, FactoryProduct, FactoryPurchaseInput,
-        FactoryUnit,
     },
     map::Coordinate,
     player_number::PlayerNumber,
-    scenario::{BuildingKind, Direction, Scenario, Unit, UnitKind},
+    scenario::{BuildingKind, Direction, Fuel, Scenario, Unit, UnitKind},
     turns::{AcceptedTurnPlan, UnitOrderInput},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -148,29 +145,38 @@ impl Forecast {
 impl Planner<'_> {
     fn advancing_deployment(
         &self,
-        unit: &FactoryUnit,
-        exit: Coordinate,
+        recruit: &Unit,
         target: Option<Coordinate>,
         reserved: &BTreeSet<Coordinate>,
+        fuel_sources: &[Destination],
     ) -> Result<Option<FactoryDeploymentInput>, &'static str> {
-        if unit.kind != UnitKind::Infantry {
+        if recruit.kind() != UnitKind::Infantry && recruit.kind() != UnitKind::Tank {
             return Ok(None);
         }
         let Some(goal) = target else {
             return Ok(None);
         };
-        let recruit = Unit::starting(unit.id, self.player, unit.kind, exit, None);
-        let path = route(self.board, &recruit, goal, reserved, true)?;
+        let mut path = route(self.board, recruit, goal, reserved, true)?;
+        if recruit.kind() == UnitKind::Tank {
+            while path.len() > 1
+                && !logistics::can_refuel_after(self.board, recruit, &path, fuel_sources)?
+            {
+                path.pop();
+            }
+        }
         let Some(&[from, to]) = path.last_chunk::<2>() else {
             return Ok(None);
         };
         let Some(direction) = Direction::between(from, to) else {
             return Ok(None);
         };
+        let exit = recruit
+            .board_position()
+            .ok_or("the AI recruit has no deployment square.")?;
         Ok(Some(FactoryDeploymentInput {
             path: Some(path.into_iter().map(coordinate_input).collect()),
             attack_direction: Some(direction),
-            ..FactoryDeploymentInput::stationary(unit.id, coordinate_input(exit))
+            ..FactoryDeploymentInput::stationary(recruit.unit_id(), coordinate_input(exit))
         }))
     }
 
@@ -195,11 +201,19 @@ impl Planner<'_> {
                     .any(|cargo| cargo.passengers.contains(&u.id.to_string()))
         }) {
             let target = self.enemy_factory(unit.factory);
-            let needs_local_fuel = unit.kind.uses_fuel()
-                && !refinery_supplies_factory(self.board, self.player, unit.factory);
+            let fuel = if unit.kind.uses_fuel() {
+                factory::deployment_fuel(self.board, self.player, orders, result, unit)?
+            } else {
+                0
+            };
+            // Below half a tank, wait where ordinary replenishment can
+            // reach the vehicle. The factory only supplies opening stock.
+            let needs_local_fuel =
+                Fuel::for_kind(unit.kind).is_some_and(|tank| fuel < tank.maximum / 2);
             let mut exits = neighbors(unit.factory)
                 .chain(std::iter::once(unit.factory))
                 .filter(|p| !reserved.contains(p) && factory::passable(self.board, unit.kind, *p))
+                .filter(|p| !needs_local_fuel || in_fuel_range(&fuel_sources, *p))
                 .collect::<Vec<_>>();
             exits.sort_by_cached_key(|p| {
                 let range = target.map_or(0, |t| distance(*p, t));
@@ -216,14 +230,15 @@ impl Planner<'_> {
                     .filter_map(Unit::board_position)
                     .filter(|t| distance(*t, *p) <= 2)
                     .count() as i32;
-                let stranded = needs_local_fuel && !in_fuel_range(&fuel_sources, *p);
-                (
-                    stranded,
-                    range * 10 + logistics + threat * 15 + self.jitter(4),
-                )
+                range * 10 + logistics + threat * 15 + self.jitter(4)
             });
             'exits: for p in exits {
-                let advance = self.advancing_deployment(unit, p, target, &reserved)?;
+                let advance = if needs_local_fuel {
+                    None
+                } else {
+                    let recruit = unit.deployed_unit(self.player, p, fuel);
+                    self.advancing_deployment(&recruit, target, &reserved, &fuel_sources)?
+                };
                 let stationary = FactoryDeploymentInput::stationary(unit.id, coordinate_input(p));
                 // If moving conflicts with another order, try the same exit
                 // without movement before trying the next exit.

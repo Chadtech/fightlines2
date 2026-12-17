@@ -3,9 +3,9 @@ module Game.MovePlanning exposing
     , MovePurpose(..)
     , Routes(..)
     , canAttackInPlace
+    , canStart
     , canStop
     , extendPath
-    , hasAttackDestination
     , options
     , previewTo
     , purpose
@@ -59,42 +59,59 @@ type alias MovePlanning =
 ----------------------------------------------------------------
 
 
-{-| Once readiness and a shot are affordable, a free origin is
-enough to enable attack move. Only search if it is reserved.
+{-| Vehicles need a reachable stop for ordinary movement. An
+attack move can use a free origin without spending any fuel.
 -}
-hasAttackDestination :
-    Map
+canStart :
+    MovePurpose
+    -> Map
     -> Factory.Transport
     -> List Movement.Rule
     -> Unit
     -> InvariantCheck Movement.InvariantViolation Bool
-hasAttackDestination map projected movementRules unit =
-    case Unit.mapPosition unit of
-        Just origin ->
-            let
-                accepts : Movement.Option -> Bool
-                accepts =
-                    attackStop projected unit
-            in
-            if accepts (Movement.start origin) then
-                IC.happy True
+canStart movePurpose map projected movementRules unit =
+    let
+        canTravel :
+            (Movement.Option -> Bool)
+            -> InvariantCheck Movement.InvariantViolation Bool
+        canTravel accepts =
+            case Movement.planningRule movementRules unit of
+                Ok rule ->
+                    Movement.anyDestination
+                        accepts
+                        rule
+                        map
+                        projected.units
+                        (movementUnit movePurpose unit)
+                        |> IC.happy
+
+                Err violation ->
+                    IC.violated violation False
+    in
+    case movePurpose of
+        NormalMove ->
+            if usesFuel unit then
+                canTravel (normalStop projected unit)
 
             else
-                case Movement.planningRule movementRules unit of
-                    Ok rule ->
-                        Movement.anyDestination
-                            accepts
-                            rule
-                            map
-                            projected.units
-                            (movementUnit AttackMove unit)
-                            |> IC.happy
+                IC.happy True
 
-                    Err violation ->
-                        IC.violated violation False
+        AttackMove ->
+            case Unit.mapPosition unit of
+                Just origin ->
+                    let
+                        accepts : Movement.Option -> Bool
+                        accepts =
+                            attackStop projected unit
+                    in
+                    if accepts (Movement.start origin) then
+                        IC.happy True
 
-        Nothing ->
-            IC.happy False
+                    else
+                        canTravel accepts
+
+                Nothing ->
+                    IC.happy False
 
 
 {-| The caller resolves the unit's physical origin before starting a route.
@@ -117,9 +134,16 @@ start movePurpose map projected movementRules unit origin =
         legalRoutes travel =
             case movePurpose of
                 NormalMove ->
-                    List.filter (normalStop projected unit) travel
-                        |> NormalRoutes
-                        |> Just
+                    let
+                        stops : List Movement.Option
+                        stops =
+                            List.filter (normalStop projected unit) travel
+                    in
+                    if List.isEmpty stops && usesFuel unit then
+                        Nothing
+
+                    else
+                        Just (NormalRoutes stops)
 
                 AttackMove ->
                     List.filter (attackStop projected unit) (initial :: travel)
@@ -238,6 +262,11 @@ canStop planning destination =
 ----------------------------------------------------------------
 -- HELPERS --
 ----------------------------------------------------------------
+
+
+usesFuel : Unit -> Bool
+usesFuel unit =
+    (unit.resources |> Maybe.andThen .fuel) /= Nothing
 
 
 {-| Resolve transport reservations once when filtering a unit's destinations.

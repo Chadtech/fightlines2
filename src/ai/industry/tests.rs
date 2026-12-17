@@ -3,6 +3,7 @@ use crate::{
     factory::{FactoryCrateStock, FactoryProduct, FactoryUnit},
     map::Map,
     map_definition::MapDefinition,
+    scenario::FUEL_PER_REFINERY_PER_TURN,
     test_support::{FixtureValue, TestResult},
     turns::Turns,
 };
@@ -81,7 +82,7 @@ fn empty_army_buys_and_deploys_reinforcements() -> TestResult {
 }
 
 #[test]
-fn a_diagonal_refinery_frees_vehicles_to_use_the_best_exits() -> TestResult {
+fn empty_vehicles_deploy_within_normal_refueling_range() -> TestResult {
     let mut board = board()?;
     let refinery = board
         .buildings
@@ -90,7 +91,12 @@ fn a_diagonal_refinery_frees_vehicles_to_use_the_best_exits() -> TestResult {
         .fixture()?;
     refinery.stock.current = 0;
     let source = refinery.position;
-    for (id, kind) in [("1", UnitKind::Tank), ("2", UnitKind::Truck)] {
+    // Only two exits touch the refinery. Leave the third vehicle ready.
+    for (id, kind) in [
+        ("1", UnitKind::Tank),
+        ("2", UnitKind::Truck),
+        ("3", UnitKind::Tank),
+    ] {
         board.factory_units.push(FactoryUnit {
             id: UnitId::parse(id).fixture()?,
             factory: HOME,
@@ -103,7 +109,7 @@ fn a_diagonal_refinery_frees_vehicles_to_use_the_best_exits() -> TestResult {
     assert_eq!(orders.deployments.len(), 2);
     for deployment in &orders.deployments {
         assert!(deployment.path.is_none());
-        assert!(!supplies::adjacent(
+        assert!(supplies::adjacent(
             source,
             coordinate(&deployment.destination)
         ));
@@ -116,9 +122,72 @@ fn a_diagonal_refinery_frees_vehicles_to_use_the_best_exits() -> TestResult {
     );
     assert!(turns.submit(&mut board, BLUE, 1, vec![])?.is_empty());
     assert_eq!(board.units.len(), 2);
+    let waiting = UnitId::parse("3").fixture()?;
+    assert!(
+        board
+            .factory_units
+            .iter()
+            .any(|unit| unit.id == waiting && unit.turns_left == 0)
+    );
     for vehicle in &board.units {
-        assert_eq!(vehicle.fuel().fixture()?.current, 64);
+        assert_eq!(
+            vehicle.fuel().fixture()?.current,
+            FUEL_PER_REFINERY_PER_TURN / 2
+        );
     }
+    Ok(())
+}
+
+#[test]
+fn new_tanks_share_opening_stock_and_keep_enough_to_return() -> TestResult {
+    let mut board = board()?;
+    let refinery = board
+        .buildings
+        .iter_mut()
+        .find(|building| building.kind == BuildingKind::Refinery)
+        .fixture()?;
+    let source = refinery.position;
+    refinery.stock.current = 256;
+    for id in ["1", "2"] {
+        board.factory_units.push(FactoryUnit {
+            id: UnitId::parse(id).fixture()?,
+            factory: HOME,
+            kind: UnitKind::Tank,
+            turns_left: 0,
+        });
+    }
+
+    let orders = decide(&board, 1, &mut [], &mut Memory::default())?;
+    assert_eq!(orders.deployments.len(), 2);
+    let first = orders.deployments.first().fixture()?;
+    let second = orders.deployments.get(1).fixture()?;
+    let exit = coordinate(&first.destination);
+    assert!(!supplies::adjacent(source, exit));
+    assert_eq!(first.attack_direction, Some(Direction::East));
+    let path = first.path.as_ref().fixture()?;
+    assert_eq!(coordinate(path.first().fixture()?), exit);
+    let end = coordinate(path.last().fixture()?);
+    // Three steps leave enough for the five-step return. A fourth
+    // would require 280 fuel for the round trip.
+    assert_eq!(end, Coordinate::new(5, 1));
+    assert!(second.path.is_none());
+    let waiting = coordinate(&second.destination);
+    assert!(supplies::adjacent(source, waiting));
+
+    let mut turns = Turns::default();
+    turns.submit_with_factories(&mut board, RED, 1, vec![], orders)?;
+    turns.submit(&mut board, BLUE, 1, vec![])?;
+    let fuel_at = |position| -> TestResult<i32> {
+        let tank = board
+            .units
+            .iter()
+            .find(|unit| unit.board_position() == Some(position))
+            .fixture()?;
+        Ok(tank.fuel().fixture()?.current)
+    };
+    assert_eq!(fuel_at(end)?, 172);
+    assert_eq!(fuel_at(waiting)?, FUEL_PER_REFINERY_PER_TURN);
+    assert_eq!(supplies::refinery_fuel_at(&board, source, RED), Some(0));
     Ok(())
 }
 

@@ -348,6 +348,7 @@ mod tests {
                 "depots":[
                     {"position":{"x":1,"y":1},"kind":"Factory","owner":"Player1"},
                     {"position":{"x":4,"y":1},"kind":"Factory","owner":"Player1"},
+                    {"position":{"x":5,"y":2},"kind":"Refinery","owner":"Player1"},
                     {"position":{"x":6,"y":1},"kind":"Factory","owner":"Player2"}
                 ],
                 "units":[
@@ -366,7 +367,8 @@ mod tests {
             {"id":12, "factory":{"x":4,"y":1}, "kind":"Infantry", "turns_left":0},
             {"id":13, "factory":{"x":6,"y":1}, "kind":"Infantry", "turns_left":0},
             {"id":14, "factory":{"x":1,"y":1}, "kind":"Infantry", "turns_left":0},
-            {"id":15, "factory":{"x":4,"y":1}, "kind":"Infantry", "turns_left":0}
+            {"id":15, "factory":{"x":4,"y":1}, "kind":"Infantry", "turns_left":0},
+            {"id":16, "factory":{"x":4,"y":1}, "kind":"Truck", "turns_left":0}
         ]))?;
         let mut archive = Archive {
             started: GameStarted {
@@ -396,7 +398,9 @@ mod tests {
                 {"unit_id":"11", "destination":{"x":1,"y":0}},
                 {"unit_id":"12", "destination":{"x":5,"y":1}},
                 {"unit_id":"14", "destination":{"x":1,"y":1}, "path":[{"x":1,"y":1},{"x":0,"y":1}]},
-                {"unit_id":"15", "destination":{"x":4,"y":0}}
+                {"unit_id":"15", "destination":{"x":4,"y":0}},
+                {"unit_id":"16", "destination":{"x":4,"y":2},
+                 "path":[{"x":4,"y":2},{"x":5,"y":2}], "load_crates":1, "refinery_fuel":64}
             ]}
         }))?;
         let blue: Submission = serde_json::from_value(json!({
@@ -435,7 +439,7 @@ mod tests {
                 .iter()
                 .map(|order| order.unit_id.to_string())
                 .collect::<Vec<_>>(),
-            ["1", "2", "3", "10", "11", "14", "15"]
+            ["1", "2", "3", "10", "11", "14", "15", "16"]
         );
         let holding_unit = UnitId::parse("11").fixture()?;
         let hold = orders
@@ -455,6 +459,14 @@ mod tests {
             [Coordinate::new(1, 1), Coordinate::new(0, 1)]
         );
         assert_eq!(movement.stopped_at, None);
+        let truck = UnitId::parse("16").fixture()?;
+        let pickup = orders
+            .iter()
+            .find(|order| order.unit_id == truck)
+            .fixture()?;
+        assert_eq!(pickup.kind, UnitOrderKind::Move);
+        assert_eq!(pickup.path, [Coordinate::new(4, 2), Coordinate::new(5, 2)]);
+        assert_eq!(pickup.stopped_at, None);
 
         let mut resolution = turns.last_resolution.fixture()?;
         inspect_resolution(&mut resolution, &orders);

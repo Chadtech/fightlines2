@@ -236,7 +236,7 @@ mod tests {
         truck
             .supply_cargo
             .push(CargoStock::new(ResourceKind::Supply, 256));
-        board.units.get_mut(1).fixture()?.set_supplies_for_test(16);
+        board.units.get_mut(1).fixture()?.set_supplies_for_test(20);
 
         let player = PlayerNumber::Player1;
         let turn = ForecastTurn {
@@ -333,7 +333,7 @@ mod tests {
             .fixture()?
             .supply_cargo
             .push(CargoStock::new(ResourceKind::Supply, 256));
-        board.units.get_mut(1).fixture()?.set_supplies_for_test(16);
+        board.units.get_mut(1).fixture()?.set_supplies_for_test(20);
 
         let truck = board.units.first().fixture()?;
         let infantry = board.units.get(1).fixture()?;

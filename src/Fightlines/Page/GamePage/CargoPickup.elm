@@ -15,13 +15,14 @@ import Fightlines.View.CargoPicker as CargoPicker
 import Game.CargoChoice as CargoChoice exposing (CargoChoice)
 import Game.Coordinate exposing (Coordinate)
 import Game.Factory as Factory
+import Game.Factory.DeploymentFuel as DeploymentFuel
 import Game.Factory.Plan as Plan exposing (Plan)
 import Game.Factory.QueuedUnit as QueuedUnit exposing (QueuedUnit)
 import Game.OrderPlanning as OrderPlanning
 import Game.PlannedOrder as PlannedOrder exposing (PlannedOrder)
 import Game.PlannedTransport as PlannedTransport
 import Game.Supply as Supply
-import Game.Unit exposing (Unit)
+import Game.Unit as Unit exposing (Unit)
 import Game.UnitId exposing (UnitId)
 import Game.UnitStats exposing (UnitStats)
 import Util.List as ListUtil
@@ -91,10 +92,26 @@ selection player context planning =
     case planning of
         OrderPlanning.ChoosingDeploymentCargo pickup ->
             let
-                -- A new truck starts empty on an unreserved square.
+                -- Passengers can meet a new truck at the refinery.
+                truck : Unit
+                truck =
+                    Unit.setOnMap
+                        (Plan.finalPosition pickup.deployment)
+                        pickup.unit
+
+                projected : Factory.Transport
+                projected =
+                    Factory.transport context.reinforcements
+                        (truck :: context.units)
+                        pickup.orders
+
                 draft : Pickup
                 draft =
-                    { room = pickup.unit.cargoCapacity
+                    { room =
+                        PlannedTransport.cargoRoom
+                            projected.units
+                            truck
+                            projected.orders
                     , selected = pickup.choices
                     }
             in
@@ -303,6 +320,7 @@ factorySelection player context orders position pickup =
             Factory.previewUnit
                 player
                 context.unitStats
+                DeploymentFuel.empty
                 passenger
                 |> Maybe.map
                     (CargoPicker.Passenger

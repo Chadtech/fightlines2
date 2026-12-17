@@ -38,7 +38,7 @@ import Api.Enum.Direction as Facing
 import Api.Enum.Entrenchment as Entrenchment
 import Api.Enum.PlayerNumber as PlayerNumber exposing (PlayerNumber)
 import Api.Enum.SpriteFacing as SpriteFacing
-import Api.Enum.UnitKind as UnitKind exposing (UnitKind)
+import Api.Enum.UnitKind as UnitKind
 import Api.Object
 import Api.Object.FactoryCrateStock as CrateApi
 import Api.Object.FactorySnapshot as FactoryApi
@@ -47,6 +47,7 @@ import Game.Building as Building exposing (Building)
 import Game.Coordinate as Coordinate exposing (Coordinate)
 import Game.Direction as Direction
 import Game.Dollars as Dollars exposing (Dollars)
+import Game.Factory.DeploymentFuel as DeploymentFuel
 import Game.Factory.Plan as Plan exposing (Plan)
 import Game.Factory.Price as Price exposing (Price)
 import Game.Factory.QueuedUnit as QueuedUnit exposing (QueuedUnit)
@@ -58,10 +59,9 @@ import Game.Purse as Purse exposing (Purse)
 import Game.SpriteFacing as UnitSpriteFacing
 import Game.Terrain exposing (Terrain)
 import Game.Unit as Unit exposing (Unit)
-import Game.Unit.Fuel as Fuel
 import Game.Unit.Location as Location
 import Game.UnitId exposing (UnitId)
-import Game.UnitStats exposing (UnitStats)
+import Game.UnitStats as UnitStats exposing (UnitStats)
 import Graphql.SelectionSet as SS exposing (SelectionSet)
 import Util.List as ListUtil
 
@@ -650,7 +650,7 @@ transport reinforcements units orders =
                 Plan.AttackMove _ _ ->
                     { projected | reserved = destination :: reserved }
 
-                Plan.LoadDrums load ground ->
+                Plan.LoadDrums _ load ground ->
                     let
                         drums : PlannedOrder.BuildingLoad
                         drums =
@@ -663,7 +663,7 @@ transport reinforcements units orders =
                         Nothing ->
                             pickup (PlannedOrder.Loading drums)
 
-                Plan.PickUpGroundFreight kind ->
+                Plan.PickUpGroundFreight _ kind ->
                     pickup (PlannedOrder.PickingUpGroundFreight kind Nothing)
 
                 _ ->
@@ -887,17 +887,13 @@ reservations player units orders reinforcements =
     }
 
 
-statsFor : List UnitStats -> UnitKind -> Maybe UnitStats
-statsFor stats kind =
-    ListUtil.find (\spec -> spec.movement.kind == kind) stats
-
-
 previewUnit :
     PlayerNumber
     -> List UnitStats
+    -> DeploymentFuel.Allocation
     -> QueuedUnit
     -> Maybe Unit
-previewUnit player stats queued =
+previewUnit player stats fuel queued =
     let
         makeUnit : UnitStats -> Unit
         makeUnit spec =
@@ -925,7 +921,7 @@ previewUnit player stats queued =
                 Just
                     { hitPoints = { current = spec.maximumHitPoints, maximum = spec.maximumHitPoints }
                     , supplies = spec.supplies
-                    , fuel = Maybe.map (Fuel.setCurrent 0) spec.fuel
+                    , fuel = Maybe.map (DeploymentFuel.forVehicle fuel queued) spec.fuel
                     , supplyCargo = []
                     , exhaustionTurnsRemaining = Nothing
                     }
@@ -936,7 +932,7 @@ previewUnit player stats queued =
             , location = Location.OnMap queued.factory
             }
     in
-    statsFor stats queued.kind
+    UnitStats.forKind queued.kind stats
         |> Maybe.map makeUnit
 
 

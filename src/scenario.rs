@@ -1,6 +1,6 @@
 use crate::{
     combat,
-    factory::{self, DeploymentOrigins, FactoryCrateStock, FactoryUnit},
+    factory::{self, FactoryCrateStock, FactoryUnit},
     map::{Coordinate, Map, MapError, Terrain},
     map_definition::MapDefinition,
     money::{Income, Purse},
@@ -17,8 +17,9 @@ use std::{collections::BTreeSet, fmt};
 use crate::test_support::COMBINED_ARMS_MAP;
 
 const CITY_INCOME_DOLLARS: i32 = 512;
-pub(crate) const FUEL_PER_REFINERY_PER_TURN: i32 = 128;
-const STARTING_INCOME_TURNS: i32 = 2;
+const STARTING_CASH_INCOME_TURNS: i32 = 2;
+const STARTING_REFINERY_FUEL: i32 = 256;
+pub(crate) const FUEL_PER_REFINERY_PER_TURN: i32 = 64;
 
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, GraphQLEnum, Serialize, Deserialize,
@@ -177,7 +178,7 @@ pub struct Fuel {
 }
 
 impl Fuel {
-    fn for_kind(kind: UnitKind) -> Option<Self> {
+    pub(crate) fn for_kind(kind: UnitKind) -> Option<Self> {
         match kind {
             UnitKind::Tank | UnitKind::Truck => Some(Self {
                 current: 512,
@@ -226,7 +227,7 @@ impl Supplies {
 impl Supplies {
     fn for_kind(kind: UnitKind) -> Self {
         let movement_per_tile = match kind {
-            UnitKind::Infantry => 9,
+            UnitKind::Infantry => 13,
             UnitKind::FieldGun => 24,
             UnitKind::Tank => 0,
             UnitKind::Truck => 0,
@@ -524,7 +525,7 @@ impl Building {
         let stock = match kind.resource_kind() {
             Some(resource) => ResourceStock::depot(resource),
             None if kind == BuildingKind::Refinery => ResourceStock {
-                current: STARTING_INCOME_TURNS * FUEL_PER_REFINERY_PER_TURN,
+                current: STARTING_REFINERY_FUEL,
                 maximum: supplies::rules().fuel_depot_capacity,
             },
             None => ResourceStock {
@@ -942,7 +943,7 @@ impl Scenario {
             last_factory_unit_ids: Vec::new(),
             last_shared_factory_unit_id: None,
         };
-        for _ in 0..STARTING_INCOME_TURNS {
+        for _ in 0..STARTING_CASH_INCOME_TURNS {
             scenario.collect_cash_income();
         }
         Ok(scenario)
@@ -1092,19 +1093,10 @@ impl Scenario {
         unit.physical_position(&self.units)
     }
 
-    #[cfg(test)]
-    pub fn finish_turn_resources(&mut self, turn_number: i32) -> ResourceSettlement {
-        self.settle_resources(turn_number, &DeploymentOrigins::new())
-    }
-
     /// Replenish, charge upkeep, advance exhaustion, and remove losses and their cargo.
     /// Return the last resource snapshot for death presentation and actual upkeep spending.
-    pub(crate) fn settle_resources(
-        &mut self,
-        turn_number: i32,
-        deployments: &DeploymentOrigins,
-    ) -> ResourceSettlement {
-        let full_city_units = supplies::replenish(self, turn_number, deployments);
+    pub(crate) fn finish_turn_resources(&mut self, turn_number: i32) -> ResourceSettlement {
+        let full_city_units = supplies::replenish(self, turn_number);
         let mut upkeep = PlayerNumber::ALL.map(|player_number| SupplyConsumption {
             player_number,
             amount: 0,
@@ -1233,12 +1225,14 @@ mod tests {
         };
         board.buildings = vec![refinery(0), refinery(1)];
         let first = board.buildings.first_mut().fixture()?;
+        assert_eq!(first.stock.current, 256);
         first.stock.current = first.stock.maximum - 1;
         board.produce_refinery_fuel();
+        assert_eq!(board.buildings.get(1).fixture()?.stock.current, 320);
         board.produce_refinery_fuel();
         let first = board.buildings.first().fixture()?;
         assert_eq!(first.stock.current, first.stock.maximum);
-        assert_eq!(board.buildings.get(1).fixture()?.stock.current, 512);
+        assert_eq!(board.buildings.get(1).fixture()?.stock.current, 384);
 
         let mut saved = serde_json::to_value(&board)?;
         assert!(saved.get("fuel_reserves").is_none());
@@ -1385,12 +1379,12 @@ mod tests {
     #[test]
     fn walking_terrain_supply_costs_reserve_upkeep_and_charge_entered_tiles() -> TestResult<()> {
         for (kind, sketch, expected) in [
-            (UnitKind::Infantry, "...", 18),
-            (UnitKind::Infantry, ".::", 18),
-            (UnitKind::Infantry, ".%%", 26),
-            (UnitKind::Infantry, ".##", 26),
-            (UnitKind::Infantry, ".^^", 26),
-            (UnitKind::Infantry, ".%#", 26),
+            (UnitKind::Infantry, "...", 26),
+            (UnitKind::Infantry, ".::", 26),
+            (UnitKind::Infantry, ".%%", 34),
+            (UnitKind::Infantry, ".##", 34),
+            (UnitKind::Infantry, ".^^", 34),
+            (UnitKind::Infantry, ".%#", 34),
             (UnitKind::FieldGun, "...", 48),
             (UnitKind::FieldGun, ".%%", 48),
             (UnitKind::FieldGun, ".##", 48),
@@ -1842,7 +1836,7 @@ mod tests {
                 }
             );
             let (maximum, movement_per_tile) = match unit.kind {
-                UnitKind::Infantry => (192, 9),
+                UnitKind::Infantry => (192, 13),
                 UnitKind::FieldGun => (196, 24),
                 UnitKind::Tank => (128, 0),
                 UnitKind::Truck => (96, 0),

@@ -339,11 +339,12 @@ remain eligible.
 
 ## Fuel
 
-Tanks and trucks placed on the map start with 512/512 fuel. Vehicles built
-at a factory deploy empty. At zero fuel, **move** is disabled. A tank with
-enough supplies can still **attack move** in place. Choose a direction to
-fire from the deployment square. At turn end, a friendly [refinery](#refineries)
-on any of the eight squares around the factory can fuel them at any exit.
+Tanks and trucks placed on the map start with 512/512 fuel. New vehicles
+draw fuel from friendly [refineries](#refineries) next to their factory
+as they deploy. From any exit, **move** is available immediately if the
+vehicle can reach a legal destination with its remaining fuel.
+A tank with enough supplies can still **attack move** in place, even at
+zero fuel. Choose a direction to fire from the deployment square.
 
 Each successfully entered non-road tile
 costs tanks 28 fuel; road tiles cost 20. Trucks spend 8 fuel plus 2 per occupied
@@ -470,13 +471,21 @@ Hidden positions and route segments are withheld from responses.
 
 ## Supplies and replenishment
 
-Infantry start with 192/192 supplies; field guns start with 196/196; tanks start
-with 128/128; trucks start with 96/96. Every unit spends 4 supplies per resolved turn, even when holding or stopped
-by an encounter. Infantry spend 9 supplies per plain or beach tile and 13 per hill, forest, or mountain tile;
-field guns spend 24 supplies per tile. Tanks and trucks use fuel
-for movement and spend no movement supplies. Movement reserves the turn's upkeep before spending
-supplies. Infantry need at least 13 supplies for a plain or beach tile or 17 for hills, forest, or mountains; field guns need at least 28. Tank movement needs enough fuel but no additional supplies beyond upkeep.
+Infantry start with 192/192 supplies, field guns with 196/196, tanks with
+128/128, and trucks with 96/96. Every unit spends 4 supplies per resolved turn,
+even when holding or stopped by an encounter.
+
+Infantry spend 13 supplies per plain, road, or beach tile and 17 per hill,
+forest, or mountain tile. Field guns spend 24 supplies per tile. Movement
+reserves the turn's upkeep, so infantry need at least 17 supplies to enter a
+plain, road, or beach and 21 to enter hills, forest, or mountains. Field guns
+need at least 28. Tanks and trucks use fuel and spend no supplies on movement.
 Units below these thresholds can still hold.
+
+For example, marching two plain tiles per turn costs 30 supplies including
+upkeep. After five such turns without combat or resupply, infantry have 42
+of their original 192 supplies left. Riding in a truck costs only upkeep.
+
 Units become exhausted when supplies reach zero after turn upkeep. They remain
 alive at their current health but cannot fight, and have two full turns to receive
 supplies. For example, a unit exhausted at the end of turn 5 dies at the end of
@@ -859,20 +868,21 @@ blinks and remains steady with reduced motion. During play, only the owner
 can see this count.
 
 Move a truck onto a friendly refinery or hold it there to **load fuel drums**.
-If you deploy a truck directly onto the refinery, choose **hold position**
-to open the same dialog. **Proceed without loading** keeps the deployment.
-The truck can take only the fuel already stored there. Each drum holds up to
-1,024 fuel. For example, a refinery with 1,200 fuel can fill one drum and
-put 176 in a second if the truck has two open berths. The truck must reach
-that refinery to collect the load.
+This works on the turn you deploy the truck. Choose **move** to drive from
+the deployment square to the refinery, or **hold position** if you deploy
+directly onto it. **Proceed without loading** keeps the deployment and any
+planned route.
+The picker offers the fuel left after planned deployments. For example, if
+a new truck takes 512 fuel from a refinery holding 640, it can load the
+remaining 128 into a drum. Each drum holds up to 1,024 fuel. Saving a drum
+order reserves that amount for the truck. It must reach the intact refinery
+to collect the load.
 
-After movement, combat, and loading, each surviving refinery produces 128 fuel
+After movement, combat, and loading, each surviving refinery produces 64 fuel
 up to its capacity. Depots and drums refill vehicles first. Each refinery
 then shares its own fuel, including this turn's production, among friendly
-vehicles on its square or one square north, east, south, or west. It also
-serves vehicles deployed this turn from a friendly factory on any of the
-eight neighboring squares. Each vehicle gets one share per refinery, even
-if both the vehicle and its factory are in range. The first recipient
+vehicles on its square or one square north, east, south, or west. This
+includes newly deployed vehicles that finish in range. The first recipient
 rotates each turn as at depots.
 
 A refinery with 1 HP still stores and produces fuel at the normal rate.
@@ -964,9 +974,9 @@ With reduced motion enabled, the indicator stays steady.
 When a unit is ready, choose **deploy**, then select a highlighted square on
 the map. The factory square and its four orthogonal neighbors are eligible
 when free and passable. The unit appears on the chosen square with its order
-menu open. Choose **hold position** to deploy there. Infantry and field guns
-can **move** from that square. Infantry and tanks can **attack move** in
-place, and infantry can also advance on **attack move**. Saving the order leaves you
+menu open. Choose **hold position** to deploy there or **move** to leave
+that square. Infantry and tanks can **attack move** in place or along a
+route. Vehicles need enough fuel to travel. Saving the order leaves you
 on the battlefield. Click the factory again to open its dialog. Before
 submitting, you can revoke the deployment there or select the unit on the map
 and choose **revoke order**. The unit returns to its factory's deploy list,
@@ -1016,15 +1026,18 @@ unloading. When freight is on the factory square, the same
 Cargo stays at the factory if the truck fails to arrive. Destroying a factory
 destroys its remaining stock.
 
-New tanks and trucks deploy with empty tanks and can first move on the
-following turn. A truck that loads drums on its [refinery](#refineries)
-deployment square can draw from those drums to fill its own tank at turn end.
-If a [friendly refinery](#refineries) sits next to the factory, even
-diagonally, it can refuel a new vehicle at turn end **on any deployment
-square**. For example, a refinery northwest of the factory can fuel a truck
-deployed to the east. This applies only on the deployment turn. Vehicles
-can also refuel as usual from nearby refineries, fuel depots, and drums.
-Infantry and field guns use no fuel.
+**Available fuel** shows how much stored fuel the factory can still draw
+from friendly refineries on the eight squares around it, including diagonals.
+New tanks and trucks draw up to 512 fuel each in the order you save their
+deployments. A refinery west of the factory can fuel a tank deploying to
+the east before it moves or faces an ambush. If several refineries can
+supply the factory, it draws from west to east, then north to south within
+each column. Fuel reserved for drums stays set aside.
+
+Revoking a deployment frees its fuel. A blocked or contested deployment
+uses none. If no fuel is available, the vehicle can still deploy empty.
+At turn end, vehicles can refuel as usual from nearby refineries, fuel
+depots, and drums. Infantry and field guns use no fuel.
 
 Place factories with the **factory** brush in the map editor's **buildings** group.
 

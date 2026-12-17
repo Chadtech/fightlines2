@@ -52,6 +52,7 @@ type alias Choice =
 type Availability
     = Enabled
     | Disabled
+    | NoMoveDestination
     | NoAttackDestination
 
 

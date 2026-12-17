@@ -410,7 +410,7 @@ impl AcceptedTurnPlan {
         // Freeze visibility before projecting any of the player's planned spawns.
         let observation = observe(scenario, player);
         let mut factory =
-            FactoryPlanDraft::prepare(scenario, &observation, player, factory_inputs)?;
+            FactoryPlanDraft::prepare(scenario, &observation, player, &inputs, factory_inputs)?;
         let unit_count = inputs.len();
         let mut orders = validate_orders(scenario, &observation, player, inputs, &mut factory)?;
         // Validation appends each deployment order after the battlefield orders.
@@ -1013,19 +1013,7 @@ fn validate_orders(
             )?;
             Some(BuildingLoad::Factory(cargo))
         } else if let Some(available) = refinery_balance {
-            // Only one truck can end at this square. No other order can
-            // draw from its stock before drum loading.
-            let capacity = supplies::rules().fuel_drum_capacity;
-            let maximum = capacity * load_crates as i32;
-            let minimum = maximum - capacity + 1;
-            // Count-only orders fill up to the local stock, including a partial last drum.
-            let fuel = input.refinery_fuel.unwrap_or(available.min(maximum));
-            if available < minimum || fuel > available {
-                return Err("this refinery does not have enough fuel for these drums.");
-            }
-            if !(minimum..=maximum).contains(&fuel) {
-                return Err("the reserved fuel must match the number of drums.");
-            }
+            let fuel = supplies::drum_fuel(available, load_crates as i32, input.refinery_fuel)?;
             Some(BuildingLoad::Refinery { fuel })
         } else if load_crates > 0 {
             let nearby: Vec<_> = planning_scenario
@@ -1518,7 +1506,7 @@ impl Turns {
             let initial_units = scenario.units.clone();
             let dismounts = dismount_orders(scenario, &orders);
             let opening = OpeningUnits {
-                deployed: reinforcements.origins.keys().copied().collect(),
+                deployed: reinforcements.ids,
                 awaiting_unload: dismounts.iter().map(|order| order.unit_id).collect(),
             };
             let movement = movement_resolution::resolve_transport(
@@ -1880,7 +1868,7 @@ impl Turns {
                 units
             };
             scenario.produce_refinery_fuel();
-            let settlement = scenario.settle_resources(self.number, &reinforcements.origins);
+            let settlement = scenario.finish_turn_resources(self.number);
             let cash_income = scenario.collect_cash_income();
             for report in &mut reports {
                 report.income_earned = cash_income[report.player_number.index()];
@@ -1975,6 +1963,7 @@ mod tests {
         combat::CombatKind,
         map::{self, Map, RoadShape},
         map_definition::MapDefinition,
+        scenario::FUEL_PER_REFINERY_PER_TURN,
         test_support::{FixtureValue, TestResult},
         visibility,
     };
@@ -2671,7 +2660,7 @@ mod tests {
 
     #[test]
     fn attack_move_charges_readiness_each_turn_without_an_encounter() -> TestResult<()> {
-        for (attacker_id, movement_cost) in [("1", 9), ("11", 0)] {
+        for (attacker_id, movement_cost) in [("1", 13), ("11", 0)] {
             let mut scenario = Scenario::combined_arms_fixture().fixture()?;
             scenario.map = Map::from_ascii(".....").fixture()?;
             scenario.buildings.clear();
@@ -2896,10 +2885,7 @@ mod tests {
             validate(&scenario, PlayerNumber::Player1, invalid).err(),
             Some("an attack move in place requires a facing direction.")
         );
-        let mut low_supplies = scenario.clone();
-        low_supplies.units[0].set_supplies_for_test(29);
-        assert!(validate(&low_supplies, PlayerNumber::Player1, attack(&low_supplies)?).is_err());
-        for (sketch, required) in [("....", 30), (".%%.", 38), (".##.", 38)] {
+        for (sketch, required) in [("....", 38), (".%%.", 46), (".##.", 46)] {
             let mut terrain_scenario = scenario.clone();
             terrain_scenario.map = Map::from_ascii(sketch).fixture()?;
             terrain_scenario.units[0].set_supplies_for_test(required - 1);
@@ -2940,7 +2926,7 @@ mod tests {
                 .find(|unit| unit.id() == "6")
                 .fixture()?;
             assert_eq!(attacker.board_position(), Some(Coordinate::new(1, 0)));
-            assert_eq!(attacker.supplies().current(), 171);
+            assert_eq!(attacker.supplies().current(), 167);
             assert_eq!(target.hit_points().current(), 2);
             assert_eq!(target.supplies().current(), 188);
             assert_eq!(
@@ -3537,7 +3523,7 @@ mod tests {
             .fixture()?;
         assert_eq!(passenger.board_position(), Some(Coordinate::new(8, 8)));
         assert_eq!(passenger.hit_points().current(), 2);
-        assert_eq!(passenger.supplies().current(), 179);
+        assert_eq!(passenger.supplies().current(), 175);
         let gun = scenario
             .units
             .iter()
@@ -4078,8 +4064,8 @@ mod tests {
                 Coordinate::new(2, 7)
             );
         }
-        assert_eq!(vehicle(&mut scenario, "1")?.supplies().current(), 179);
-        assert_eq!(vehicle(&mut scenario, "2")?.supplies().current(), 170);
+        assert_eq!(vehicle(&mut scenario, "1")?.supplies().current(), 175);
+        assert_eq!(vehicle(&mut scenario, "2")?.supplies().current(), 162);
         assert_eq!(
             turns
                 .last_resolution
@@ -4108,7 +4094,7 @@ mod tests {
                 Coordinate::new(1, 8)
             );
         }
-        assert_eq!(vehicle(&mut scenario, "1")?.supplies().current(), 175);
+        assert_eq!(vehicle(&mut scenario, "1")?.supplies().current(), 171);
         assert_eq!(vehicle(&mut scenario, "4")?.fuel().fixture()?.current, 488);
         let mut player1 = holds(&scenario, PlayerNumber::Player1)?;
         set_path(&mut player1, "1", &[(1, 8), (0, 8)])?;
@@ -4140,7 +4126,7 @@ mod tests {
                 .fixture()?,
             Coordinate::new(1, 7)
         );
-        assert_eq!(vehicle(&mut scenario, "1")?.supplies().current(), 162);
+        assert_eq!(vehicle(&mut scenario, "1")?.supplies().current(), 154);
 
         Ok(())
     }
@@ -4198,9 +4184,9 @@ mod tests {
             assert_eq!(infantry.carrier_id(), None);
             let ready = attacking || action == UnitOrderKind::StandGround;
             let expected = 192
-                - 9
+                - 13
                 - 4
-                - if moving { 18 } else { 0 }
+                - if moving { 26 } else { 0 }
                 - if ready { 4 } else { 0 }
                 - if attacking { 4 } else { 0 };
             assert_eq!(
@@ -4368,7 +4354,7 @@ mod tests {
     fn dismount_orders_reserve_unloading_cost_and_require_the_assigned_exit() -> TestResult<()> {
         let mut scenario = infantry_dismount_fixture()?;
         let infantry = vehicle(&mut scenario, "1")?;
-        infantry.set_supplies_for_test(29);
+        infantry.set_supplies_for_test(37);
         let mut orders = infantry_dismount_inputs(&scenario)?;
         let order = orders
             .iter_mut()
@@ -4531,7 +4517,7 @@ mod tests {
             vehicle(&mut scenario, "2")?.board_position(),
             Some(Coordinate::new(0, 9))
         );
-        assert_eq!(vehicle(&mut scenario, "1")?.supplies().current(), 179);
+        assert_eq!(vehicle(&mut scenario, "1")?.supplies().current(), 175);
         Ok(())
     }
 
@@ -4559,7 +4545,7 @@ mod tests {
             let infantry_id = infantry.unit_id();
             assert_eq!(infantry.board_position(), Some(Coordinate::new(0, 9)));
             assert_eq!(infantry.carrier_id(), None);
-            assert_eq!(infantry.supplies().current(), 170);
+            assert_eq!(infantry.supplies().current(), 162);
             assert_eq!(
                 vehicle(&mut scenario, "5")?.board_position(),
                 Some(Coordinate::new(0, 10))
@@ -4603,7 +4589,7 @@ mod tests {
             Some(Coordinate::new(0, 8))
         );
         assert_eq!(vehicle(&mut scenario, "2")?.carrier_id(), Some(truck));
-        assert_eq!(vehicle(&mut scenario, "1")?.supplies().current(), 179);
+        assert_eq!(vehicle(&mut scenario, "1")?.supplies().current(), 175);
         assert_eq!(vehicle(&mut scenario, "2")?.supplies().current(), 188);
         let events = &turns.last_resolution.as_ref().fixture()?.events;
         let movement_index = events
@@ -4921,13 +4907,46 @@ mod tests {
     }
 
     #[test]
+    fn infantry_march_range_without_resupply() -> TestResult<()> {
+        for (terrain, distance, remaining) in
+            [(map::Terrain::Plain, 12, 12), (map::Terrain::Forest, 10, 2)]
+        {
+            let mut scenario = Scenario::combined_arms_fixture().fixture()?;
+            scenario.map = Map::new(16, 1, terrain, BTreeMap::new()).fixture()?;
+            scenario.buildings.clear();
+            scenario
+                .units
+                .retain(|unit| unit.id() == "1" || unit.id() == "6");
+            vehicle(&mut scenario, "1")?.move_to(Coordinate::new(0, 0));
+            vehicle(&mut scenario, "6")?.move_to(Coordinate::new(15, 0));
+
+            let mut turns = Turns::default();
+            let player = PlayerNumber::Player1;
+            for x in (0..distance).step_by(2) {
+                let mut orders = holds(&scenario, player)?;
+                set_path(&mut orders, "1", &[(x, 0), (x + 1, 0), (x + 2, 0)])?;
+                resolve_orders(&mut scenario, &mut turns, orders)?;
+            }
+            let infantry = vehicle(&mut scenario, "1")?;
+            assert_eq!(infantry.supplies().current(), remaining);
+            let mut orders = holds(&scenario, player)?;
+            set_path(&mut orders, "1", &[(distance, 0), (distance + 1, 0)])?;
+            assert_eq!(
+                validate(&scenario, player, orders).err(),
+                Some("movement exceeds supplies available after upkeep.")
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn supplies_charge_upkeep_once_and_walking_movement_only() -> TestResult<()> {
         let mut scenario = Scenario::combined_arms_fixture().fixture()?;
         scenario.buildings.clear();
         let mut turns = Turns::default();
         for unit in &mut scenario.units {
             let supplies = match unit.kind() {
-                UnitKind::Infantry => 22,
+                UnitKind::Infantry => 30,
                 UnitKind::FieldGun => 28,
                 UnitKind::Tank => 20,
                 UnitKind::Truck => 12,
@@ -4948,7 +4967,7 @@ mod tests {
             .fixture()?;
         assert!(scenario.units.iter().all(|unit| unit.supplies().current()
             == match unit.kind() {
-                UnitKind::Infantry => 22,
+                UnitKind::Infantry => 30,
                 UnitKind::FieldGun => 28,
                 UnitKind::Tank => 20,
                 UnitKind::Truck => 12,
@@ -4996,7 +5015,7 @@ mod tests {
                 .all(|frame| !frame.units.iter().any(|unit| unit.id() == "6"))
         );
         for id in ["2", "6"] {
-            assert_eq!(vehicle(&mut scenario, id)?.supplies().current(), 18);
+            assert_eq!(vehicle(&mut scenario, id)?.supplies().current(), 26);
         }
         // The gun spends 24 walking supplies and 4 upkeep, exhausting its 28.
         assert!(scenario.units.iter().any(|unit| unit.id() == "13"));
@@ -5101,8 +5120,8 @@ mod tests {
         assert_eq!(scenario.units.last().fixture()?.supplies().current(), 20);
         turns.submit(&mut scenario, owner.opponent(), 1, other)?;
 
-        // Walking costs 9. The city adds 1 before the normal 4 upkeep.
-        for (turn, expected, spending) in [(1, 8, 13), (2, 5, 4)] {
+        // Walking costs 13. The city adds 1 before the normal 4 upkeep.
+        for (turn, expected, spending) in [(1, 4, 17), (2, 1, 4)] {
             if turn == 2 {
                 resolve_holds(&mut scenario, &mut turns)?;
             }
@@ -5165,8 +5184,8 @@ mod tests {
         turns
             .submit(&mut scenario, PlayerNumber::Player2, 1, player2)
             .fixture()?;
-        assert_eq!(vehicle(&mut scenario, "1")?.supplies().current(), 179);
-        assert_eq!(vehicle(&mut scenario, "6")?.supplies().current(), 179);
+        assert_eq!(vehicle(&mut scenario, "1")?.supplies().current(), 175);
+        assert_eq!(vehicle(&mut scenario, "6")?.supplies().current(), 175);
         assert_eq!(
             scenario
                 .physical_position(
@@ -5654,7 +5673,7 @@ mod tests {
 
         let truck = vehicle(&mut scenario, "1")?;
         assert_eq!(truck.board_position(), Some(Coordinate::new(1, 0)));
-        assert_eq!(truck.fuel().fixture()?.current, 140);
+        assert_eq!(truck.fuel().fixture()?.current, 76);
         assert_eq!(
             supplies::refinery_fuel_at(&scenario, refinery, player),
             Some(0)
@@ -5670,10 +5689,10 @@ mod tests {
             .iter()
             .find(|unit| unit.id() == "1")
             .fixture()?;
-        assert_eq!(truck.fuel().fixture()?.current, 140);
+        assert_eq!(truck.fuel().fixture()?.current, 76);
 
         resolve_holds(&mut scenario, &mut turns)?;
-        assert_eq!(vehicle(&mut scenario, "1")?.fuel().fixture()?.current, 268);
+        assert_eq!(vehicle(&mut scenario, "1")?.fuel().fixture()?.current, 140);
         assert_eq!(
             supplies::refinery_fuel_at(&scenario, refinery, player),
             Some(0)
@@ -5932,8 +5951,8 @@ mod tests {
                 Some(Coordinate::new(2, 0))
             );
             assert_eq!(vehicle(&mut scenario, "4")?.fuel().fixture()?.current, 488);
-            assert_eq!(vehicle(&mut scenario, "1")?.supplies().current(), 170);
-            assert_eq!(vehicle(&mut scenario, "2")?.supplies().current(), 179);
+            assert_eq!(vehicle(&mut scenario, "1")?.supplies().current(), 162);
+            assert_eq!(vehicle(&mut scenario, "2")?.supplies().current(), 175);
             assert_eq!(
                 turns
                     .last_resolution
@@ -6420,8 +6439,8 @@ mod tests {
         );
         for (unit, original) in scenario.units.iter().zip(&initial.units) {
             let (position, supplies) = match unit.id().as_str() {
-                "1" => (Coordinate::new(3, 6), 179),
-                "6" => (Coordinate::new(4, 6), 179),
+                "1" => (Coordinate::new(3, 6), 175),
+                "6" => (Coordinate::new(4, 6), 175),
                 _ => (
                     original.board_position().fixture()?,
                     original.supplies().current() - 4,
@@ -6982,13 +7001,10 @@ mod tests {
             ]
         );
 
-        assert_eq!(
-            supplies::refinery_fuel_at(&one_truck, first, red),
-            Some(128)
-        );
+        assert_eq!(supplies::refinery_fuel_at(&one_truck, first, red), Some(64));
         assert_eq!(
             supplies::refinery_fuel_at(&one_truck, second, red),
-            Some(640)
+            Some(576)
         );
 
         // The combined stock would cover both orders, but the second
@@ -7016,8 +7032,8 @@ mod tests {
                 vec![supplies::CargoStock::new(ResourceKind::Fuel, fuel)]
             );
         }
-        assert_eq!(supplies::refinery_fuel_at(&board, first, red), Some(640));
-        assert_eq!(supplies::refinery_fuel_at(&board, second, red), Some(128));
+        assert_eq!(supplies::refinery_fuel_at(&board, first, red), Some(576));
+        assert_eq!(supplies::refinery_fuel_at(&board, second, red), Some(64));
         Ok(())
     }
 
@@ -7246,7 +7262,7 @@ mod tests {
                     let expected_stock = if destroyed {
                         0
                     } else if kind == BuildingKind::Refinery {
-                        starting_stock + 128
+                        starting_stock + FUEL_PER_REFINERY_PER_TURN
                     } else {
                         starting_stock
                     };

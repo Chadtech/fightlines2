@@ -1163,21 +1163,27 @@ supplyChecks rules =
                     map
                         |> setMapBaseTile Terrain.Forest
 
+                infantrySupplies : Supplies
+                infantrySupplies =
+                    { current = 37
+                    , maximum = 192
+                    , upkeepPerTurn = 4
+                    , roughTerrainSurcharge = 4
+                    , movementPerTile = 13
+                    }
+
                 infantry : Unit.Unit
                 infantry =
                     unit
-                        |> Unit.setResources
-                            (Maybe.map
-                                (\resources ->
-                                    resources
-                                        |> UnitResources.setSupplies
-                                            (supplies
-                                                |> Supplies.setCurrent 8
-                                                |> setSuppliesMovementPerTile 3
-                                                |> setSuppliesRoughTerrainSurcharge 1
-                                            )
-                                )
-                                unit.resources
+                        |> Unit.mapResources
+                            (UnitResources.setSupplies infantrySupplies)
+
+                suppliedInfantry : Unit.Unit
+                suppliedInfantry =
+                    unit
+                        |> Unit.mapResources
+                            (UnitResources.setSupplies
+                                (Supplies.setCurrent 38 infantrySupplies)
                             )
 
                 roughTrace : Maybe Movement.Option
@@ -1190,10 +1196,7 @@ supplyChecks rules =
                         (map
                             |> setMapBaseTile terrain
                         )
-                        (supplies
-                            |> setSuppliesMovementPerTile 9
-                            |> setSuppliesRoughTerrainSurcharge 4
-                        )
+                        infantrySupplies
                         [ { x = 0, y = 0 }, { x = 1, y = 0 } ]
                         == expected
 
@@ -1231,46 +1234,38 @@ supplyChecks rules =
                         )
                         == Just 0
                     )
-                , test "two forest squares retain infantry mobility"
+                , test "38 supplies cover two forest squares and upkeep"
                     (Movement.options []
                         rules
                         roughMap
-                        [ unit ]
-                        (infantry
-                            |> Unit.setResources
-                                (Maybe.map
-                                    (\resources ->
-                                        resources
-                                            |> UnitResources.setSupplies
-                                                (supplies
-                                                    |> Supplies.setCurrent 9
-                                                    |> setSuppliesMovementPerTile 3
-                                                    |> setSuppliesRoughTerrainSurcharge 1
-                                                )
-                                    )
-                                    infantry.resources
-                                )
-                        )
+                        [ suppliedInfantry ]
+                        suppliedInfantry
                         |> List.any (\option -> option.destination == { x = 2, y = 0 } && option.cost == 4)
                     )
-                , test "terrain supplies restrict otherwise reachable routes" (Movement.options [] rules roughMap [ infantry ] infantry |> List.all (\option -> List.length option.path <= 2))
+                , test "37 supplies cover only one forest square"
+                    (Movement.options []
+                        rules
+                        roughMap
+                        [ infantry ]
+                        infantry
+                        |> List.map (.path >> List.length)
+                        |> (==) [ 2, 2 ]
+                    )
                 , test "terrain supply cost is paid on entered squares"
                     (Movement.supplyCost roughMap
-                        (supplies
-                            |> setSuppliesMovementPerTile 3
-                            |> setSuppliesRoughTerrainSurcharge 1
-                        )
+                        infantrySupplies
                         [ { x = 0, y = 0 }, { x = 1, y = 0 }, { x = 2, y = 0 } ]
-                        == 8
+                        == 34
                     )
                 , test "infantry movement supply costs match each passable terrain"
                     (List.all
                         terrainSupplyCostMatches
-                        [ ( Terrain.Plain, 9 )
-                        , ( Terrain.Beach, 9 )
-                        , ( Terrain.Hills, 13 )
-                        , ( Terrain.Forest, 13 )
-                        , ( Terrain.Mountains, 13 )
+                        [ ( Terrain.Plain, 13 )
+                        , ( Terrain.Beach, 13 )
+                        , ( Terrain.Road Road.EastWest, 13 )
+                        , ( Terrain.Hills, 17 )
+                        , ( Terrain.Forest, 17 )
+                        , ( Terrain.Mountains, 17 )
                         ]
                     )
                 , test "rough terrain trace extensions reserve upkeep" (roughTrace |> Maybe.andThen (\path -> Movement.trace rules roughMap [ infantry ] infantry path { x = 2, y = 0 }) |> (==) Nothing)

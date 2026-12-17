@@ -687,11 +687,11 @@ mod tests {
             )
         };
         let infantry = board.units.first_mut().fixture()?;
-        infantry.set_supplies_for_test(31);
+        infantry.set_supplies_for_test(39);
         let maximum = infantry.supplies().maximum();
         let values_with_refill = extract(&board, &source_seen, 1);
         let (base, refill) = values_with_refill.split_last_chunk::<5>().fixture()?;
-        // Two forest steps cost 26 provisions plus 4 upkeep. The enemy on
+        // Two forest steps cost 34 provisions plus 4 upkeep. The enemy on
         // the first forest step is hidden and cannot affect the estimate.
         assert_eq!(*refill, [1.0, 0.0, 1.0, 0.0, ratio(1, maximum)]);
         let ordinary = values(
@@ -712,7 +712,7 @@ mod tests {
         assert_eq!(*refill, [0.0, 1.0, 0.0, 0.0, 0.0]);
 
         let infantry = board.units.first_mut().fixture()?;
-        infantry.set_supplies_for_test(27);
+        infantry.set_supplies_for_test(35);
         let waited = extract(&board, &source_seen, 2);
         let (_, refill) = waited.split_last_chunk::<5>().fixture()?;
         assert_eq!(*refill, [0.0, 1.0, 0.0, 0.0, 0.0]);
@@ -740,12 +740,12 @@ mod tests {
         let (_, refill) = depleted.split_last_chunk::<5>().fixture()?;
         assert_eq!(*refill, [0.0, 1.0, 0.0, 1.0, 0.0]);
 
-        // The city cannot fund today's walk. Waiting costs 3, so 33
-        // is enough to keep the 30-supply route open next turn.
+        // The city cannot fund today's walk. Waiting costs 3, so 41
+        // is enough to keep the 38-supply route open next turn.
         for (current, expected) in [
-            (29, [0.0, 1.0, 0.0, 0.0, 0.0]),
-            (32, [1.0, 0.0, 1.0, 0.0, ratio(2, maximum)]),
-            (33, [1.0, 0.0, 0.0, 0.0, ratio(3, maximum)]),
+            (37, [0.0, 1.0, 0.0, 0.0, 0.0]),
+            (40, [1.0, 0.0, 1.0, 0.0, ratio(2, maximum)]),
+            (41, [1.0, 0.0, 0.0, 0.0, ratio(3, maximum)]),
         ] {
             board
                 .units

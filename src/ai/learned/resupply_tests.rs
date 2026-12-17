@@ -41,7 +41,7 @@ fn infantry_reaches_an_own_drop_before_upkeep_puts_it_out_of_reach() -> TestResu
     .fixture()?
     .scenario()
     .fixture()?;
-    board.units.first_mut().fixture()?.set_supplies_for_test(39);
+    board.units.first_mut().fixture()?.set_supplies_for_test(47);
     board.units.get_mut(1).fixture()?.supply_cargo.extend([
         CargoStock::new(ResourceKind::Supply, 43),
         CargoStock::new(ResourceKind::Supply, 11),
@@ -67,15 +67,15 @@ fn infantry_reaches_an_own_drop_before_upkeep_puts_it_out_of_reach() -> TestResu
     submit(&mut board, &mut turns, orders)?;
     observe(&mut memory, &board, &turns)?;
 
-    // Two forest steps and upkeep cost thirty supplies. Holding for one
-    // more turn leaves twenty-seven, so the same path is then unaffordable.
+    // Two forest steps and upkeep cost 38 supplies. Holding for one
+    // more turn leaves 35, so the same path is then unaffordable.
     let infantry = board.units.first().fixture()?;
     let resupply_path = [
         Coordinate::new(4, 5),
         Coordinate::new(4, 4),
         RESUPPLY_POSITION,
     ];
-    assert_eq!(infantry.supplies().current(), 31);
+    assert_eq!(infantry.supplies().current(), 39);
     assert!(
         infantry
             .supplies()
@@ -136,9 +136,9 @@ fn infantry_accounts_for_a_truck_sharing_its_last_chance_refill() -> TestResult 
     board.units.get_mut(1).fixture()?.set_supplies_for_test(28);
     assert!(visibility::visible_tiles(&board, LEARNED).contains(&CRATE_POSITION));
 
-    // Walking costs eighteen. Only the larger crate provides enough to make
+    // Walking costs 26. Only the larger crate provides enough to make
     // the trip worthwhile after the infantry and truck split its supplies.
-    for (stock, path_length, provisions) in [(20, 1, 19), (40, 3, 21)] {
+    for (stock, path_length, provisions) in [(28, 1, 27), (56, 3, 29)] {
         let mut board = board.clone();
         board.supply_crates = vec![GroundSupplyCrate {
             position: CRATE_POSITION,
@@ -158,7 +158,7 @@ fn infantry_accounts_for_a_truck_sharing_its_last_chance_refill() -> TestResult 
             board.units.first().fixture()?.supplies().current(),
             provisions
         );
-        assert_eq!(board.units.get(1).fixture()?.supplies().current(), 44);
+        assert_eq!(board.units.get(1).fixture()?.supplies().current(), 52);
     }
     Ok(())
 }
@@ -219,7 +219,7 @@ fn visible_refill_board() -> TestResult<Scenario> {
     .fixture()?
     .scenario()
     .fixture()?;
-    board.units.first_mut().fixture()?.set_supplies_for_test(23);
+    board.units.first_mut().fixture()?.set_supplies_for_test(31);
     Ok(board)
 }
 

@@ -10,9 +10,9 @@ import Time
 
 current : String
 current =
-    "45"
+    "46"
 
 
 releasedAt : Time.Posix
 releasedAt =
-    Time.millisToPosix 1797453857000
+    Time.millisToPosix 1797486022000

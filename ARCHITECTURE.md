@@ -67,18 +67,19 @@ for UI decisions, the [map guide](docs/MAPS.md) for map authoring, and the
   ambush shots. Attack movers can answer later frontal collisions in either
   phase while they can afford another shot and upkeep. Indirect fire follows
   that phase. Replenishment precedes upkeep and exhaustion.
-- Each refinery owns its fuel in `Building.stock`. A truck deploying onto a
-  friendly refinery carries its pickup in its factory order. Only successful
-  deployments join the ordinary transport orders. Validate a truck's load
-  against the opening stock at its destination and load that amount after
-  combat only if it reaches the intact friendly refinery. Each surviving
+- Each refinery owns its fuel in `Building.stock`. [Factory fuel](src/factory/fuel.rs)
+  reserves drum loads against opening stock, then allocates fuel to vehicles
+  in deployment order. Draw from intact friendly refineries within one square
+  of the factory, including diagonals, in coordinate (x, y) order. Use that
+  allocation for route validation and the Elm preview. Debit the reserved
+  amounts only on successful deployment, before the opening frame and ambushes.
+  Blocked exits leave their allocations in stock. A deploying truck carries
+  its drum pickup in its factory order. Reserve drums at the end of its route
+  or at the deployment square if the truck holds. Only successful
+  deployments join ordinary transport orders. Load the reserved amount after
+  combat only if the truck reaches the intact friendly refinery. Each surviving
   refinery produces fuel before automatic replenishment. Depots and freight
-  refill first, then each refinery serves nearby friendly vehicles. Factory
-  vehicles deploy empty. For each successful deployment, carry the producing
-  factory's coordinate through this turn's settlement only. A refinery within
-  one square of that factory, including diagonals, can also refuel the new
-  vehicle. An eligible vehicle participates once per refinery even when its
-  own position also qualifies.
+  refill first, then each refinery serves nearby friendly vehicles by final position.
   Keep refinery stock private to its owner during play, independently of
   which players can see the building's condition.
 - If an accepted deployment or factory pickup loses a reserved unit, skip

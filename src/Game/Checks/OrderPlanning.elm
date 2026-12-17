@@ -22,6 +22,7 @@ import Game.Direction as Direction
 import Game.DirectionPlanning as DirectionPlanning exposing (DirectionPlanning)
 import Game.Dollars as Dollars
 import Game.Factory as Factory
+import Game.Factory.DeploymentFuel as DeploymentFuel
 import Game.Factory.Plan as Plan
 import Game.Factory.QueuedUnit exposing (QueuedUnit)
 import Game.IndirectFirePlanning as IndirectFirePlanning exposing (IndirectFirePlanning)
@@ -33,12 +34,13 @@ import Game.OrderDependencies as OrderDependencies
 import Game.OrderPlanning as OrderPlanning
 import Game.PlannedOrder as PlannedOrder
 import Game.PlannedTransport as PlannedTransport
+import Game.Road as Road
 import Game.Selection as Selection exposing (Selection(..), UnitInteraction(..))
 import Game.Supply as Supply exposing (CargoStock)
-import Game.Terrain as Terrain
+import Game.Terrain as Terrain exposing (Terrain)
 import Game.TurnLifecycle as TurnLifecycle
 import Game.Unit as Unit exposing (Unit)
-import Game.Unit.Fuel as Fuel
+import Game.Unit.Fuel as Fuel exposing (Fuel)
 import Game.Unit.Location as Location exposing (Location)
 import Game.Unit.Supplies
 import Game.UnitId as UnitId exposing (UnitId)
@@ -108,7 +110,8 @@ checks =
                 ++ deployingTruckChecks truckId passengerId infantryId
                 ++ factoryBoardingChecks infantryId truckId passengerId
                 ++ factorySubmissionChecks infantryId truckId passengerId
-                ++ factoryFuelChecks truckId infantryId
+                ++ factoryFuelChecks truckId infantryId passengerId
+                ++ vehicleMoveChecks truckId passengerId
                 ++ factoryCrateChecks truckId
                 ++ factoryUnloadReservationChecks infantryId truckId passengerId
                 ++ reservedFactoryDestinationChecks infantryId passengerId
@@ -129,8 +132,8 @@ checks =
             [ "could not construct planning fixture IDs" ]
 
 
-factoryFuelChecks : UnitId -> UnitId -> List String
-factoryFuelChecks id infantryId =
+factoryFuelChecks : UnitId -> UnitId -> UnitId -> List String
+factoryFuelChecks id otherId secondId =
     let
         factory : Coordinate
         factory =
@@ -153,12 +156,55 @@ factoryFuelChecks id infantryId =
                 |> UnitOrder.enabledOptions
                 |> List.member (UnitOrder.OrderOption order)
 
-        fullFuel : Fuel.Fuel
+        fullFuel : Fuel
         fullFuel =
             { current = 64
             , maximum = 64
             , movementPerTile = 1
             , movementPerCargoSlot = 0
+            }
+
+        -- After the west refinery's drum reservation, the first
+        -- vehicle uses its remaining 40 and takes 24 from the east.
+        west : Building
+        west =
+            { kind = BuildingKind.Refinery
+            , owner = Just fixture.ownPlayer
+            , position = { x = 0, y = 2 }
+            , stock = Just { current = 56, maximum = 4096 }
+            , hp = { current = 1, maximum = 2 }
+            }
+
+        east : Building
+        east =
+            { west
+                | position = { x = 2, y = 1 }
+                , stock = Just { current = 52, maximum = 4096 }
+            }
+
+        refineries : List Building
+        refineries =
+            [ east
+            , west
+            , { west | position = { x = 0, y = 0 }, owner = Just PlayerNumber.Player2 }
+            , { west | position = { x = 0, y = 1 }, hp = { current = 0, maximum = 2 } }
+            , { west | position = { x = 3, y = 1 } }
+            ]
+
+        load : PlannedOrder.PlannedOrder
+        load =
+            { unitId = otherId
+            , action =
+                PlannedOrder.SupplyTransfer
+                    { route = [ west.position ]
+                    , destination = west.position
+                    , passengers = []
+                    , handling =
+                        PlannedOrder.Loading
+                            (PlannedOrder.LoadingRefineryFuel
+                                { drums = 1, fuel = 16 }
+                            )
+                    }
             }
 
         checkVehicle : UnitKind -> List String
@@ -186,25 +232,95 @@ factoryFuelChecks id infantryId =
                     , cargoCapacity = vehicle.cargoCapacity
                     }
 
-                preview : UnitResources -> Maybe Unit
-                preview resources =
+                specs : List UnitStats
+                specs =
+                    case vehicle.resources of
+                        Just resources ->
+                            [ stats resources ]
+
+                        Nothing ->
+                            []
+
+                preview : DeploymentFuel.Allocation -> Maybe Unit
+                preview fuel =
                     Factory.previewUnit
                         PlayerNumber.Player1
-                        [ stats resources ]
+                        specs
+                        fuel
                         queued
+
+                second : QueuedUnit
+                second =
+                    { queued | id = secondId }
+
+                allocate : Plan.Plan -> Maybe UnitId -> DeploymentFuel.Allocation
+                allocate plan active =
+                    DeploymentFuel.allocate
+                        { player = fixture.ownPlayer
+                        , buildings = refineries
+                        , orders = [ load ]
+                        , plan = plan
+                        , queue = [ second, queued ]
+                        , stats = specs
+                        , active = active
+                        }
+
+                placing : DeploymentFuel.Allocation
+                placing =
+                    allocate Plan.empty (Just id)
+
+                placed : Plan.Plan
+                placed =
+                    Plan.empty
+                        |> Plan.addDeployment
+                            { unitId = id
+                            , destination = east.position
+                            , order = Plan.Hold
+                            }
+                        |> Plan.addDeployment
+                            { unitId = secondId
+                            , destination = { x = 1, y = 0 }
+                            , order = Plan.Hold
+                            }
+
+                savedFuel : DeploymentFuel.Allocation
+                savedFuel =
+                    allocate placed Nothing
+
+                revoked : DeploymentFuel.Allocation
+                revoked =
+                    allocate (Plan.revokeDeployment id placed) Nothing
+
+                drumChecks : List String
+                drumChecks =
+                    if kind == Kind.Truck then
+                        let
+                            deployment : Plan.Deployment
+                            deployment =
+                                { unitId = id
+                                , destination = east.position
+                                , order = Plan.LoadDrums [] { drums = 1, fuel = 28 } Nothing
+                                }
+
+                            afterLoading : DeploymentFuel.Allocation
+                            afterLoading =
+                                allocate (Plan.addDeployment deployment Plan.empty) Nothing
+                        in
+                        expect "a newly deployed truck can reserve the rest for a drum"
+                            ((received afterLoading queued == 64)
+                                && (received afterLoading second == 0)
+                            )
+
+                    else
+                        []
+
+                received : DeploymentFuel.Allocation -> QueuedUnit -> Int
+                received fuel candidate =
+                    (DeploymentFuel.forVehicle fuel candidate fullFuel).current
             in
-            case Maybe.andThen preview vehicle.resources of
-                Nothing ->
-                    [ "could not preview factory " ++ Unit.name vehicle ]
-
-                Just empty ->
+            case ( preview DeploymentFuel.empty, preview (allocate Plan.empty Nothing) ) of
+                ( Just empty, Just refueled ) ->
                     let
-                        refueled : Unit
-                        refueled =
-                            Unit.mapResources
-                                (UnitResources.setFuel (Just fullFuel))
-                                empty
-
                         select : Unit -> OrderPlanning.Model
                         select candidate =
                             OrderPlanning.selectNextUnorderedUnit
@@ -234,6 +350,19 @@ factoryFuelChecks id infantryId =
                         attackChecks =
                             if kind == Kind.Tank then
                                 let
+                                    partial : Fuel
+                                    partial =
+                                        { fullFuel
+                                            | current = 8
+                                            , movementPerTile = 28
+                                        }
+
+                                    lowFuel : Unit
+                                    lowFuel =
+                                        Unit.mapResources
+                                            (UnitResources.setFuel (Just partial))
+                                            refueled
+
                                     saved : OrderPlanning.Model
                                     saved =
                                         OrderPlanning.saveDirection
@@ -249,6 +378,12 @@ factoryFuelChecks id infantryId =
                                         && OrderPlanning.choosingDirection attacking
                                         && (OrderPlanning.orders saved == [ attackInPlace id factory ])
                                     )
+                                    ++ expect "a tank with 8 fuel ignores a stale move but can attack in place"
+                                        (not (enabled lowFuel UnitOrder.Move)
+                                            && (pick lowFuel UnitOrder.Move == select lowFuel)
+                                            && enabled lowFuel UnitOrder.AttackMove
+                                            && OrderPlanning.choosingDirection (pick lowFuel UnitOrder.AttackMove)
+                                        )
                                     ++ expect "a refueled tank can also choose to advance"
                                         (pick refueled UnitOrder.AttackMove
                                             |> OrderPlanning.moveOptions
@@ -262,7 +397,7 @@ factoryFuelChecks id infantryId =
                                     )
                     in
                     List.concat
-                        [ expect "a factory vehicle starts empty and retains its fuel capacity"
+                        [ expect "a factory vehicle without a refinery starts empty and retains its fuel capacity"
                             (Maybe.andThen .fuel empty.resources
                                 == Just (Fuel.setCurrent 0 fullFuel)
                             )
@@ -271,11 +406,30 @@ factoryFuelChecks id infantryId =
                                 && not (enabled empty UnitOrder.Move)
                                 && (pick empty UnitOrder.Move == select empty)
                             )
-                        , expect "refueling restores move"
-                            (enabled refueled UnitOrder.Move)
+                        , expect "new vehicles draw from linked refineries before choosing a route"
+                            (enabled refueled UnitOrder.Move
+                                && (Maybe.andThen .fuel refueled.resources == Just fullFuel)
+                            )
+                        , expect "drums reserve fuel before deployments and cargo sees the balance in coordinate order"
+                            (DeploymentFuel.forLoading placing [ east, west ]
+                                |> List.filterMap .stock
+                                |> List.map .current
+                                |> (==) [ 28, 0 ]
+                            )
+                        , expect "saved order allocates scarce deployment fuel and revocation releases it"
+                            ((received savedFuel queued == 64)
+                                && (received savedFuel second == 28)
+                                && (DeploymentFuel.available factory savedFuel == 0)
+                                && (received revoked second == 64)
+                                && (DeploymentFuel.available factory revoked == 28)
+                            )
+                        , drumChecks
                         , attackChecks
-                        , refineryDeploymentChecks infantryId queued empty
+                        , refineryDeploymentChecks otherId queued refueled
                         ]
+
+                _ ->
+                    [ "could not preview factory " ++ Unit.name vehicle ]
 
         infantry : Unit
         infantry =
@@ -292,6 +446,107 @@ factoryFuelChecks id infantryId =
                 && enabled infantry UnitOrder.AttackMove
                 && enabled gun UnitOrder.Move
             )
+
+
+vehicleMoveChecks : UnitId -> UnitId -> List String
+vehicleMoveChecks vehicleId passengerId =
+    let
+        origin : Coordinate
+        origin =
+            { x = 0, y = 0 }
+
+        road : Terrain
+        road =
+            Terrain.Road Road.EastWest
+
+        lane : Terrain -> Map
+        lane terrain =
+            Map.fromFeatures
+                { width = 2
+                , height = 1
+                , baseTile = Terrain.Plain
+                , theme = Theme.GreenForest
+                , features =
+                    [ { position = { x = 1, y = 0 }
+                      , terrain = terrain
+                      }
+                    ]
+                }
+
+        canMove :
+            Movement.Rule
+            -> Fuel
+            -> Terrain
+            -> List Unit
+            -> Bool
+        canMove movement fuel terrain riders =
+            let
+                vehicle : Unit
+                vehicle =
+                    unit vehicleId movement.kind (Location.OnMap origin)
+                        |> Unit.mapResources (UnitResources.setFuel (Just fuel))
+            in
+            OrderPlanning.orderChoices []
+                (lane terrain)
+                (vehicle :: riders)
+                [ movement ]
+                []
+                vehicle
+                OrderPlanning.init
+                |> fixtureValue
+                |> UnitOrder.enabledOrders
+                |> List.member UnitOrder.Move
+
+        rule : Movement.Rule
+        rule =
+            { kind = Kind.Tank
+            , budget = 12
+            , terrainCosts =
+                [ { terrain = Terrain.Plain, cost = 2 }
+                , { terrain = road, cost = 1 }
+                ]
+            , roadFuelPerTile = 20
+            , roadFuelPerCargoSlot = 0
+            }
+
+        tank : Int -> Terrain -> Bool
+        tank amount terrain =
+            canMove rule
+                { current = amount
+                , maximum = 512
+                , movementPerTile = 28
+                , movementPerCargoSlot = 0
+                }
+                terrain
+                []
+
+        truck : List Unit -> Bool
+        truck riders =
+            canMove
+                { rule
+                    | kind = Kind.Truck
+                    , roadFuelPerTile = 4
+                    , roadFuelPerCargoSlot = 1
+                }
+                { current = 4
+                , maximum = 512
+                , movementPerTile = 8
+                , movementPerCargoSlot = 2
+                }
+                road
+                riders
+
+        passenger : Unit
+        passenger =
+            unit passengerId Kind.Infantry (Location.Aboard vehicleId)
+    in
+    expect "move uses the destination's road or plain fuel cost"
+        (tank 20 road
+            && not (tank 20 Terrain.Plain)
+            && tank 28 Terrain.Plain
+        )
+        ++ expect "a passenger can put a truck's only road step out of reach"
+            (truck [] && not (truck [ passenger ]))
 
 
 refineryDeploymentChecks :
@@ -318,9 +573,10 @@ refineryDeploymentChecks infantryId queued vehicle =
         rules =
             [ movementRule queued.kind, movementRule Kind.Infantry ]
 
+        -- Only the 28 left at the east exit are available as cargo.
         stock : Supply.Stock
         stock =
-            { current = 640, maximum = 4096 }
+            { current = 28, maximum = 4096 }
 
         refinery : Building
         refinery =
@@ -435,7 +691,7 @@ refineryDeploymentChecks infantryId queued vehicle =
 
                 load : Maybe ResourceKind -> Plan.DeploymentOrder
                 load =
-                    Plan.LoadDrums
+                    Plan.LoadDrums []
                         { drums = 1
                         , fuel = stock.current
                         }
@@ -470,7 +726,7 @@ refineryDeploymentChecks infantryId queued vehicle =
                     , expect "a deployment saves partial drums and visible ground freight separately or together"
                         (saves [ StockLoad 1 ] (load Nothing)
                             && saves [ GroundLoad ]
-                                (Plan.PickUpGroundFreight ResourceKind.Supply)
+                                (Plan.PickUpGroundFreight [] ResourceKind.Supply)
                             && saves [ GroundLoad, StockLoad 1 ] mixed
                         )
                     , expect "each load on a deploying truck reserves a berth before passenger moves"
@@ -967,7 +1223,6 @@ factoryPickupChecks infantryId truckId otherId =
 
 
 {-| Exercise route dependencies with a supplied truck fixture.
-Factory.previewUnit starts actual reinforcements empty.
 -}
 deployingTruckChecks : UnitId -> UnitId -> UnitId -> List String
 deployingTruckChecks truckId gunId tankId =
@@ -1003,21 +1258,26 @@ deployingTruckChecks truckId gunId tankId =
                 , unit tankId Kind.Tank (Location.OnMap blocked)
                 ]
 
-        pick :
-            Coordinate
+        pickWithBuildings :
+            List Building
+            -> Coordinate
             -> OrderPlanning.Model
             -> OrderPlanning.Model
-        pick position planning =
+        pickWithBuildings buildings position planning =
             OrderPlanning.selectTile
                 fixture.map
                 fixture.units
                 fixture.ownPlayer
                 fixture.movementRules
                 []
-                []
+                buildings
                 position
                 planning
                 |> fixtureValue
+
+        pick : Coordinate -> OrderPlanning.Model -> OrderPlanning.Model
+        pick =
+            pickWithBuildings []
 
         begin : Maybe OrderPlanning.Model
         begin =
@@ -1083,6 +1343,32 @@ deployingTruckChecks truckId gunId tankId =
                     , action = PlannedOrder.Hold pickup
                     }
 
+                refinery : Building
+                refinery =
+                    { kind = BuildingKind.Refinery
+                    , position = pickup
+                    , owner = Just fixture.ownPlayer
+                    , stock = Just { current = 28, maximum = 4096 }
+                    , hp = { current = 2, maximum = 2 }
+                    }
+
+                loaded : OrderPlanning.Model
+                loaded =
+                    pickWithBuildings [ refinery ] pickup moving
+                        |> confirmPickup [ StockLoad 1 ]
+
+                withDrum : Plan.Deployment -> OrderPlanning.CompletedDeployment
+                withDrum deployment =
+                    let
+                        order : Plan.DeploymentOrder
+                        order =
+                            Plan.LoadDrums (Plan.path deployment)
+                                { drums = 1, fuel = 28 }
+                                Nothing
+                    in
+                    OrderPlanning.UnitDeployment
+                        { deployment | order = order }
+
                 tankHold : PlannedOrder.PlannedOrder
                 tankHold =
                     { unitId = tankId
@@ -1143,6 +1429,12 @@ deployingTruckChecks truckId gunId tankId =
                 ++ expect "the pickup saves the truck route separately and orders the gun to wait"
                     ((savedDestination == Just pickup)
                         && (TurnLifecycle.orders saved == [ wait ])
+                    )
+                ++ expect "a deploying truck can collect a drum and a passenger at the same refinery"
+                    ((OrderPlanning.orders loaded == [ wait ])
+                        && (OrderPlanning.completedFactoryDeployment loaded
+                                == Maybe.map withDrum (Plan.deploymentFor truckId plan)
+                           )
                     )
                 ++ expect "the truck deployment survives revoking either the passenger hold or an unrelated hold"
                     ((planAfterRevoking gunId == plan)

@@ -246,7 +246,7 @@ mod tests {
             .units
             .get_mut(1)
             .fixture()?
-            .set_supplies_for_test(16);
+            .set_supplies_for_test(20);
         Ok(scenario)
     }
 
