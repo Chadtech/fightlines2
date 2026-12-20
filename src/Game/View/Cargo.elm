@@ -17,7 +17,7 @@ toHtml :
     { capacity : Int
     , passengers : List Unit
     , freight : List Supply.CargoStock
-    , onSelectPassenger : UnitId -> msg
+    , onSelectPassenger : UnitId -> Maybe msg
     , onHelp : InspectionHelp.Help -> msg
     }
     -> Html msg

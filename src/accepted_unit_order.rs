@@ -20,14 +20,22 @@ impl AcceptedUnitOrder {
         rules: &[MovementRule],
         order: &UnitOrder,
     ) -> FieldResult<Self> {
-        let unit = scenario
+        let kind = scenario
             .units
             .iter()
             .find(|unit| unit.unit_id() == order.unit_id)
+            .map(|unit| unit.kind())
+            .or_else(|| {
+                scenario
+                    .factory_units
+                    .iter()
+                    .find(|unit| unit.id == order.unit_id)
+                    .map(|unit| unit.kind)
+            })
             .ok_or("an accepted order references a missing unit.")?;
         let movement_cost = rules
             .iter()
-            .find(|rule| rule.kind == unit.kind())
+            .find(|rule| rule.kind == kind)
             .and_then(|rule| rule.path_cost(&scenario.map, order.path()))
             .ok_or("an accepted order has an invalid movement cost.")?;
         Ok(Self {

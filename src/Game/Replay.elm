@@ -1535,7 +1535,7 @@ selectionView model =
                 , BattlefieldInspection.cargo
                     { units = model.battlefield.units
                     , ownPlayer = model.position.player
-                    , onSelectPassenger = CargoUnitClicked
+                    , onSelectPassenger = CargoUnitClicked >> Just
                     , onHelp = InspectionHelpClicked
                     }
                     unit

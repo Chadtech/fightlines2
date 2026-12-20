@@ -66,7 +66,6 @@ blank 17 × 17 map. Spaces in names become hyphens in filenames. Resize, choose 
 theme, and set up each side before choosing **save map**. A side can start with
 an infantry unit, tank, or field gun. To start without any of those units, give
 the side a city and a factory with a passable infantry deployment square.
-The city provides enough starting cash to purchase infantry.
 The first save creates a new catalog file; existing maps are never replaced by
 new-map creation. New drafts stay available in the map selector until refresh.
 

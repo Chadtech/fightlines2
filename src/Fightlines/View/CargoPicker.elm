@@ -4,15 +4,20 @@ module Fightlines.View.CargoPicker exposing
     , Details
     , Freight
     , Source(..)
+    , TruckPreview
     , dialog
+    , preloadDialog
     )
 
+import Api.Enum.BuildingKind as BuildingKind
 import Api.Enum.ResourceKind exposing (ResourceKind)
+import Api.Enum.UnitKind as Kind
 import Css
 import Game.Building as Building
 import Game.CargoChoice exposing (CargoChoice)
 import Game.Supply as Supply
 import Game.Unit as Unit exposing (Unit)
+import Game.Unit.Fuel exposing (Fuel)
 import Game.UnitKind as UnitKind
 import Game.View.UnitSprite as UnitSprite
 import Html.Styled as H exposing (Html)
@@ -102,14 +107,6 @@ dialog events details =
                 Nothing ->
                     ""
 
-        notice : Html msg
-        notice =
-            if List.isEmpty details.choices then
-                H.p [] [ H.text "no cargo available" ]
-
-            else
-                H.text ""
-
         footer : Html msg
         footer =
             H.div
@@ -121,33 +118,6 @@ dialog events details =
                 , Button.secondary "proceed without loading" events.skip
                     |> Button.toHtml
                 ]
-
-        rows : List CargoRow
-        rows =
-            List.map cargoRow details.choices
-
-        contents : Html msg
-        contents =
-            if List.isEmpty rows then
-                H.text ""
-
-            else
-                H.ul
-                    [ Aria.label "available cargo"
-                    , A.css
-                        [ S.listStyleNone
-                        , S.m0
-                        , S.p2
-                        , S.col
-                        , S.g2
-                        , S.indentStrong
-                        , S.bgNightwood3
-                        , S.overflowAuto
-                        , Css.property "max-height" "min(26rem, 53dvh)"
-                        , Css.property "overscroll-behavior" "contain"
-                        ]
-                    ]
-                    (List.indexedMap (rowToHtml events.onCheck rows) rows)
     in
     Dialog.make "truck-cargo-picker"
         details.title
@@ -167,11 +137,274 @@ dialog events details =
                 ]
             , H.span [ A.css [ S.textGray4 ] ] [ H.text source ]
             ]
-        , notice
-        , contents
+        , checklist events.onCheck details.choices
         , footer
         ]
         |> Dialog.reference
+
+
+checklist : (CargoChoice -> Bool -> msg) -> List Choice -> Html msg
+checklist onCheck choices =
+    let
+        rows : List CargoRow
+        rows =
+            List.map cargoRow choices
+    in
+    if List.isEmpty rows then
+        H.p [] [ H.text "no cargo available" ]
+
+    else
+        H.ul
+            [ Aria.label "available cargo"
+            , A.css
+                [ S.listStyleNone
+                , S.m0
+                , S.p2
+                , S.col
+                , S.g2
+                , S.indentStrong
+                , S.bgNightwood3
+                , S.overflowAuto
+                , Css.property "max-height" "min(26rem, 53dvh)"
+                , Css.property "overscroll-behavior" "contain"
+                ]
+            ]
+            (List.indexedMap (rowToHtml onCheck rows) rows)
+
+
+type alias TruckPreview =
+    { truck : Unit
+    , fuel : Fuel
+    , road : Int
+    , other : Int
+    , available : Int
+    , remaining : Int
+    }
+
+
+{-| Put the preview beside the checklist before a stacked
+preview leaves too little room for a full cargo row.
+-}
+compactPreload : List Css.Style -> Css.Style
+compactPreload =
+    S.belowHeight 620
+
+
+preloadDialog :
+    { onCheck : CargoChoice -> Bool -> msg
+    , confirm : msg
+    , cancel : msg
+    }
+    -> TruckPreview
+    -> Details
+    -> Dialog msg
+preloadDialog events preview details =
+    let
+        selected : List Cargo
+        selected =
+            List.filter .checked details.choices |> List.map .cargo
+
+        action : String
+        action =
+            if List.isEmpty selected then
+                "deploy empty"
+
+            else
+                "choose deployment square"
+
+        counter : String
+        counter =
+            String.fromInt (List.length selected) ++ " / " ++ String.fromInt details.room ++ " berths filled"
+    in
+    Dialog.make "factory-truck-cargo"
+        details.title
+        events.cancel
+        [ H.div
+            [ A.css
+                [ S.col
+                , S.minH0
+                , S.g2
+
+                -- Keep the actions in view when the cargo list scrolls.
+                , Css.property "max-height" "calc(100dvh - 10rem)"
+                , compactPreload
+                    [ Css.property "max-height" "none"
+                    , S.grid
+                    , S.gridColumns "minmax(0, 2fr) minmax(0, 3fr)"
+                    , S.gridRows "minmax(0, 1fr)"
+                    ]
+                ]
+            ]
+            [ truckPreview preview selected
+            , H.div
+                [ A.css [ S.col, S.minH0, S.g1 ] ]
+                [ H.div
+                    [ A.css [ S.row, S.itemsCenter, S.flexWrap, S.justifySpaceBetween, S.g1 ] ]
+                    [ H.span [ A.css [ S.textGray5 ] ] [ H.text "factory cargo" ]
+                    , H.output
+                        [ A.attribute "aria-live" "polite"
+                        , A.css [ S.textYellow5 ]
+                        ]
+                        [ H.text counter ]
+                    ]
+                , checklist events.onCheck details.choices
+                ]
+            ]
+        , H.div
+            [ A.css [ S.row, S.flexWrap, S.g2, S.justifySpaceBetween, S.shrink0 ] ]
+            [ Button.secondary "back to factory" events.cancel |> Button.toHtml
+            , Button.primary action events.confirm |> Button.toHtml
+            ]
+        ]
+        |> Dialog.reference
+
+
+truckPreview : TruckPreview -> List Cargo -> Html msg
+truckPreview preview selected =
+    let
+        line : String -> String -> Html msg
+        line label value =
+            H.div
+                [ A.css [ S.row, S.justifySpaceBetween, S.flexWrap, S.columnGap1p5 ] ]
+                [ H.span [ A.css [ S.textGray5 ] ] [ H.text label ]
+                , H.span [] [ H.text value ]
+                ]
+
+        tank : String
+        tank =
+            String.fromInt preview.fuel.current ++ " / " ++ String.fromInt preview.fuel.maximum
+
+        rate : String
+        rate =
+            String.fromInt preview.road ++ " road · " ++ String.fromInt preview.other ++ " other"
+
+        stock : String
+        stock =
+            String.fromInt preview.remaining ++ " of " ++ String.fromInt preview.available
+
+        fill : Float
+        fill =
+            100 * toFloat preview.fuel.current / toFloat preview.fuel.maximum
+
+        refinery : String
+        refinery =
+            Building.intactImage { kind = BuildingKind.Refinery, owner = Just preview.truck.playerNumber }
+    in
+    H.div
+        [ A.css
+            [ S.grid
+            , S.gridColumns "minmax(0, 1.2fr) minmax(16.5rem, 1fr)"
+            , S.g3
+            , S.shrink0
+            , S.belowWidth 620 [ S.col, S.g1 ]
+            , compactPreload
+                [ S.col
+                , S.g1
+                , S.minH0
+                , S.overflowAuto
+                ]
+            ]
+        ]
+        [ loadingYard preview.truck selected
+        , H.div
+            [ A.css
+                [ S.col
+                , S.g1
+                , S.justifySpaceBetween
+                , S.shrink0
+                , S.tabularNums
+                , compactPreload [ Css.lineHeight (Css.num 1.15) ]
+                ]
+            ]
+            [ H.div
+                []
+                [ line "truck fuel" tank
+                , H.div [ A.css [ S.bgNightwood0, S.h2 ] ]
+                    [ H.div [ A.css [ S.bgGreen1, S.hFull, S.widthPct fill ] ] [] ]
+                ]
+            , line "fuel per tile" rate
+            , H.div
+                [ A.css [ S.row, S.itemsCenter, S.g2 ] ]
+                [ H.img
+                    [ A.src refinery
+                    , A.alt ""
+                    , A.css
+                        [ S.w12
+                        , S.h12
+                        , compactPreload [ S.displayNone ]
+                        , S.belowWidth 620 [ S.displayNone ]
+                        ]
+                    ]
+                    []
+                , H.div [ A.css [ S.flex1 ] ] [ line "refinery fuel left" stock ]
+                ]
+            ]
+        ]
+
+
+loadingYard : Unit -> List Cargo -> Html msg
+loadingYard truck selected =
+    let
+        sprite : Float -> Int -> Html msg -> Html msg
+        sprite width ratio art =
+            H.div
+                [ A.css
+                    [ S.widthPct width
+                    , S.maxHFull
+                    , S.aspectRatio { width = ratio, height = 16 }
+                    ]
+                ]
+                [ art ]
+
+        cargoArt : Cargo -> Html msg
+        cargoArt cargo =
+            case cargo of
+                Passenger unit ->
+                    if unit.kind == Kind.FieldGun then
+                        sprite 47 40 (portrait unit)
+
+                    else
+                        sprite 20 16 (portrait unit)
+
+                FreightLoad freight ->
+                    sprite 17 16 (freightImage freight)
+
+        images : List (Html msg)
+        images =
+            List.map cargoArt selected ++ [ sprite 32 16 (portrait truck) ]
+    in
+    H.div
+        [ A.css
+            [ S.row
+            , S.itemsEnd
+            , S.justifyEnd
+            , S.indentStrong
+            , S.aspectRatio { width = 5, height = 2 }
+            , S.wFull
+            , S.shrink0
+            , S.p2
+            , compactPreload
+                [ Css.flexShrink (Css.num 1)
+                , S.minH0
+                ]
+            , S.belowHeight 310 [ S.p1 ]
+            , Css.backgroundImage (Css.url "assets/combat-backdrops-anime-v1/depot.png")
+            , Css.backgroundSize Css.cover
+            , Css.property "background-position" "center 16%"
+            ]
+        , Aria.hidden True
+        ]
+        images
+
+
+freightImage : Freight -> Html msg
+freightImage freight =
+    H.img
+        [ A.src (Supply.cargoImage freight.kind)
+        , A.alt ""
+        , A.css [ S.block, S.wFull, S.hFull, S.objectContain ]
+        ]
+        []
 
 
 cargoRow : Choice -> CargoRow
@@ -276,18 +509,26 @@ description item =
                     )
 
                 FreightLoad freight ->
-                    ( H.img
-                        [ A.src (Supply.cargoImage freight.kind)
-                        , A.alt ""
-                        , A.css [ S.block, S.wFull, S.hFull, S.objectContain ]
-                        ]
-                        []
+                    ( freightImage freight
                     , freightMeter freight
                     )
+
+        width : Css.Style
+        width =
+            case item.choice.cargo of
+                Passenger unit ->
+                    if unit.kind == Kind.FieldGun then
+                        S.batch [ S.w36, Css.maxWidth (Css.pct 44) ]
+
+                    else
+                        S.w16
+
+                FreightLoad _ ->
+                    S.w16
     in
     [ H.div
         [ A.css
-            [ S.w16
+            [ width
             , S.h16
             , S.bgNightwood3
             , S.indentStrong

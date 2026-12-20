@@ -304,6 +304,21 @@ checks lobbyId friendlyId enemyId shared =
         selected =
             select friendlyId ready
 
+        occupied : Building
+        occupied =
+            { kind = BuildingKind.Factory
+            , owner = Just PlayerNumber.Player1
+            , position = { x = 0, y = 0 }
+            , stock = Nothing
+            , hp = { current = 3, maximum = 3 }
+            }
+
+        selectOccupant : Building -> GamePage.Model -> GamePage.Model
+        selectOccupant building model =
+            model
+                |> GamePage.setBuildings [ building ]
+                |> select friendlyId
+
         holdPositionPick : GamePage.Msg
         holdPositionPick =
             GamePage.OrderMenuMsg
@@ -1014,6 +1029,34 @@ checks lobbyId friendlyId enemyId shared =
     in
     List.concat
         [ factoryPurchaseChecks lobbyId ready
+        , expect "only an intact friendly factory offers a choice"
+            (let
+                picker : Building -> Maybe String
+                picker building =
+                    selectOccupant building ready
+                        |> GamePage.dialog
+                        |> Maybe.map Dialog.htmlId
+             in
+             (picker occupied == Just "factory-target-dialog")
+                && (picker { occupied | owner = Just PlayerNumber.Player2 } == Nothing)
+                && (picker { occupied | hp = { current = 0, maximum = 3 } } == Nothing)
+            )
+        , expect "a repeat click on a selected factory occupant still deselects"
+            (let
+                deselected : GamePage.Model
+                deselected =
+                    selectOccupant occupied selected
+             in
+             (GamePage.dialog deselected == Nothing)
+                && (TurnLifecycle.selection deselected.currentTurn.phase == Nothing)
+            )
+        , expect "choosing a destination on an occupied factory skips the picker"
+            (moving
+                |> GamePage.setBuildings [ { occupied | position = { x = 3, y = 0 } } ]
+                |> select enemyId
+                |> GamePage.dialog
+                |> (==) Nothing
+            )
         , factoryRevocationChecks step savedThenClosed
         , factoryDeploymentChecks step ready
         , planningAudioChecks
@@ -1701,6 +1744,8 @@ factoryRevocationChecks step model =
                     Plan.addDeployment
                         { unitId = factoryUnitId
                         , destination = { x = 2, y = 1 }
+                        , exitCrate = Nothing
+                        , preload = Nothing
                         , order = Plan.Move [ { x = 2, y = 1 }, { x = 2, y = 0 } ]
                         }
                         Plan.empty
@@ -1824,6 +1869,7 @@ factoryDeploymentChecks step model =
                         []
                         queued
                         (unit id PlayerNumber.Player1 factory.x |> Unit.setOnMap factory)
+                        Nothing
                         OrderPlanning.init
 
                 path : GamePage.Model -> Maybe (List Coordinate)

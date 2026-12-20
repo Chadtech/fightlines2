@@ -351,13 +351,6 @@
     },
     {
       "position": {
-        "x": 4,
-        "y": 2
-      },
-      "terrain": "Hills"
-    },
-    {
-      "position": {
         "x": 5,
         "y": 2
       },
@@ -457,13 +450,6 @@
     {
       "position": {
         "x": 21,
-        "y": 2
-      },
-      "terrain": "Hills"
-    },
-    {
-      "position": {
-        "x": 22,
         "y": 2
       },
       "terrain": "Hills"
@@ -708,13 +694,6 @@
     },
     {
       "position": {
-        "x": 13,
-        "y": 4
-      },
-      "terrain": "Hills"
-    },
-    {
-      "position": {
         "x": 14,
         "y": 4
       },
@@ -870,13 +849,6 @@
     {
       "position": {
         "x": 12,
-        "y": 5
-      },
-      "terrain": "RoadEastWest"
-    },
-    {
-      "position": {
-        "x": 13,
         "y": 5
       },
       "terrain": "RoadEastWest"
@@ -1310,20 +1282,6 @@
     },
     {
       "position": {
-        "x": 9,
-        "y": 8
-      },
-      "terrain": "Hills"
-    },
-    {
-      "position": {
-        "x": 10,
-        "y": 8
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
         "x": 11,
         "y": 8
       },
@@ -1338,13 +1296,6 @@
     },
     {
       "position": {
-        "x": 13,
-        "y": 8
-      },
-      "terrain": "Hills"
-    },
-    {
-      "position": {
         "x": 14,
         "y": 8
       },
@@ -1353,20 +1304,6 @@
     {
       "position": {
         "x": 15,
-        "y": 8
-      },
-      "terrain": "Hills"
-    },
-    {
-      "position": {
-        "x": 16,
-        "y": 8
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 17,
         "y": 8
       },
       "terrain": "Hills"
@@ -1464,52 +1401,45 @@
     },
     {
       "position": {
+        "x": 9,
+        "y": 9
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
         "x": 10,
         "y": 9
       },
-      "terrain": "Hills"
+      "terrain": "RoadEastWest"
     },
     {
       "position": {
         "x": 11,
         "y": 9
       },
-      "terrain": "Hills"
-    },
-    {
-      "position": {
-        "x": 12,
-        "y": 9
-      },
-      "terrain": "Hills"
-    },
-    {
-      "position": {
-        "x": 13,
-        "y": 9
-      },
-      "terrain": "Hills"
-    },
-    {
-      "position": {
-        "x": 14,
-        "y": 9
-      },
-      "terrain": "Hills"
+      "terrain": "RoadEastWest"
     },
     {
       "position": {
         "x": 15,
         "y": 9
       },
-      "terrain": "Hills"
+      "terrain": "RoadEastWest"
     },
     {
       "position": {
         "x": 16,
         "y": 9
       },
-      "terrain": "Hills"
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 17,
+        "y": 9
+      },
+      "terrain": "RoadEastWest"
     },
     {
       "position": {
@@ -1597,56 +1527,7 @@
     },
     {
       "position": {
-        "x": 8,
-        "y": 10
-      },
-      "terrain": "Hills"
-    },
-    {
-      "position": {
-        "x": 9,
-        "y": 10
-      },
-      "terrain": "Hills"
-    },
-    {
-      "position": {
         "x": 10,
-        "y": 10
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 11,
-        "y": 10
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 12,
-        "y": 10
-      },
-      "terrain": "Hills"
-    },
-    {
-      "position": {
-        "x": 13,
-        "y": 10
-      },
-      "terrain": "Hills"
-    },
-    {
-      "position": {
-        "x": 14,
-        "y": 10
-      },
-      "terrain": "Hills"
-    },
-    {
-      "position": {
-        "x": 15,
         "y": 10
       },
       "terrain": "Forest"
@@ -1657,20 +1538,6 @@
         "y": 10
       },
       "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 17,
-        "y": 10
-      },
-      "terrain": "Hills"
-    },
-    {
-      "position": {
-        "x": 18,
-        "y": 10
-      },
-      "terrain": "Hills"
     },
     {
       "position": {
@@ -1765,13 +1632,6 @@
     },
     {
       "position": {
-        "x": 11,
-        "y": 11
-      },
-      "terrain": "Hills"
-    },
-    {
-      "position": {
         "x": 12,
         "y": 11
       },
@@ -1787,13 +1647,6 @@
     {
       "position": {
         "x": 14,
-        "y": 11
-      },
-      "terrain": "Hills"
-    },
-    {
-      "position": {
-        "x": 15,
         "y": 11
       },
       "terrain": "Hills"
@@ -2024,13 +1877,6 @@
     },
     {
       "position": {
-        "x": 1,
-        "y": 13
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
         "x": 3,
         "y": 13
       },
@@ -2140,13 +1986,6 @@
         "y": 13
       },
       "terrain": "RoadNorthSouth"
-    },
-    {
-      "position": {
-        "x": 25,
-        "y": 13
-      },
-      "terrain": "Forest"
     },
     {
       "position": {
@@ -2235,13 +2074,6 @@
     {
       "position": {
         "x": 12,
-        "y": 14
-      },
-      "terrain": "RoadEastWest"
-    },
-    {
-      "position": {
-        "x": 13,
         "y": 14
       },
       "terrain": "RoadEastWest"
@@ -2929,6 +2761,22 @@
   "depots": [
     {
       "position": {
+        "x": 4,
+        "y": 2
+      },
+      "kind": "Refinery",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 22,
+        "y": 2
+      },
+      "kind": "Refinery",
+      "owner": "Player2"
+    },
+    {
+      "position": {
         "x": 3,
         "y": 3
       },
@@ -3136,6 +2984,14 @@
     },
     {
       "position": {
+        "x": 1,
+        "y": 13
+      },
+      "kind": "Refinery",
+      "owner": "Player1"
+    },
+    {
+      "position": {
         "x": 2,
         "y": 13
       },
@@ -3164,6 +3020,14 @@
         "y": 13
       },
       "kind": "Factory",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 25,
+        "y": 13
+      },
+      "kind": "Refinery",
       "owner": "Player2"
     },
     {

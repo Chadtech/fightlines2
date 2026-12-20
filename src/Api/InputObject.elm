@@ -9,6 +9,7 @@ import Api.Enum.BuildingKind
 import Api.Enum.CombatKind
 import Api.Enum.CombatReadyOrder
 import Api.Enum.Direction
+import Api.Enum.ExitCrate
 import Api.Enum.FactoryProduct
 import Api.Enum.MapReleaseStatus
 import Api.Enum.MapTheme
@@ -236,6 +237,37 @@ encodeCrateUnloadInput input____ =
         [ ( "cargoIndex", Encode.int input____.cargoIndex |> Just ), ( "destination", encodeCoordinateInput input____.destination |> Just ) ]
 
 
+buildDeploymentCargoInput :
+    DeploymentCargoInputRequiredFields
+    -> DeploymentCargoInput
+buildDeploymentCargoInput required____ =
+    { crates = required____.crates, passengers = required____.passengers, drums = required____.drums }
+
+
+type alias DeploymentCargoInputRequiredFields =
+    { crates : Int
+    , passengers : List String
+    , drums : List Int
+    }
+
+
+{-| Type for the DeploymentCargoInput input object.
+-}
+type alias DeploymentCargoInput =
+    { crates : Int
+    , passengers : List String
+    , drums : List Int
+    }
+
+
+{-| Encode a DeploymentCargoInput into a value that can be used as an argument.
+-}
+encodeDeploymentCargoInput : DeploymentCargoInput -> Value
+encodeDeploymentCargoInput input____ =
+    Encode.maybeObject
+        [ ( "crates", Encode.int input____.crates |> Just ), ( "passengers", (Encode.string |> Encode.list) input____.passengers |> Just ), ( "drums", (Encode.int |> Encode.list) input____.drums |> Just ) ]
+
+
 buildFactoryCargoInput :
     FactoryCargoInputRequiredFields
     -> FactoryCargoInput
@@ -302,9 +334,9 @@ buildFactoryDeploymentInput required____ fillOptionals____ =
     let
         optionals____ =
             fillOptionals____
-                { path = Absent, attackDirection = Absent, loadCrates = Absent, refineryFuel = Absent, pickupGroundFreight = Absent }
+                { preload = Absent, unloads = Absent, crateUnloads = Absent, exitCrate = Absent, path = Absent, attackDirection = Absent, loadCrates = Absent, refineryFuel = Absent, pickupGroundFreight = Absent }
     in
-    { unitId = required____.unitId, destination = required____.destination, path = optionals____.path, attackDirection = optionals____.attackDirection, loadCrates = optionals____.loadCrates, refineryFuel = optionals____.refineryFuel, pickupGroundFreight = optionals____.pickupGroundFreight }
+    { preload = optionals____.preload, unloads = optionals____.unloads, crateUnloads = optionals____.crateUnloads, exitCrate = optionals____.exitCrate, unitId = required____.unitId, destination = required____.destination, path = optionals____.path, attackDirection = optionals____.attackDirection, loadCrates = optionals____.loadCrates, refineryFuel = optionals____.refineryFuel, pickupGroundFreight = optionals____.pickupGroundFreight }
 
 
 type alias FactoryDeploymentInputRequiredFields =
@@ -314,7 +346,11 @@ type alias FactoryDeploymentInputRequiredFields =
 
 
 type alias FactoryDeploymentInputOptionalFields =
-    { path : OptionalArgument (List CoordinateInput)
+    { preload : OptionalArgument DeploymentCargoInput
+    , unloads : OptionalArgument (List UnloadOrderInput)
+    , crateUnloads : OptionalArgument (List CrateUnloadInput)
+    , exitCrate : OptionalArgument Api.Enum.ExitCrate.ExitCrate
+    , path : OptionalArgument (List CoordinateInput)
     , attackDirection : OptionalArgument Api.Enum.Direction.Direction
     , loadCrates : OptionalArgument Int
     , refineryFuel : OptionalArgument Int
@@ -325,7 +361,11 @@ type alias FactoryDeploymentInputOptionalFields =
 {-| Type for the FactoryDeploymentInput input object.
 -}
 type alias FactoryDeploymentInput =
-    { unitId : String
+    { preload : OptionalArgument DeploymentCargoInput
+    , unloads : OptionalArgument (List UnloadOrderInput)
+    , crateUnloads : OptionalArgument (List CrateUnloadInput)
+    , exitCrate : OptionalArgument Api.Enum.ExitCrate.ExitCrate
+    , unitId : String
     , destination : CoordinateInput
     , path : OptionalArgument (List CoordinateInput)
     , attackDirection : OptionalArgument Api.Enum.Direction.Direction
@@ -340,7 +380,7 @@ type alias FactoryDeploymentInput =
 encodeFactoryDeploymentInput : FactoryDeploymentInput -> Value
 encodeFactoryDeploymentInput input____ =
     Encode.maybeObject
-        [ ( "unitId", Encode.string input____.unitId |> Just ), ( "destination", encodeCoordinateInput input____.destination |> Just ), ( "path", (encodeCoordinateInput |> Encode.list) |> Encode.optional input____.path ), ( "attackDirection", Encode.enum Api.Enum.Direction.toString |> Encode.optional input____.attackDirection ), ( "loadCrates", Encode.int |> Encode.optional input____.loadCrates ), ( "refineryFuel", Encode.int |> Encode.optional input____.refineryFuel ), ( "pickupGroundFreight", Encode.enum Api.Enum.ResourceKind.toString |> Encode.optional input____.pickupGroundFreight ) ]
+        [ ( "preload", encodeDeploymentCargoInput |> Encode.optional input____.preload ), ( "unloads", (encodeUnloadOrderInput |> Encode.list) |> Encode.optional input____.unloads ), ( "crateUnloads", (encodeCrateUnloadInput |> Encode.list) |> Encode.optional input____.crateUnloads ), ( "exitCrate", Encode.enum Api.Enum.ExitCrate.toString |> Encode.optional input____.exitCrate ), ( "unitId", Encode.string input____.unitId |> Just ), ( "destination", encodeCoordinateInput input____.destination |> Just ), ( "path", (encodeCoordinateInput |> Encode.list) |> Encode.optional input____.path ), ( "attackDirection", Encode.enum Api.Enum.Direction.toString |> Encode.optional input____.attackDirection ), ( "loadCrates", Encode.int |> Encode.optional input____.loadCrates ), ( "refineryFuel", Encode.int |> Encode.optional input____.refineryFuel ), ( "pickupGroundFreight", Encode.enum Api.Enum.ResourceKind.toString |> Encode.optional input____.pickupGroundFreight ) ]
 
 
 buildFactoryOrdersInput :

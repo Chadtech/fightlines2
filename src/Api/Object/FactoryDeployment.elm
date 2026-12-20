@@ -5,6 +5,7 @@
 module Api.Object.FactoryDeployment exposing (..)
 
 import Api.Enum.Direction
+import Api.Enum.ExitCrate
 import Api.Enum.ResourceKind
 import Api.InputObject
 import Api.Interface
@@ -19,6 +20,18 @@ import Graphql.Operation exposing (RootMutation, RootQuery, RootSubscription)
 import Graphql.OptionalArgument exposing (OptionalArgument(..))
 import Graphql.SelectionSet exposing (SelectionSet)
 import Json.Decode as Decode
+
+
+preload :
+    SelectionSet decodesTo Api.Object.DeploymentCargo
+    -> SelectionSet (Maybe decodesTo) Api.Object.FactoryDeployment
+preload object____ =
+    Object.selectionForCompositeField "preload" [] object____ (Basics.identity >> Decode.nullable)
+
+
+exitCrate : SelectionSet (Maybe Api.Enum.ExitCrate.ExitCrate) Api.Object.FactoryDeployment
+exitCrate =
+    Object.selectionForField "(Maybe Enum.ExitCrate.ExitCrate)" "exitCrate" [] (Api.Enum.ExitCrate.decoder |> Decode.nullable)
 
 
 unitId : SelectionSet String Api.Object.FactoryDeployment

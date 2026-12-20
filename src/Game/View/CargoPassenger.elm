@@ -26,30 +26,43 @@ type Layout
     | Card
 
 
-toHtml : { onSelect : msg } -> Unit -> Html msg
+toHtml : { onSelect : Maybe msg } -> Unit -> Html msg
 toHtml config unit =
-    H.button
-        [ A.type_ "button"
-        , Aria.label ("inspect " ++ Unit.label unit)
-        , Ev.onClick config.onSelect
-        , A.css
+    let
+        row : List Css.Style
+        row =
             [ S.row
             , S.itemsCenter
             , S.g2
             , S.wFull
             , S.p1
-            , S.border0
             , S.textGray4
-            , Css.backgroundColor Css.transparent
-            , Css.textAlign Css.left_
-            , S.pointerCursor
-            , Css.hover
-                [ S.textGray5
-                , S.bgNightwood2
-                ]
             ]
-        ]
-        (contents Compact unit)
+    in
+    case config.onSelect of
+        Nothing ->
+            H.div
+                [ A.css row ]
+                (contents Compact unit)
+
+        Just select ->
+            H.button
+                [ A.type_ "button"
+                , Aria.label ("inspect " ++ Unit.label unit)
+                , Ev.onClick select
+                , A.css
+                    [ S.batch row
+                    , S.border0
+                    , S.bgTransparent
+                    , S.textLeft
+                    , S.pointerCursor
+                    , S.hover
+                        [ S.textGray5
+                        , S.bgNightwood2
+                        ]
+                    ]
+                ]
+                (contents Compact unit)
 
 
 cardContents : Unit -> List (Html msg)

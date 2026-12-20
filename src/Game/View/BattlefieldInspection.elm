@@ -45,7 +45,7 @@ type alias Contents msg =
 type alias CargoArgs msg =
     { units : List Unit
     , ownPlayer : PlayerNumber
-    , onSelectPassenger : UnitId -> msg
+    , onSelectPassenger : UnitId -> Maybe msg
     , onHelp : InspectionHelp.Help -> msg
     }
 

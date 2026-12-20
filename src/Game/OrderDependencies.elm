@@ -140,6 +140,10 @@ revokeDependentDeployments units orders plan =
                 in
                 List.any dependsOn canceledPickups
 
+            canceledDeployments : List UnitId
+            canceledDeployments =
+                canceledPickups |> List.map .unitId
+
             canceledRiders : List UnitId
             canceledRiders =
                 Plan.deployments plan
@@ -148,7 +152,7 @@ revokeDependentDeployments units orders plan =
         in
         List.foldl Plan.revokeDeployment
             (Plan.revokeDeploymentsAt occupiedAgain plan)
-            canceledRiders
+            (canceledDeployments ++ canceledRiders)
 
 
 
@@ -157,7 +161,7 @@ revokeDependentDeployments units orders plan =
 ----------------------------------------------------------------
 
 
-{-| Only boarding orders share a saved deployment's destination.
+{-| Revoke the deployment's own unload order and any boarding partners.
 An aboard hold at the carrier's origin is not a boarding order.
 -}
 deploymentPartners :
@@ -173,8 +177,10 @@ deploymentPartners units orders deployment =
 
         meetsDeployment : PlannedOrder -> Bool
         meetsDeployment order =
-            (PlannedOrder.destination order == destination)
-                && List.any (\unit -> (unit.id == order.unitId) && Unit.onMap unit) units
+            (order.unitId == deployment.unitId)
+                || ((PlannedOrder.destination order == destination)
+                        && List.any (\unit -> (unit.id == order.unitId) && Unit.onMap unit) units
+                   )
     in
     List.filter meetsDeployment orders
 

@@ -356,6 +356,7 @@ impl Game {
             .map(|plan| {
                 plan.unit_orders
                     .iter()
+                    .chain(plan.factory_orders.unloading_orders())
                     .map(|order| AcceptedUnitOrder::new(&self.scenario, &movement_rules, order))
                     .collect::<FieldResult<_>>()
             })
@@ -1695,7 +1696,7 @@ mod tests {
         ));
         game.record_start(&Directory::open(directory.clone())?)
             .fixture()?;
-        for turn in 1..=3 {
+        for turn in 1..=4 {
             let issues = game
                 .submit_turn(
                     Some(&host),
@@ -1716,8 +1717,9 @@ mod tests {
             .filter(|plan| plan.player_number == ai)
             .map(|plan| &plan.factory_orders)
             .collect::<Vec<_>>();
-        assert_eq!(orders.len(), 3);
-        assert!(!orders.first().fixture()?.purchases.is_empty());
+        assert_eq!(orders.len(), 4);
+        assert!(orders.first().fixture()?.purchases.is_empty());
+        assert!(!orders.get(1).fixture()?.purchases.is_empty());
         assert!(!orders.last().fixture()?.deployments.is_empty());
         assert!(
             game.scenario

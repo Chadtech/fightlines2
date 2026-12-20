@@ -11,8 +11,11 @@ module Fightlines.Page.GamePage.Menu exposing
 import Fightlines.View.GameMenu as GameMenu
 import Fightlines.View.MobileBattlefield as MobileBattlefield
 import Fightlines.View.Settings as Settings
+import Game.CargoChoice exposing (CargoChoice)
 import Game.Coordinate exposing (Coordinate)
 import Game.Factory exposing (Deployable)
+import Game.Factory.QueuedUnit exposing (QueuedUnit)
+import Game.UnitId exposing (UnitId)
 import Game.View.TurnControls as TurnControls
 
 
@@ -30,7 +33,9 @@ type Menu
     | FeedbackMenu
     | AboutMenu
     | SettingsMenu Settings.Tab
+    | ChoosingFactoryTarget UnitId
     | FactoryOpen Coordinate (Maybe Deployable)
+    | LoadingTruck QueuedUnit (List CargoChoice)
 
 
 type ResignationDestination
@@ -89,7 +94,13 @@ cancelResignation mobile menu =
 closeFactory : Menu -> Menu
 closeFactory menu =
     case menu of
+        ChoosingFactoryTarget _ ->
+            MenuClosed
+
         FactoryOpen _ _ ->
+            MenuClosed
+
+        LoadingTruck _ _ ->
             MenuClosed
 
         _ ->

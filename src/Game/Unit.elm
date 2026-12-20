@@ -4,7 +4,6 @@ module Game.Unit exposing
     , carrierId
     , faceDirection
     , freightCount
-    , fuelMovementPerTile
     , isDying
     , label
     , liveSelection
@@ -211,16 +210,6 @@ supplyMovementLimit supplies =
 
     else
         Nothing
-
-
-{-| Use the physical cargo at departure, before destination loading or unloading.
--}
-fuelMovementPerTile : List Unit -> Unit -> Int
-fuelMovementPerTile units unit =
-    unit.resources
-        |> Maybe.andThen .fuel
-        |> Maybe.map (\fuel -> fuel.movementPerTile + occupiedCargoSlots units unit * fuel.movementPerCargoSlot)
-        |> Maybe.withDefault 0
 
 
 occupiedCargoSlots : List Unit -> Unit -> Int

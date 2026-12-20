@@ -33,6 +33,7 @@ import Browser.Events
 import EditableMap exposing (NamedMap)
 import Effect as E exposing (Eff)
 import Fightlines.GameOrigin as GameOrigin
+import Fightlines.MatchMaking.ActionRow as ActionRow
 import Fightlines.MatchMaking.Room as Room
 import Fightlines.Route as Route
 import Fightlines.UserName as UserName
@@ -56,6 +57,7 @@ import View.Aria as Aria
 import View.Button as Button
 import View.Card as Card
 import View.CardHeader as CardHeader
+import View.DescribedButton as DescribedButton
 import View.Dialog as Dialog exposing (Dialog)
 import View.LoadingBar as LoadingBar
 import View.TextField as TextField
@@ -1232,16 +1234,21 @@ waitOptions elapsed activity room =
                 , A.css [ S.transparent, S.pointerEventsNone ]
                 ]
 
-        ai : Button.Button Msg
-        ai =
+        aiLabel : String
+        aiLabel =
             if activity == MatchingAi then
-                Button.disabled "matching with ai…"
-
-            else if activity == Cancelling then
-                Button.disabled "play vs. ai"
+                "matching with ai…"
 
             else
-                Button.secondary "play vs. ai" AiMatchButtonClicked
+                "play vs. ai"
+
+        aiAction : DescribedButton.Action Msg
+        aiAction =
+            if isTransitioning activity then
+                DescribedButton.Disabled
+
+            else
+                DescribedButton.Click AiMatchButtonClicked
     in
     H.section
         (A.id "matchmaking-wait-options" :: visibility)
@@ -1256,12 +1263,13 @@ waitOptions elapsed activity room =
                     , S.g3
                     ]
                 ]
-                [ ai
-                    |> Button.actionRow
-                        { description = "start a match against a medium ai opponent."
-                        , descriptionHtmlId = "matchmaking-ai-description"
-                        }
-                    |> Button.toHtml
+                [ ActionRow.toHtml
+                    { label = aiLabel
+                    , description = "start a match against a medium ai opponent."
+                    , descriptionHtmlId = "matchmaking-ai-description"
+                    , htmlId = Nothing
+                    , action = aiAction
+                    }
                 , H.map RoomMsg (Room.waitingAlert room)
                 ]
             ]

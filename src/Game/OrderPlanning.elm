@@ -8,8 +8,10 @@ module Game.OrderPlanning exposing
     , LoadingTarget(..)
     , Model(..)
     , PickupSource(..)
+    , PlacedDeployment
     , SubmissionContext
     , activeDeployment
+    , afterDeployment
     , applyOrder
     , canRevokeOrder
     , canSelectUnloadCargo
@@ -29,7 +31,6 @@ module Game.OrderPlanning exposing
     , dismountedInfantryChoices
     , extendPath
     , factoryDeploymentSquares
-    , factoryOrderUnit
     , focusOrder
     , focusedOrder
     , holdRemainingInfantry
@@ -48,6 +49,7 @@ module Game.OrderPlanning exposing
     , orderMenuUnitId
     , orders
     , pathPreview
+    , placedDeployment
     , previewDirection
     , previewTile
     , promptDismountedOrders
@@ -79,6 +81,7 @@ module Game.OrderPlanning exposing
     , toggleAvailableUnloadCargo
     , toggleUnloadCargo
     , toggleUnloadPassenger
+    , unitSelection
     , unloadChoice
     , unloadPlanning
     , visibleOrderMenuUnit
@@ -86,6 +89,7 @@ module Game.OrderPlanning exposing
 
 import Api.Enum.BuildingKind as BuildingKind
 import Api.Enum.Direction exposing (Direction)
+import Api.Enum.ExitCrate as ExitCrate exposing (ExitCrate)
 import Api.Enum.PlayerNumber exposing (PlayerNumber)
 import Api.Enum.ResourceKind as ResourceKind exposing (ResourceKind)
 import Api.Enum.UnitKind as Kind
@@ -147,6 +151,7 @@ type Model
     = OrdinaryPlanning Drafts
     | ConfirmingSubmission Drafts
     | ChoosingCargo UnitId PickupSource PickupDraft
+    | ChoosingExitCrate FactoryDraft Supply.GroundCrate (List CargoChoice)
     | ChoosingDeploymentCargo DeploymentPickup
     | ChoosingPassengers UnloadChoice
     | ChoosingExits UnloadPlanning
@@ -204,6 +209,8 @@ type alias DeploymentPickup =
 type alias FactoryDraft =
     { factory : Coordinate
     , unit : Unit
+    , exitCrate : Maybe ExitCrate
+    , preload : Maybe Plan.Preload
     , stage : FactoryStage
     , orders : List PlannedOrder
     }
@@ -285,6 +292,9 @@ orders model =
         ChoosingCargo _ _ pickup ->
             pickup.drafts.orders
 
+        ChoosingExitCrate draft _ _ ->
+            draft.orders
+
         ChoosingDeploymentCargo pickup ->
             pickup.orders
 
@@ -331,6 +341,9 @@ selection model =
 
         ChoosingCargo id _ _ ->
             Just (Inspecting (UnitInspection id))
+
+        ChoosingExitCrate draft _ _ ->
+            Just (Inspecting (UnitInspection draft.unit.id))
 
         ChoosingDeploymentCargo pickup ->
             Just (Inspecting (UnitInspection pickup.unit.id))
@@ -458,6 +471,9 @@ activeTruckSequence units model =
         ChoosingCargo id _ _ ->
             IC.happy (unloadingTruck id)
 
+        ChoosingExitCrate _ _ _ ->
+            IC.happy Nothing
+
         ChoosingDeploymentCargo _ ->
             IC.happy Nothing
 
@@ -529,9 +545,10 @@ startFactoryDeployment :
     -> List Factory.Reinforcement
     -> QueuedUnit
     -> Unit
+    -> Maybe Plan.Preload
     -> Model
     -> Maybe Model
-startFactoryDeployment map units rules reinforcements queued preview model =
+startFactoryDeployment map units rules reinforcements queued preview preload model =
     let
         deployed : Bool
         deployed =
@@ -566,6 +583,8 @@ startFactoryDeployment map units rules reinforcements queued preview model =
                         (ChoosingFactoryDeployment
                             { factory = queued.factory
                             , unit = preview
+                            , exitCrate = Nothing
+                            , preload = preload
                             , stage = ChoosingDeploymentSquare targets
                             , orders = drafts.orders
                             }
@@ -612,22 +631,85 @@ factoryDeploymentSquares model =
             Nothing
 
 
-factoryOrderUnit : Model -> Maybe Unit
-factoryOrderUnit model =
+{-| A deployment has an exit once the player can give the unit an
+order or choose additional cargo at the exit or destination.
+-}
+type alias PlacedDeployment =
+    { unit : Unit
+    , preload : Maybe Plan.Preload
+    , exitCrate : Maybe ExitCrate
+    }
+
+
+placedDeployment : Model -> Maybe PlacedDeployment
+placedDeployment model =
+    let
+        placed : FactoryDraft -> Maybe PlacedDeployment
+        placed draft =
+            Just (PlacedDeployment draft.unit draft.preload draft.exitCrate)
+    in
     case model of
+        ChoosingPassengers choice ->
+            unloadingDeployment choice.truck
+
+        ChoosingExits planning ->
+            unloadingDeployment planning.truck
+
+        ChoosingExitCrate draft _ _ ->
+            placed draft
+
         ChoosingDeploymentCargo pickup ->
-            Just pickup.unit
+            Just
+                (PlacedDeployment
+                    pickup.unit
+                    pickup.deployment.preload
+                    pickup.deployment.exitCrate
+                )
 
         ChoosingFactoryDeployment draft ->
             case draft.stage of
                 OrderingDeployment _ ->
-                    Just draft.unit
+                    placed draft
 
                 ChoosingDeploymentSquare _ ->
                     Nothing
 
         _ ->
             Nothing
+
+
+unloadingDeployment : UnloadingTruck -> Maybe PlacedDeployment
+unloadingDeployment truck =
+    case UnloadingTruck.deployment truck of
+        Just pending ->
+            Just (PlacedDeployment pending.unit pending.deployment.preload pending.deployment.exitCrate)
+
+        Nothing ->
+            Nothing
+
+
+afterDeployment : List Unit -> CompletedDeployment -> Model -> Model
+afterDeployment units completed model =
+    let
+        finished : Model
+        finished =
+            setSelection Nothing model
+    in
+    case completed of
+        UnitDeployment deployment ->
+            let
+                picking : Model
+                picking =
+                    ChoosingDismountedInfantry deployment.unitId (orders model)
+            in
+            if List.isEmpty (dismountedInfantryChoices units picking) then
+                finished
+
+            else
+                picking
+
+        CrateDeployment _ ->
+            finished
 
 
 completedFactoryDeployment : Model -> Maybe CompletedDeployment
@@ -666,11 +748,20 @@ reservePlanDestinations : Plan -> Model -> Model
 reservePlanDestinations factoryPlan model =
     case model of
         ChoosingPassengers choice ->
+            let
+                deployments : List Plan.Deployment
+                deployments =
+                    case UnloadingTruck.deployment choice.truck of
+                        Just pending ->
+                            pending.deployment :: Plan.deployments factoryPlan
+
+                        Nothing ->
+                            Plan.deployments factoryPlan
+            in
             ChoosingPassengers
                 { choice
                     | reserved =
-                        { passengers =
-                            Plan.reservedSquares (Plan.deployments factoryPlan)
+                        { passengers = Plan.reservedSquares deployments
                         , crates =
                             List.map .destination (Plan.crateDeployments factoryPlan)
                         }
@@ -825,11 +916,18 @@ dismissDialog model =
         ChoosingCargo _ _ pickup ->
             OrdinaryPlanning pickup.drafts
 
+        ChoosingExitCrate draft _ _ ->
+            ChoosingFactoryDeployment { draft | exitCrate = Just ExitCrate.Leave }
+
         ChoosingDeploymentCargo pickup ->
             saveUnitDeployment pickup.deployment pickup.orders
 
-        ChoosingPassengers _ ->
-            setSelection (selection model) model
+        ChoosingPassengers choice ->
+            if UnloadingTruck.deployment choice.truck /= Nothing then
+                setSelection Nothing model
+
+            else
+                setSelection (selection model) model
 
         _ ->
             case selection model of
@@ -851,6 +949,9 @@ setPickupChoices choices model =
         ChoosingCargo id source pickup ->
             ChoosingCargo id source { pickup | choices = choices }
 
+        ChoosingExitCrate draft freight _ ->
+            ChoosingExitCrate draft freight choices
+
         ChoosingDeploymentCargo pickup ->
             ChoosingDeploymentCargo { pickup | choices = choices }
 
@@ -864,6 +965,18 @@ confirmCargoPickup :
     -> InvariantCheck InvariantViolation Model
 confirmCargoPickup drumCapacity model =
     case model of
+        ChoosingExitCrate draft freight choices ->
+            if List.member GroundLoad choices then
+                ChoosingFactoryDeployment
+                    { draft
+                        | exitCrate = Just ExitCrate.Load
+                        , unit = Factory.loadCrate freight.stock draft.unit
+                    }
+                    |> IC.happy
+
+            else
+                IC.happy model
+
         ChoosingDeploymentCargo pickup ->
             let
                 ground : Maybe ResourceKind
@@ -1834,7 +1947,7 @@ selectTile map units ownPlayer movementRules supplyCrates depots position model 
     case factoryDeploymentSquares model of
         Just squares ->
             if List.member position squares then
-                chooseDeploymentSquare position model |> IC.happy
+                chooseDeploymentSquare supplyCrates position model |> IC.happy
 
             else
                 IC.happy model
@@ -1847,8 +1960,12 @@ selectTile map units ownPlayer movementRules supplyCrates depots position model 
                 selectTransportTile map units ownPlayer movementRules supplyCrates depots position model
 
 
-chooseDeploymentSquare : Coordinate -> Model -> Model
-chooseDeploymentSquare position model =
+chooseDeploymentSquare :
+    List Supply.GroundCrate
+    -> Coordinate
+    -> Model
+    -> Model
+chooseDeploymentSquare freight position model =
     case model of
         ChoosingCrateDeployment draft ->
             FactoryDeploymentOrdered
@@ -1863,7 +1980,7 @@ chooseDeploymentSquare position model =
             case draft.stage of
                 ChoosingDeploymentSquare targets ->
                     ListUtil.find (\target -> target.position == position) targets
-                        |> Maybe.map (deployUnit draft)
+                        |> Maybe.map (deployUnit freight draft)
                         |> Maybe.withDefault model
 
                 OrderingDeployment _ ->
@@ -1873,25 +1990,52 @@ chooseDeploymentSquare position model =
             model
 
 
-deployUnit : FactoryDraft -> Factory.DeploymentTarget -> Model
-deployUnit draft target =
+deployUnit :
+    List Supply.GroundCrate
+    -> FactoryDraft
+    -> Factory.DeploymentTarget
+    -> Model
+deployUnit freight draft target =
     let
+        fullTruck : Bool
+        fullTruck =
+            Unit.freightCount draft.unit
+                + List.length (Plan.passengerIds draft.preload)
+                >= draft.unit.cargoCapacity
+
         deployForPickup : List PlannedOrder -> Model
         deployForPickup =
             saveUnitDeployment
-                (Plan.Deployment draft.unit.id target.position Plan.Hold)
+                (Plan.Deployment draft.unit.id target.position Nothing Nothing Plan.Hold)
     in
     case target.action of
         Factory.ChooseOrder ->
-            ChoosingFactoryDeployment
-                { draft
-                    | unit =
-                        Factory.deployPreview
-                            draft.factory
-                            target.position
-                            draft.unit
-                    , stage = OrderingDeployment Selection.openOrderMenu
-                }
+            let
+                placed : FactoryDraft
+                placed =
+                    { draft
+                        | unit =
+                            Factory.deployPreview
+                                draft.factory
+                                target.position
+                                draft.unit
+                        , stage = OrderingDeployment Selection.openOrderMenu
+                    }
+            in
+            case ( draft.unit.kind, groundFreightAt freight target.position ) of
+                ( Kind.Truck, Just crate ) ->
+                    if crate.stock.kind == ResourceKind.Supply then
+                        if fullTruck then
+                            ChoosingFactoryDeployment { placed | exitCrate = Just ExitCrate.Leave }
+
+                        else
+                            ChoosingExitCrate placed crate []
+
+                    else
+                        ChoosingFactoryDeployment placed
+
+                _ ->
+                    ChoosingFactoryDeployment placed
 
         Factory.WaitForTruck ->
             deployForPickup draft.orders
@@ -2223,6 +2367,7 @@ submissionOrders context drafts factoryPlan =
         missing : Unit -> Bool
         missing unit =
             isOwnUnit context.ownPlayer unit
+                && not (List.member unit.id (Plan.preloadedPassengers factoryPlan))
                 && not (List.any (\order -> order.unitId == unit.id) drafts)
 
         addHold :
@@ -2500,7 +2645,7 @@ applyUnitOrder reinforcements map units ownPlayer movementRules supplyCrates dep
             UnitOrder.HoldPosition ->
                 case model of
                     ChoosingFactoryDeployment draft ->
-                        planDeployment supplyCrates depots draft Plan.Hold
+                        planDeployment supplyCrates depots draft Nothing
 
                     _ ->
                         holdPosition map units movementRules supplyCrates depots unit model
@@ -2562,43 +2707,73 @@ planDeployment :
     List Supply.GroundCrate
     -> List Building
     -> FactoryDraft
-    -> Plan.DeploymentOrder
+    -> Maybe Movement.Option
     -> InvariantCheck InvariantViolation Model
-planDeployment freight buildings draft order =
+planDeployment freight buildings draft movement =
     case Unit.mapPosition draft.unit of
         Just exit ->
             let
+                order : Plan.DeploymentOrder
+                order =
+                    movement |> Maybe.map (.path >> Plan.Move) |> Maybe.withDefault Plan.Hold
+
                 deployment : Plan.Deployment
                 deployment =
-                    Plan.Deployment draft.unit.id exit order
-
-                destination : Coordinate
-                destination =
-                    Plan.finalPosition deployment
-
-                target : Maybe LoadingTarget
-                target =
-                    loadingTargetAt buildings draft.unit destination
+                    Plan.Deployment draft.unit.id exit draft.exitCrate draft.preload order
             in
-            case ( draft.unit.kind, target ) of
-                ( Kind.Truck, Just (RefineryLoading stock) ) ->
-                    IC.happy
-                        (ChoosingDeploymentCargo
-                            { unit = draft.unit
-                            , deployment = deployment
-                            , stock = stock
-                            , ground = groundFreightAt freight destination
-                            , choices = []
-                            , orders = draft.orders
-                            }
-                        )
+            case draft.preload of
+                Just _ ->
+                    let
+                        truck : UnloadingTruck
+                        truck =
+                            UnloadingTruck.fromFactory draft.unit deployment movement
+                    in
+                    UnloadPlanning.startChoice truck draft.orders
+                        |> ChoosingPassengers
+                        |> IC.happy
 
-                _ ->
-                    saveUnitDeployment deployment draft.orders
+                Nothing ->
+                    deploymentPickup freight buildings draft.unit deployment draft.orders
                         |> IC.happy
 
         Nothing ->
             IC.violated (OrderUnitHasNoPosition draft.unit.id) (ChoosingFactoryDeployment draft)
+
+
+deploymentPickup :
+    List Supply.GroundCrate
+    -> List Building
+    -> Unit
+    -> Plan.Deployment
+    -> List PlannedOrder
+    -> Model
+deploymentPickup freight buildings unit deployment drafts =
+    let
+        destination : Coordinate
+        destination =
+            Plan.finalPosition deployment
+
+        ground : Maybe Supply.GroundCrate
+        ground =
+            if (destination == deployment.destination) && (deployment.exitCrate /= Nothing) then
+                Nothing
+
+            else
+                groundFreightAt freight destination
+    in
+    case ( unit.kind, loadingTargetAt buildings unit destination ) of
+        ( Kind.Truck, Just (RefineryLoading stock) ) ->
+            ChoosingDeploymentCargo
+                { unit = unit
+                , deployment = deployment
+                , stock = stock
+                , ground = ground
+                , choices = []
+                , orders = drafts
+                }
+
+        _ ->
+            saveUnitDeployment deployment drafts
 
 
 groundFreightAt :
@@ -2791,13 +2966,33 @@ finishUnloading units supplyCrates depots truck otherOrders selected =
         order =
             UnloadingTruck.toOrder truck
     in
-    offerCrateLoading units
-        supplyCrates
-        depots
-        order
-        { orders = order :: otherOrders
-        , selection = selected
-        }
+    case UnloadingTruck.deployment truck of
+        Nothing ->
+            offerCrateLoading units
+                supplyCrates
+                depots
+                order
+                { orders = order :: otherOrders
+                , selection = selected
+                }
+
+        Just pending ->
+            -- Keep exits in the shared order list for reservations and
+            -- infantry follow-ups. Freight drops preclude refinery pickup.
+            if not (List.isEmpty (PlannedOrder.crateUnloads order)) then
+                saveUnitDeployment pending.deployment (order :: otherOrders)
+
+            else
+                let
+                    retained : List PlannedOrder
+                    retained =
+                        if List.isEmpty (PlannedOrder.unloads order) then
+                            otherOrders
+
+                        else
+                            order :: otherOrders
+                in
+                deploymentPickup supplyCrates depots pending.unit pending.deployment retained
 
 
 skipUnloading : Map -> List Unit -> List Supply.GroundCrate -> List Building -> Model -> InvariantCheck InvariantViolation Model
@@ -2982,7 +3177,7 @@ unloadOptions map units ownPlayer movementRules supplyCrates planning =
 
 selectedUnit : Map -> List Unit -> Model -> Maybe Unit
 selectedUnit map units model =
-    case factoryOrderUnit model of
+    case Maybe.map .unit (placedDeployment model) of
         Just unit ->
             Just unit
 
@@ -3214,11 +3409,16 @@ saveDeploymentMove freight buildings draft drafts =
             order.unitId == draft.unit.id
     in
     case List.partition deploying drafts of
-        ( [ move ], others ) ->
-            planDeployment freight
-                buildings
-                { draft | orders = others }
-                (Plan.Move (PlannedOrder.path move))
+        ( [ { action } ], others ) ->
+            case action of
+                PlannedOrder.Move { move } ->
+                    planDeployment freight
+                        buildings
+                        { draft | orders = others }
+                        (Just move)
+
+                _ ->
+                    IC.happy (ChoosingFactoryDeployment draft)
 
         _ ->
             -- A failed transport check retained the original orders.
@@ -3238,7 +3438,7 @@ saveDeploymentAttack draft order =
                     Plan.AttackMove attack.move.path attack.direction
             in
             saveUnitDeployment
-                (Plan.Deployment order.unitId square deploymentOrder)
+                (Plan.Deployment order.unitId square Nothing Nothing deploymentOrder)
                 draft.orders
                 |> IC.happy
 
@@ -3291,6 +3491,9 @@ hasDialog : Model -> Bool
 hasDialog model =
     case model of
         ChoosingCargo _ _ _ ->
+            True
+
+        ChoosingExitCrate _ _ _ ->
             True
 
         ChoosingDeploymentCargo _ ->

@@ -1,10 +1,13 @@
 module Game.Movement exposing
-    ( InvariantViolation(..)
+    ( FuelBudget
+    , InvariantViolation(..)
     , Option
     , Rule
     , TerrainCost
     , anyDestination
+    , canAffordFuel
     , canStop
+    , fuelForCargo
     , options
     , optionsAvoiding
     , planningOptions
@@ -234,6 +237,19 @@ tileLimit rules units unit =
         |> Maybe.andThen (\rule -> (resourceLimit rule units unit).tiles)
 
 
+{-| Use the cargo at departure. Pickups and unloads at the end
+of a route do not change the trip's fuel cost.
+-}
+fuelForCargo : Rule -> Int -> Fuel -> FuelBudget
+fuelForCargo rule occupied fuel =
+    { current = fuel.current
+    , ordinaryPerTile =
+        fuel.movementPerTile + occupied * fuel.movementPerCargoSlot
+    , roadPerTile =
+        rule.roadFuelPerTile + occupied * rule.roadFuelPerCargoSlot
+    }
+
+
 resourceLimit : Rule -> List Unit -> Unit -> ResourceLimit
 resourceLimit rule units unit =
     let
@@ -245,13 +261,7 @@ resourceLimit rule units unit =
         fuelBudget =
             unit.resources
                 |> Maybe.andThen .fuel
-                |> Maybe.map
-                    (\fuel ->
-                        { current = fuel.current
-                        , ordinaryPerTile = Unit.fuelMovementPerTile units unit
-                        , roadPerTile = rule.roadFuelPerTile + Unit.occupiedCargoSlots units unit * rule.roadFuelPerCargoSlot
-                        }
-                    )
+                |> Maybe.map (fuelForCargo rule (Unit.occupiedCargoSlots units unit))
 
         fuelLimit : Maybe Int
         fuelLimit =
@@ -290,6 +300,22 @@ fuelCost limit map path =
     limit.fuel
         |> Maybe.map (\fuel -> List.drop 1 path |> List.map (entry fuel) |> List.sum)
         |> Maybe.withDefault 0
+
+
+canAffordFuel :
+    List Rule
+    -> Map
+    -> List Unit
+    -> Unit
+    -> List Coordinate
+    -> Bool
+canAffordFuel rules map units unit path =
+    case ruleFor unit.kind rules of
+        Just rule ->
+            not (exceedsFuel (resourceLimit rule units unit) map path)
+
+        Nothing ->
+            List.length path <= 1
 
 
 exceedsFuel : ResourceLimit -> Map -> List Coordinate -> Bool

@@ -16,6 +16,7 @@ import Game.UnitId exposing (UnitId)
 type CargoChoice
     = StockLoad Int
     | FactoryPassenger UnitId
+    | FactoryDrum { index : Int, fuel : Int }
     | GroundLoad
 
 

@@ -414,7 +414,7 @@ impl AcceptedTurnPlan {
         let unit_count = inputs.len();
         let mut orders = validate_orders(scenario, &observation, player, inputs, &mut factory)?;
         // Validation appends each deployment order after the battlefield orders.
-        let factory_orders = factory.accept(orders.split_off(unit_count))?;
+        let factory_orders = factory.accept(orders.split_off(unit_count), &mut orders)?;
         Ok(Self {
             unit_orders: orders,
             factory_orders,
@@ -528,23 +528,20 @@ fn validate_orders(
         .iter()
         .filter(|unit| unit.player_number() == player_number)
         .count();
-    let supplied_count = inputs.len();
-    let projected;
-    let scenario = if deployments.is_empty() {
-        scenario
-    } else {
-        let mut board = scenario.clone();
-        board
-            .units
-            .extend(deployments.iter().map(|deployment| deployment.unit.clone()));
-        inputs.extend(
-            deployments
-                .iter()
-                .map(|deployment| deployment.input.clone()),
-        );
-        projected = board;
-        &projected
-    };
+    let supplied_count = inputs
+        .iter()
+        .filter(|order| {
+            !UnitId::parse(&order.unit_id)
+                .is_some_and(|id| deployments.iter().any(|spawn| spawn.carries(id)))
+        })
+        .count();
+    let projected = factory.project(scenario);
+    let scenario = projected.as_ref().unwrap_or(scenario);
+    inputs.extend(
+        deployments
+            .iter()
+            .map(|deployment| deployment.input.clone()),
+    );
     let spawns: BTreeMap<_, _> = deployments
         .iter()
         .map(|deployment| (deployment.unit.unit_id(), deployment))
@@ -556,8 +553,14 @@ fn validate_orders(
         let carrier = UnitId::parse(&truck.unit_id).ok_or("invalid unit id.")?;
         for exit in truck.unloads.iter().flatten() {
             let id = UnitId::parse(&exit.unit_id).ok_or("invalid passenger id.")?;
-            // Only passengers already aboard at turn start may dismount.
-            let passenger = planning_scenario
+            // Include a truck's own preloads, but exclude direct deployments
+            // onto parked trucks and passengers boarding during movement.
+            let aboard = if spawns.get(&carrier).is_some_and(|spawn| spawn.carries(id)) {
+                scenario
+            } else {
+                planning_scenario
+            };
+            let passenger = aboard
                 .units
                 .iter()
                 .find(|unit| {
@@ -606,6 +609,10 @@ fn validate_orders(
                 .first()
                 .is_some_and(|start| start.x == exit.x() && start.y == exit.y())
         });
+        if unit.carrier_id().is_some_and(|id| spawns.contains_key(&id)) && starts_at_exit.is_none()
+        {
+            return Err("a preloaded infantry order must start at its unload square.");
+        }
         let unit = if let Some(exit) = starts_at_exit {
             dismounted.follow_terrain_path(&scenario.map, &[*exit, *exit], 0);
             &dismounted
@@ -959,7 +966,16 @@ fn validate_orders(
         for unload in crate_inputs {
             let cargo_index =
                 usize::try_from(unload.cargo_index).map_err(|_| "invalid crate slot.")?;
-            if cargo_index >= unit.supply_cargo.len()
+            // A separate crate placement or exit pickup is not a preload.
+            let carried = match spawns.get(&unit_id) {
+                Some(spawn) => spawn.preloaded_freight(),
+                None => planning_scenario
+                    .units
+                    .iter()
+                    .find(|original| original.unit_id() == unit_id)
+                    .map_or(0, |original| original.supply_cargo.len()),
+            };
+            if cargo_index >= carried
                 || crate_unloads
                     .iter()
                     .any(|other| other.cargo_index == cargo_index)
@@ -1165,6 +1181,13 @@ fn validate_order_claims(
     let dismounts = dismount_orders(scenario, orders);
     for order in orders {
         for unload in order.unloads() {
+            // Deployment supplies a hold for every passenger without an explicit order.
+            if spawns
+                .get(&order.unit_id)
+                .is_some_and(|spawn| spawn.carries(unload.unit_id))
+            {
+                continue;
+            }
             if !orders.iter().any(|other| {
                 other.unit_id == unload.unit_id
                     && (other.path().len() == 1
@@ -7728,6 +7751,64 @@ mod tests {
                 "accepted action {action}"
             );
             assert_eq!(scenario, before);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn covering_ambush_does_not_reveal_a_forest_attacker_whose_target_dies() -> TestResult {
+        let definition = MapDefinition::parse(r#"{
+            "width": 8, "height": 8, "theme": "GreenForest",
+            "features": [{"position": {"x": 2, "y": 3}, "terrain": "Forest"}],
+            "depots": [],
+            "units": [
+                {"id": 1, "position": {"x": 2, "y": 3}, "playerNumber": "Player1", "kind": "Infantry", "direction": "East"},
+                {"id": 2, "position": {"x": 3, "y": 3}, "playerNumber": "Player2", "kind": "Infantry", "direction": "West"},
+                {"id": 3, "position": {"x": 4, "y": 3}, "playerNumber": "Player1", "kind": "Infantry", "direction": "East"},
+                {"id": 4, "position": {"x": 3, "y": 2}, "playerNumber": "Player1", "kind": "FieldGun", "direction": "East"},
+                {"id": 5, "position": {"x": 6, "y": 6}, "playerNumber": "Player2", "kind": "Infantry", "direction": "West"}
+            ]
+        }"#).fixture()?;
+        let mut scenario = definition.scenario().fixture()?;
+        let red = PlayerNumber::Player1;
+        let blue = PlayerNumber::Player2;
+        let mut red_orders = holds(&scenario, red)?;
+        let mut blue_orders = holds(&scenario, blue)?;
+        // Both infantry attack east in place. The gun kills #2 before either can fire.
+        for attack in [
+            red_orders.first_mut().fixture()?,
+            blue_orders.first_mut().fixture()?,
+        ] {
+            attack.attack_move = Some(true);
+            attack.direction = Some(Direction::East);
+        }
+        let gun = red_orders
+            .iter_mut()
+            .find(|order| order.unit_id == "4")
+            .fixture()?;
+        gun.ambush = Some(true);
+        gun.direction = Some(Direction::South);
+
+        let mut turns = Turns::default();
+        turns.submit(&mut scenario, red, 1, red_orders)?;
+        turns.submit(&mut scenario, blue, 1, blue_orders)?;
+        let resolution = turns.last_resolution.as_ref().fixture()?;
+        let mut shots = resolution.frames.iter().flat_map(|frame| &frame.shots);
+        let shot = shots.next().fixture()?;
+        assert_eq!(shot.kind, CombatKind::Ambush);
+        assert_eq!(shot.attacker.id(), "4");
+        assert_eq!(shot.target.id(), "2");
+        assert_eq!(shot.target_health.after.current(), 0);
+        assert!(shots.next().is_none());
+
+        let visible = visibility::visible_tiles(&scenario, blue);
+        let playback = visibility::observed_resolution(&scenario, blue, &visible, resolution);
+        assert!(playback.frames.iter().any(|frame| !frame.shots.is_empty()));
+        for (index, frame) in playback.frames.iter().enumerate() {
+            assert!(
+                frame.units.iter().all(|unit| unit.id() != "1"),
+                "forest infantry visible in frame {index}"
+            );
         }
         Ok(())
     }

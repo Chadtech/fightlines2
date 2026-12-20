@@ -18,11 +18,13 @@ module Fightlines.Page.GamePage exposing
 
 import Analytics
 import Api.Enum.Direction as DirectionEnum exposing (Direction)
+import Api.Enum.ExitCrate as ExitCrate
 import Api.Enum.InactivityRenewalReason as RenewalReason exposing (InactivityRenewalReason)
 import Api.Enum.PlayerNumber as PlayerNumberEnum exposing (PlayerNumber)
 import Api.Enum.ResourceKind as ResourceKind
 import Api.Enum.TurnEventKind as TurnEventKind
 import Api.Enum.UnitKind as UnitKind
+import Api.InputObject
 import Api.Mutation
 import Api.Object
 import Api.Object.GameEntry as GameEntryApi
@@ -125,6 +127,7 @@ import Game.Turn as Turn
 import Game.TurnLifecycle as TurnLifecycle exposing (Phase)
 import Game.TurnPlayback as TurnPlayback
 import Game.Unit as Unit exposing (Unit)
+import Game.Unit.Fuel exposing (Fuel)
 import Game.Unit.Location as Location
 import Game.UnitId as UnitId exposing (UnitId)
 import Game.UnitOrder as UnitOrder
@@ -265,6 +268,11 @@ type ThumbnailUse
     | SubmissionPortrait
 
 
+type FactoryTarget
+    = OccupyingUnit
+    | OccupiedFactory
+
+
 type alias RequestErrorDetails =
     { title : String
     , message : String
@@ -335,6 +343,7 @@ type Msg
     | InspectionHelpClicked InspectionHelp.Help
     | InspectionHelpFocusReturned (Result Browser.Dom.Error ())
     | InspectedFactoryClicked Coordinate
+    | FactoryTargetClicked UnitId FactoryTarget
     | FactoryMsg FactoryDialog.Msg
     | EscapePressed
     | WelcomeBriefingDismissed
@@ -737,14 +746,14 @@ acknowledgeTurnIntroduction model =
         |> resumeChatOverlay (showTurnIntroduction model)
 
 
-loadingAtFactory : List PlannedOrder -> UnitId -> Bool
-loadingAtFactory orders id =
+loadingAtFactory : Plan -> List PlannedOrder -> UnitId -> Bool
+loadingAtFactory plan orders id =
     let
         passengers : List UnitId
         passengers =
             List.concatMap PlannedOrder.factoryPassengers orders
     in
-    List.member id passengers
+    List.member id passengers || List.member id (Plan.preloadedPassengers plan)
 
 
 factoryCrates : Coordinate -> Model -> Factory.Crates
@@ -777,28 +786,99 @@ crateDeploymentSquares position crates model =
                     |> Plan.crateDeployments
                     |> List.map .destination
             }
+            |> List.filter
+                (Factory.canDeployCrate
+                    model.supplyRules
+                    model.map
+                    model.movementRules
+                    (model.units ++ deploymentPassengers model)
+                    (plannedOrders model)
+                    (reinforcements model)
+                )
 
 
 activeCargoSelection : Model -> Maybe CargoSelection
 activeCargoSelection model =
-    TurnLifecycle.planning model.currentTurn.phase
-        |> Maybe.andThen (cargoSelection model)
+    case model.menu of
+        LoadingTruck queued choices ->
+            truckLoading model queued choices |> Maybe.map .selection
+
+        _ ->
+            TurnLifecycle.planning model.currentTurn.phase
+                |> Maybe.andThen (cargoSelection model)
 
 
 cargoSelection : Model -> OrderPlanning.Model -> Maybe CargoSelection
 cargoSelection model =
+    CargoPickup.selection (ownPlayerNumber model) (cargoContext model)
+
+
+cargoContext : Model -> CargoPickup.Context
+cargoContext model =
+    { units = planningUnits model
+    , factory = model.factory
+    , factoryPlan = shownFactoryPlan model
+    , reinforcements = reinforcements model
+    , supplyRules = model.supplyRules
+    , unitStats = model.unitStats
+    }
+
+
+type alias TruckLoading =
+    { selection : CargoSelection
+    , preview : CargoPicker.TruckPreview
+    }
+
+
+truckLoading : Model -> QueuedUnit -> List CargoChoice -> Maybe TruckLoading
+truckLoading model queued choices =
     let
-        context : CargoPickup.Context
-        context =
-            { units = model.units
-            , factory = model.factory
-            , factoryPlan = shownFactoryPlan model
-            , reinforcements = reinforcements model
-            , supplyRules = model.supplyRules
-            , unitStats = model.unitStats
+        prepare : Unit -> Movement.Rule -> Fuel -> TruckLoading
+        prepare truck rule fuel =
+            let
+                available : Int
+                available =
+                    DeploymentFuel.available queued.factory (deploymentFuel model)
+
+                forDrums : Int
+                forDrums =
+                    max 0 (available - fuel.current)
+
+                rate : Movement.FuelBudget
+                rate =
+                    Movement.fuelForCargo rule (List.length choices) fuel
+            in
+            { selection =
+                CargoPickup.preloadSelection (ownPlayerNumber model)
+                    (cargoContext model)
+                    (plannedOrders model)
+                    queued.factory
+                    { room = truck.cargoCapacity
+                    , fuel = forDrums
+                    , selected = choices
+                    }
+            , preview =
+                { truck = truck
+                , fuel = fuel
+                , road = rate.roadPerTile
+                , other = rate.ordinaryPerTile
+                , available = available
+                , remaining = forDrums - Plan.drumFuel (CargoPickup.preload choices)
+                }
             }
+
+        preview : Maybe Unit
+        preview =
+            factoryUnitPreview model queued
+
+        tank : Maybe Fuel
+        tank =
+            preview |> Maybe.andThen .resources |> Maybe.andThen .fuel
     in
-    CargoPickup.selection (ownPlayerNumber model) context
+    Maybe.map3 prepare
+        preview
+        (Movement.ruleFor queued.kind model.movementRules)
+        tank
 
 
 skipEmptyPickup :
@@ -814,6 +894,33 @@ skipEmptyPickup model planning =
                 |> Maybe.withDefault False
     in
     case planning of
+        OrderPlanning.ChoosingPassengers choice ->
+            let
+                truckId : UnitId
+                truckId =
+                    UnloadingTruck.unitId choice.truck
+
+                units : List Unit
+                units =
+                    unloadUnits model
+
+                hasCargo : Unit -> Bool
+                hasCargo unit =
+                    (unit.id == truckId)
+                        && PlannedTransport.hasCargo units unit
+            in
+            if List.any hasCargo units then
+                IC.happy planning
+
+            else
+                OrderPlanning.skipUnloading
+                    model.map
+                    (planningUnits model)
+                    (visibleSupplyCrates model.visibleTiles model.supplyCrates)
+                    (loadingBuildings model)
+                    planning
+                    |> IC.andThen (skipEmptyPickup model)
+
         OrderPlanning.ChoosingDeploymentCargo _ ->
             if hasRoom planning then
                 IC.happy planning
@@ -841,7 +948,7 @@ skipEmptyPickup model planning =
 
             else
                 OrderPlanning.dismissDialog planning
-                    |> OrderPlanning.promptDismountedOrders model.map model.units
+                    |> OrderPlanning.promptDismountedOrders model.map (planningUnits model)
 
         _ ->
             IC.happy planning
@@ -856,12 +963,12 @@ finishCargoPickup model =
                 >> IC.andThen
                     (OrderPlanning.promptDismountedOrders
                         model.map
-                        model.units
+                        (planningUnits model)
                     )
             )
         |> resetMobileTab (selectedUnitId model)
         |> centerDismountOrder (selectedUnitId model)
-        |> E.withOut
+        |> focusDeploymentOrder
 
 
 ownPlayerNumber : Model -> PlayerNumber
@@ -896,7 +1003,7 @@ mapCheckedPlanning transition model =
                 CurrentTurn.Model
         checked =
             CurrentTurn.mapPlanning
-                model.units
+                (orderUnits model)
                 (transition >> IC.andThen (skipEmptyPickup model))
                 model.currentTurn
 
@@ -995,8 +1102,18 @@ dismissDialog model =
 
     else if model.menu /= MenuClosed then
         case model.menu of
+            ChoosingFactoryTarget id ->
+                ( setMenu MenuClosed model
+                , E.focus
+                    { htmlId = Battlefield.unitHtmlId id }
+                    FocusCompleted
+                )
+
             FactoryOpen position _ ->
                 closeFactoryDialog position model
+
+            LoadingTruck queued _ ->
+                E.withOut (openFactory queued.factory (Just (Factory.StoredUnit queued.id)) model)
 
             _ ->
                 model
@@ -1015,11 +1132,11 @@ dismissDialog model =
         model
             |> mapCheckedPlanning
                 (OrderPlanning.dismissDialog
-                    >> OrderPlanning.promptDismountedOrders model.map model.units
+                    >> OrderPlanning.promptDismountedOrders model.map (planningUnits model)
                 )
             |> resetMobileTab (selectedUnitId model)
             |> centerDismountOrder (selectedUnitId model)
-            |> E.withOut
+            |> focusDeploymentOrder
 
 
 dismissInspectionHelp : Model -> ( Model, Eff Msg )
@@ -1117,7 +1234,7 @@ submitTurn lobbyId model =
                 context : OrderPlanning.SubmissionContext
                 context =
                     { map = model.map
-                    , units = model.units
+                    , units = planningUnits model
                     , ownPlayer = ownPlayerNumber model
                     , movementRules = model.movementRules
                     , reinforcement = reinforcement model
@@ -1258,7 +1375,7 @@ selectedBattlefieldUnit model =
             battlefieldUnit id model
 
         ( Nothing, selection ) ->
-            OrderPlanning.selectedUnitFromSelection model.units selection
+            OrderPlanning.selectedUnitFromSelection (planningUnits model) selection
 
 
 battlefieldUnit : UnitId -> Model -> Maybe Unit
@@ -1277,14 +1394,143 @@ battlefieldUnit id model =
                 |> Maybe.map .unit
 
 
+{-| Project factory crates onto the trucks that carry them at departure.
+Keep the original units for the unload checklist and playback.
+-}
+planningUnits : Model -> List Unit
+planningUnits model =
+    let
+        crates : List Supply.GroundCrate
+        crates =
+            Factory.deployedCrates model.supplyRules (shownFactoryPlan model)
+
+        loadTruck : Unit -> Unit
+        loadTruck unit =
+            if isOwnUnit model unit && (unit.kind == UnitKind.Truck) then
+                loadAtExit crates unit
+
+            else
+                unit
+
+        units : List Unit
+        units =
+            if List.isEmpty crates then
+                model.units
+
+            else
+                List.map loadTruck model.units
+    in
+    units ++ deploymentPassengers model
+
+
+{-| A saved deployment with unloads participates in order dependencies.
+Keep these trucks out of opening occupancy and automatic holds.
+-}
+orderUnits : Model -> List Unit
+orderUnits model =
+    unitsWithActiveDeployment model ++ List.map .unit (reinforcements model)
+
+
+{-| Only factory preloads are available for unloading. A separate crate
+picked up at the exit or placed onto an existing truck stays aboard.
+-}
+unloadUnits : Model -> List Unit
+unloadUnits model =
+    case placedDeployment model of
+        Just draft ->
+            let
+                count : Int
+                count =
+                    case draft.preload of
+                        Just cargo ->
+                            cargo.crates + List.length cargo.drums
+
+                        Nothing ->
+                            0
+
+                available : Unit
+                available =
+                    Unit.mapResources
+                        (\resources ->
+                            { resources
+                                | supplyCargo = List.take count resources.supplyCargo
+                            }
+                        )
+                        draft.unit
+            in
+            available :: model.units ++ deploymentPassengers model
+
+        Nothing ->
+            model.units
+
+
+{-| Project passengers for fuel, boarding and dismount planning.
+-}
+deploymentPassengers : Model -> List Unit
+deploymentPassengers model =
+    let
+        aboard : UnitId -> Maybe Plan.Preload -> List Unit
+        aboard truck cargo =
+            let
+                passenger : UnitId -> Maybe Unit
+                passenger id =
+                    ListUtil.find (\unit -> unit.id == id) model.factory.units
+                        |> Maybe.andThen
+                            (Factory.previewUnit
+                                (ownPlayerNumber model)
+                                model.unitStats
+                                DeploymentFuel.empty
+                            )
+                        |> Maybe.map (Unit.setLocation (Location.Aboard truck))
+            in
+            Plan.passengerIds cargo |> List.filterMap passenger
+
+        active : List Unit
+        active =
+            case placedDeployment model of
+                Just draft ->
+                    aboard draft.unit.id draft.preload
+
+                Nothing ->
+                    []
+
+        saved : Plan.Deployment -> List Unit
+        saved entry =
+            aboard entry.unitId entry.preload
+    in
+    active ++ List.concatMap saved (Plan.deployments (shownFactoryPlan model))
+
+
+placedDeployment : Model -> Maybe OrderPlanning.PlacedDeployment
+placedDeployment model =
+    TurnLifecycle.planning model.currentTurn.phase
+        |> Maybe.andThen OrderPlanning.placedDeployment
+
+
+loadAtExit : List Supply.GroundCrate -> Unit -> Unit
+loadAtExit crates unit =
+    case ListUtil.find (\crate -> Just crate.position == Unit.mapPosition unit) crates of
+        Just crate ->
+            Factory.loadCrate crate.stock unit
+
+        Nothing ->
+            unit
+
+
+deploymentFreight : Model -> List Supply.GroundCrate
+deploymentFreight model =
+    Factory.deployedCrates model.supplyRules (shownFactoryPlan model)
+        ++ visibleSupplyCrates model.visibleTiles model.supplyCrates
+
+
 unitsWithActiveDeployment : Model -> List Unit
 unitsWithActiveDeployment model =
     case factoryOrderUnit model of
         Just unit ->
-            model.units ++ [ unit ]
+            planningUnits model ++ [ unit ]
 
         Nothing ->
-            model.units
+            planningUnits model
 
 
 selectedPosition : Model -> Maybe Coordinate
@@ -1325,7 +1571,7 @@ applyOrder order model =
             (OrderPlanning.applyOrder
                 (reinforcements model)
                 model.map
-                model.units
+                (planningUnits model)
                 (ownPlayerNumber model)
                 model.movementRules
                 (visibleSupplyCrates model.visibleTiles model.supplyCrates)
@@ -1362,13 +1608,88 @@ plannedUnloadRoutes model =
     List.concatMap truckUnloads (plannedOrders model)
 
 
-plannedFreightUnloads :
-    List Unit
-    -> List PlannedOrder
-    -> Plan
-    -> List Battlefield.FreightUnload
-plannedFreightUnloads units orders plan =
+{-| Only hide freight actually taken from the exit. Factory cargo
+is already aboard before this separate choice.
+-}
+loadedTruckExits : Model -> List Coordinate
+loadedTruckExits model =
     let
+        plan : Plan
+        plan =
+            shownFactoryPlan model
+
+        placed : List Coordinate
+        placed =
+            Plan.crateDeployments plan |> List.map .destination
+
+        takesCrate : Factory.Reinforcement -> Bool
+        takesCrate entry =
+            let
+                exit : Coordinate
+                exit =
+                    entry.deployment.destination
+            in
+            case entry.deployment.exitCrate of
+                Just ExitCrate.Load ->
+                    True
+
+                Just ExitCrate.Leave ->
+                    False
+
+                Nothing ->
+                    (entry.unit.kind == UnitKind.Truck)
+                        && List.member exit placed
+
+        saved : List Coordinate
+        saved =
+            reinforcements model
+                |> List.filter takesCrate
+                |> List.map (.deployment >> .destination)
+
+        loadedExit : OrderPlanning.PlacedDeployment -> Maybe Coordinate
+        loadedExit draft =
+            if draft.exitCrate == Just ExitCrate.Load then
+                Unit.mapPosition draft.unit
+
+            else
+                Nothing
+    in
+    case placedDeployment model |> Maybe.andThen loadedExit of
+        Just position ->
+            position :: saved
+
+        Nothing ->
+            saved
+
+
+crateLoadsOntoTruck : Model -> Plan.CrateDeployment -> Bool
+crateLoadsOntoTruck model =
+    let
+        existing : List Coordinate
+        existing =
+            model.units
+                |> List.filter (\unit -> unit.kind == UnitKind.Truck)
+                |> List.filterMap Unit.mapPosition
+
+        exits : List Coordinate
+        exits =
+            existing ++ loadedTruckExits model
+    in
+    \crate -> List.member crate.destination exits
+
+
+plannedFreightUnloads : Model -> List Battlefield.FreightUnload
+plannedFreightUnloads model =
+    let
+        units : List Unit
+        units =
+            orderUnits model
+
+        drops : List Plan.CrateDeployment
+        drops =
+            Plan.crateDeployments (shownFactoryPlan model)
+                |> List.filter (not << crateLoadsOntoTruck model)
+
         truckUnloads : PlannedOrder -> List Battlefield.FreightUnload
         truckUnloads order =
             let
@@ -1394,8 +1715,8 @@ plannedFreightUnloads units orders plan =
             , destination = deployment.destination
             }
     in
-    List.concatMap truckUnloads orders
-        ++ List.map factoryDrop (Plan.crateDeployments plan)
+    List.concatMap truckUnloads (plannedOrders model)
+        ++ List.map factoryDrop drops
 
 
 focusedOrder : Model -> Maybe UnitOrder.MenuOption
@@ -1408,12 +1729,12 @@ orderMenuUnit : Model -> Maybe Unit
 orderMenuUnit model =
     TurnLifecycle.planning model.currentTurn.phase
         |> Maybe.andThen
-            (OrderPlanning.orderMenuUnit model.map model.units)
+            (OrderPlanning.orderMenuUnit model.map (planningUnits model))
 
 
 activeOrderMenu : Model -> Maybe OrderMenu.Choices
 activeOrderMenu model =
-    orderMenuFor model (OrderPlanning.orderMenuUnit model.map model.units)
+    orderMenuFor model (OrderPlanning.orderMenuUnit model.map (planningUnits model))
 
 
 orderMenuFor :
@@ -1465,7 +1786,7 @@ prepareOrderMenu before model =
                 OrderPlanning.orderChoices
                     (reinforcements model)
                     model.map
-                    model.units
+                    (planningUnits model)
                     model.movementRules
                     model.buildings
                     unit
@@ -1482,7 +1803,7 @@ prepareOrderMenu before model =
 dismountOrderProgress : Model -> Maybe OrderPlanning.DismountOrderProgress
 dismountOrderProgress model =
     TurnLifecycle.planning model.currentTurn.phase
-        |> Maybe.andThen (OrderPlanning.dismountOrderProgress model.units)
+        |> Maybe.andThen (OrderPlanning.dismountOrderProgress (planningUnits model))
 
 
 centerDismountOrder : Maybe UnitId -> Model -> Model
@@ -1517,14 +1838,14 @@ centerDismountOrder previousUnitId model =
 holdRemainingInfantry : Model -> Model
 holdRemainingInfantry model =
     model
-        |> mapCheckedPlanning (OrderPlanning.holdRemainingInfantry model.units)
+        |> mapCheckedPlanning (OrderPlanning.holdRemainingInfantry (planningUnits model))
         |> resetMobileTab (selectedUnitId model)
 
 
 cancelPlanningInteraction : Model -> Model
 cancelPlanningInteraction model =
     model
-        |> mapCheckedPlanning (OrderPlanning.cancelInteraction model.map model.units)
+        |> mapCheckedPlanning (OrderPlanning.cancelInteraction model.map (orderUnits model))
         |> resetMobileTab (selectedUnitId model)
         |> centerDismountOrder (selectedUnitId model)
 
@@ -1548,17 +1869,30 @@ closeOrderMenu id model =
                 )
 
 
+{-| A deploying truck shares the regular unload planner. Its route
+is drawn and submitted by the factory plan exactly once.
+-}
+battlefieldOrders : Plan -> List PlannedOrder -> List PlannedOrder
+battlefieldOrders plan =
+    List.filter (\order -> Plan.deploymentFor order.unitId plan == Nothing)
+
+
 submitRequest :
     LobbyId
     -> TurnLifecycle.Submission
     -> List PlannedOrder
     -> Graphql.Http.Request Snapshot
 submitRequest lobbyId submission orders =
+    let
+        factories : Api.InputObject.FactoryOrdersInput
+        factories =
+            Plan.toInput orders submission.factoryPlan
+    in
     Api.Mutation.submitTurn
-        (\optionals -> { optionals | factoryOrders = OptionalArgument.Present (Plan.toInput submission.factoryPlan) })
+        (\optionals -> { optionals | factoryOrders = OptionalArgument.Present factories })
         { id = LobbyId.toString lobbyId
         , turnNumber = submission.turnNumber
-        , orders = List.map PlannedOrder.toInput orders
+        , orders = List.map PlannedOrder.toInput (battlefieldOrders submission.factoryPlan orders)
         }
         Snapshot.selection
         |> ApiRequest.mutationRequest
@@ -1738,7 +2072,7 @@ focusOrder : UnitOrder.MenuOption -> Model -> Model
 focusOrder order model =
     model
         |> mapPlanning
-            (OrderPlanning.focusOrder model.map model.units order)
+            (OrderPlanning.focusOrder model.map (planningUnits model) order)
 
 
 revokeSelectedOrder : Model -> Model
@@ -1752,7 +2086,7 @@ revokeSelectedOrder model =
         Nothing ->
             model
                 |> mapCheckedPlanning
-                    (OrderPlanning.revokeSelectedOrder model.map model.units (ownPlayerNumber model))
+                    (OrderPlanning.revokeSelectedOrder model.map (orderUnits model) (ownPlayerNumber model))
 
 
 choosingDirection : Model -> Bool
@@ -1774,7 +2108,7 @@ saveDirection direction model =
             |> mapCheckedPlanning
                 (OrderPlanning.saveDirection
                     model.map
-                    model.units
+                    (planningUnits model)
                     (ownPlayerNumber model)
                     direction
                 )
@@ -1910,6 +2244,69 @@ clearSelection model =
     setSelection Nothing model
 
 
+{-| Only a direct activation of the occupant is ambiguous. Orders,
+deployment targets and repeat clicks keep their usual behavior.
+-}
+activateBoardUnit : UnitId -> Model -> Model
+activateBoardUnit id model =
+    if (selectedUnitId model /= Just id) && (availableFactoryForUnit id model /= Nothing) then
+        setMenu (ChoosingFactoryTarget id) model
+
+    else
+        selectUnit id model
+
+
+availableFactoryForUnit : UnitId -> Model -> Maybe Coordinate
+availableFactoryForUnit id model =
+    let
+        available : Coordinate -> Maybe Coordinate
+        available position =
+            if canOpenFactory position model then
+                Just position
+
+            else
+                Nothing
+    in
+    battlefieldUnit id model
+        |> Maybe.andThen Unit.mapPosition
+        |> Maybe.andThen available
+
+
+chooseFactoryTarget :
+    UnitId
+    -> FactoryTarget
+    -> Model
+    -> ( Model, Eff Msg )
+chooseFactoryTarget id target model =
+    let
+        closed : Model
+        closed =
+            setMenu MenuClosed model
+    in
+    if model.menu /= ChoosingFactoryTarget id then
+        E.withOut model
+
+    else
+        case availableFactoryForUnit id closed of
+            Nothing ->
+                E.withOut closed
+
+            Just position ->
+                case target of
+                    OccupyingUnit ->
+                        let
+                            selected : Model
+                            selected =
+                                selectUnit id closed
+                        in
+                        ( selected
+                        , focusAdjacentOrder identity Nothing selected
+                        )
+
+                    OccupiedFactory ->
+                        E.withOut (openFactory position Nothing closed)
+
+
 selectUnit : UnitId -> Model -> Model
 selectUnit id model =
     case Plan.deploymentFor id (shownFactoryPlan model) of
@@ -1970,7 +2367,7 @@ selectBattlefieldUnit id model =
             |> mapCheckedPlanning
                 (OrderPlanning.selectUnit
                     model.map
-                    model.units
+                    (unitsWithActiveDeployment model)
                     (ownPlayerNumber model)
                     model.movementRules
                     (visibleSupplyCrates model.visibleTiles model.supplyCrates)
@@ -2011,14 +2408,23 @@ selectBattlefieldTile position model =
         setSelection (Just (Inspecting (TileInspection position))) model
 
     else
+        let
+            freight : List Supply.GroundCrate
+            freight =
+                if factoryDeploymentSquares model /= Nothing then
+                    deploymentFreight model
+
+                else
+                    visibleSupplyCrates model.visibleTiles model.supplyCrates
+        in
         model
             |> mapCheckedPlanning
                 (OrderPlanning.selectTile
                     model.map
-                    model.units
+                    (unitsWithActiveDeployment model)
                     (ownPlayerNumber model)
                     model.movementRules
-                    (visibleSupplyCrates model.visibleTiles model.supplyCrates)
+                    freight
                     (loadingBuildings model)
                     position
                 )
@@ -2088,8 +2494,7 @@ activeDeployment model =
 
 factoryOrderUnit : Model -> Maybe Unit
 factoryOrderUnit model =
-    TurnLifecycle.planning model.currentTurn.phase
-        |> Maybe.andThen OrderPlanning.factoryOrderUnit
+    Maybe.map .unit (placedDeployment model)
 
 
 factoryDeploymentSquares : Model -> Maybe (List Coordinate)
@@ -2200,15 +2605,16 @@ startCrateDeployment position model planning =
 
 
 startUnitDeployment :
-    Coordinate
+    Maybe Plan.Preload
+    -> Coordinate
     -> UnitId
     -> Model
     -> OrderPlanning.Model
     -> Maybe OrderPlanning.Model
-startUnitDeployment position id model planning =
+startUnitDeployment preload position id model planning =
     case QueuedUnit.findReady position id model.factory.units of
         Just unit ->
-            if loadingAtFactory (plannedOrders model) unit.id then
+            if loadingAtFactory (shownFactoryPlan model) (plannedOrders model) unit.id then
                 Nothing
 
             else
@@ -2216,11 +2622,12 @@ startUnitDeployment position id model planning =
                     Just preview ->
                         OrderPlanning.startFactoryDeployment
                             model.map
-                            model.units
+                            (planningUnits model)
                             model.movementRules
                             (reinforcements model)
                             unit
-                            preview
+                            (Factory.preloadFreight model.supplyRules preload preview)
+                            preload
                             planning
 
                     Nothing ->
@@ -2256,7 +2663,7 @@ revokeFactoryDeployment id model =
 
                     else
                         mapCheckedPlanning
-                            (OrderPlanning.revokeOrders model.units revoked.orders)
+                            (OrderPlanning.revokeOrders (orderUnits model) revoked.orders)
                             model
 
                 removeDeployments : Plan -> Plan
@@ -2279,11 +2686,11 @@ deploymentFuel model =
     DeploymentFuel.allocate
         { player = ownPlayerNumber model
         , buildings = model.buildings
-        , orders = plannedOrders model
+        , orders = battlefieldOrders (shownFactoryPlan model) (plannedOrders model)
         , plan = shownFactoryPlan model
         , queue = model.factory.units
         , stats = model.unitStats
-        , active = Maybe.map .id (factoryOrderUnit model)
+        , active = placedDeployment model
         }
 
 
@@ -2347,7 +2754,7 @@ previewTile position model =
             |> mapPlanning
                 (OrderPlanning.previewTile
                     model.map
-                    model.units
+                    (planningUnits model)
                     (ownPlayerNumber model)
                     model.movementRules
                     position
@@ -2364,7 +2771,7 @@ extendPath direction model =
             |> mapPlanning
                 (OrderPlanning.extendPath
                     model.map
-                    model.units
+                    (planningUnits model)
                     (ownPlayerNumber model)
                     model.movementRules
                     direction
@@ -2382,7 +2789,7 @@ confirmPath model =
         |> mapCheckedPlanning
             (OrderPlanning.confirmPath
                 model.map
-                model.units
+                (planningUnits model)
                 (ownPlayerNumber model)
                 model.movementRules
                 (visibleSupplyCrates model.visibleTiles model.supplyCrates)
@@ -2390,6 +2797,20 @@ confirmPath model =
             )
         |> resetMobileTab (selectedUnitId model)
         |> centerDismountOrder (selectedUnitId model)
+
+
+{-| Deployment opens the order menu either immediately or after
+the player loads or leaves a crate at the exit.
+-}
+focusDeploymentOrder : Model -> ( Model, Eff Msg )
+focusDeploymentOrder model =
+    if orderingFactoryDeployment model then
+        ( model
+        , focusAdjacentOrder identity Nothing model
+        )
+
+    else
+        E.withOut model
 
 
 focusAdjacentOrder :
@@ -2476,7 +2897,7 @@ canRevokeOrder model unit =
                 |> Maybe.map
                     (OrderPlanning.canRevokeOrder
                         model.map
-                        model.units
+                        (planningUnits model)
                         (ownPlayerNumber model)
                         unit.id
                     )
@@ -3578,12 +3999,13 @@ receiveSnapshot lobbyId model result =
                 |> E.withOut
 
 
-handleDeployClick :
-    Coordinate
+beginDeployment :
+    Maybe Plan.Preload
+    -> Coordinate
     -> Factory.Deployable
     -> Model
     -> ( Model, Eff Msg )
-handleDeployClick position item model =
+beginDeployment preload position item model =
     let
         start : OrderPlanning.Model -> Maybe OrderPlanning.Model
         start =
@@ -3592,7 +4014,7 @@ handleDeployClick position item model =
                     startCrateDeployment position model
 
                 Factory.StoredUnit id ->
-                    startUnitDeployment position id model
+                    startUnitDeployment preload position id model
     in
     case
         factoryPlanning position model
@@ -3716,7 +4138,29 @@ handleFactoryDialogMsg position focusDeployButton msg model =
                 model
 
         FactoryDialog.DeployClicked item ->
-            handleDeployClick position item model
+            beginDeployment Nothing position item model
+
+        FactoryDialog.LoadTruckClicked id ->
+            case QueuedUnit.findReady position id model.factory.units of
+                Just queued ->
+                    let
+                        ready : Bool
+                        ready =
+                            deploymentStatus model (deploymentFuel model) queued
+                                == FactoryDialog.Ready
+                    in
+                    if
+                        (queued.kind == UnitKind.Truck)
+                            && ready
+                            && (factoryPlanning position model /= Nothing)
+                    then
+                        E.withOut (setMenu (LoadingTruck queued []) model)
+
+                    else
+                        E.withOut model
+
+                Nothing ->
+                    E.withOut model
 
         FactoryDialog.RevokeCrateDeploymentClicked destination ->
             editFactoryPlan
@@ -3747,6 +4191,9 @@ handleFactoryDialogMsg position focusDeployButton msg model =
 update : LobbyId -> Msg -> Model -> ( Model, Eff Msg )
 update lobbyId msg model =
     case msg of
+        FactoryTargetClicked id target ->
+            chooseFactoryTarget id target model
+
         InspectedFactoryClicked position ->
             if canOpenFactory position model then
                 E.withOut (openFactory position Nothing model)
@@ -3874,16 +4321,9 @@ update lobbyId msg model =
                 next : Model
                 next =
                     handleBattlefieldMsg boardMsg model
-
-                choseDeploymentSquare : Bool
-                choseDeploymentSquare =
-                    (factoryDeploymentSquares model /= Nothing)
-                        && (factoryOrderUnit next /= Nothing)
             in
-            if choseDeploymentSquare then
-                ( next
-                , focusAdjacentOrder identity Nothing next
-                )
+            if factoryDeploymentSquares model /= Nothing then
+                focusDeploymentOrder next
 
             else
                 E.withOut next
@@ -4077,7 +4517,7 @@ update lobbyId msg model =
                 |> mapCheckedPlanning
                     (OrderPlanning.toggleAvailableUnloadCargo
                         model.map
-                        model.units
+                        (unloadUnits model)
                         (ownPlayerNumber model)
                         model.movementRules
                         (visibleSupplyCrates model.visibleTiles model.supplyCrates)
@@ -4091,7 +4531,7 @@ update lobbyId msg model =
                 |> mapCheckedPlanning
                     (OrderPlanning.confirmPassengers
                         model.map
-                        model.units
+                        (unitsWithActiveDeployment model)
                         (ownPlayerNumber model)
                         model.movementRules
                         (visibleSupplyCrates model.visibleTiles model.supplyCrates)
@@ -4105,7 +4545,7 @@ update lobbyId msg model =
                 |> mapCheckedPlanning
                     (OrderPlanning.skipUnloading
                         model.map
-                        model.units
+                        (planningUnits model)
                         (visibleSupplyCrates model.visibleTiles model.supplyCrates)
                         (loadingBuildings model)
                     )
@@ -4118,7 +4558,7 @@ update lobbyId msg model =
                 next =
                     model
                         |> mapCheckedPlanning
-                            (OrderPlanning.selectDismountedInfantry model.units id)
+                            (OrderPlanning.selectDismountedInfantry (planningUnits model) id)
                         |> resetMobileTab (selectedUnitId model)
                         |> centerDismountOrder (selectedUnitId model)
             in
@@ -4149,7 +4589,12 @@ update lobbyId msg model =
                                 remaining
                     in
                     if CargoPickup.isValid selection chosen then
-                        E.withOut (mapPlanning (OrderPlanning.setPickupChoices chosen) model)
+                        case model.menu of
+                            LoadingTruck queued _ ->
+                                E.withOut (setMenu (LoadingTruck queued chosen) model)
+
+                            _ ->
+                                E.withOut (mapPlanning (OrderPlanning.setPickupChoices chosen) model)
 
                     else
                         E.withOut model
@@ -4160,11 +4605,24 @@ update lobbyId msg model =
         CargoPickupConfirmed ->
             case activeCargoSelection model of
                 Just selection ->
-                    if CargoPickup.canConfirm selection then
-                        finishCargoPickup model
+                    case model.menu of
+                        LoadingTruck queued choices ->
+                            if CargoPickup.isValid selection choices then
+                                beginDeployment
+                                    (CargoPickup.preload choices)
+                                    queued.factory
+                                    (Factory.StoredUnit queued.id)
+                                    model
 
-                    else
-                        E.withOut model
+                            else
+                                E.withOut model
+
+                        _ ->
+                            if CargoPickup.canConfirm selection then
+                                finishCargoPickup model
+
+                            else
+                                E.withOut model
 
                 Nothing ->
                     E.withOut model
@@ -4174,7 +4632,7 @@ update lobbyId msg model =
                 |> mapCheckedPlanning
                     (OrderPlanning.toggleAvailableUnloadCargo
                         model.map
-                        model.units
+                        (unloadUnits model)
                         (ownPlayerNumber model)
                         model.movementRules
                         (visibleSupplyCrates model.visibleTiles model.supplyCrates)
@@ -4310,7 +4768,7 @@ update lobbyId msg model =
 
                     _ ->
                         cancelPlanningInteraction model
-                            |> E.withOut
+                            |> focusDeploymentOrder
 
         TurnControlsMsg turnControlsMsg ->
             handleTurnControlsMsg lobbyId turnControlsMsg model
@@ -4480,7 +4938,7 @@ handleBattlefieldMsg msg model =
                         saveDirection direction model
 
         Battlefield.ClickedUnit id details ->
-            click details (selectUnit id)
+            click details (activateBoardUnit id)
 
         Battlefield.PressedEnterOnUnit id ->
             let
@@ -4493,10 +4951,10 @@ handleBattlefieldMsg msg model =
                 confirmPath model
 
             else
-                selectUnit id model
+                activateBoardUnit id model
 
         Battlefield.PressedSpaceOnUnit id ->
-            selectUnit id model
+            activateBoardUnit id model
 
         Battlefield.MouseOverUnit id ->
             previewUnit id model
@@ -5349,7 +5807,7 @@ handleOrderMsg lobbyId orderMsg model =
                     |> mapPlanning
                         (OrderPlanning.openOrderGuide
                             model.map
-                            model.units
+                            (planningUnits model)
                             (ownPlayerNumber model)
                         )
                     |> E.withOut
@@ -5427,6 +5885,9 @@ recordPlayerActivity lobbyId model =
 isUserInteraction : Msg -> Bool
 isUserInteraction msg =
     case msg of
+        FactoryTargetClicked _ _ ->
+            True
+
         InspectedFactoryClicked _ ->
             True
 
@@ -5755,6 +6216,9 @@ playAudio :
     -> Audio.Event
 playAudio msg ({ before, after } as transition) =
     case msg of
+        FactoryTargetClicked _ _ ->
+            Audio.affirm
+
         InspectedFactoryClicked _ ->
             Audio.affirm
 
@@ -6400,6 +6864,9 @@ stopPlaybackAudio model =
 track : Msg -> Analytics.Event
 track msg =
     case msg of
+        FactoryTargetClicked _ _ ->
+            Analytics.none
+
         InspectedFactoryClicked _ ->
             Analytics.none
 
@@ -6688,6 +7155,16 @@ armyStyle model =
             )
 
 
+shownGroundFreight : Model -> List Supply.GroundCrate
+shownGroundFreight model =
+    let
+        loaded : List Coordinate
+        loaded =
+            loadedTruckExits model
+    in
+    List.filter (\crate -> not (List.member crate.position loaded)) model.supplyCrates
+
+
 battlefieldView : Model -> Html Msg
 battlefieldView model =
     let
@@ -6704,7 +7181,7 @@ battlefieldView model =
             { map = model.map
             , units = units
             , buildings = model.buildings
-            , supplyCrates = model.supplyCrates
+            , supplyCrates = shownGroundFreight model
             , visibleTiles = model.visibleTiles
             , frame = model.frame
             , armyStyle = armyStyle model
@@ -6763,13 +7240,9 @@ battlefieldPresentation model =
             in
             Battlefield.Viewing
                 { saved =
-                    { orders = orders
+                    { orders = battlefieldOrders (shownFactoryPlan model) orders
                     , unloadRoutes = plannedUnloadRoutes model
-                    , freightUnloads =
-                        plannedFreightUnloads
-                            model.units
-                            orders
-                            (shownFactoryPlan model)
+                    , freightUnloads = plannedFreightUnloads model
                     , factoryDeployments = plannedFactoryDeployments model
                     }
                 , readyFactories = readyFactories model
@@ -6779,7 +7252,43 @@ battlefieldPresentation model =
 
 reinforcement : Model -> Plan.Deployment -> Maybe Factory.Reinforcement
 reinforcement model =
-    Factory.reinforcement model.factory.units (factoryUnitPreview model)
+    previewReinforcement model (factoryUnitPreview model)
+
+
+previewReinforcement :
+    Model
+    -> (QueuedUnit -> Maybe Unit)
+    -> Plan.Deployment
+    -> Maybe Factory.Reinforcement
+previewReinforcement model preview deployment =
+    let
+        crates : List Supply.GroundCrate
+        crates =
+            case deployment.exitCrate of
+                Just ExitCrate.Load ->
+                    deploymentFreight model
+
+                Just ExitCrate.Leave ->
+                    []
+
+                Nothing ->
+                    Factory.deployedCrates model.supplyRules (shownFactoryPlan model)
+
+        loadTruck : Factory.Reinforcement -> Factory.Reinforcement
+        loadTruck entry =
+            if entry.unit.kind == UnitKind.Truck then
+                { entry
+                    | unit =
+                        entry.unit
+                            |> Factory.preloadFreight model.supplyRules deployment.preload
+                            |> loadAtExit crates
+                }
+
+            else
+                entry
+    in
+    Factory.reinforcement model.factory.units preview deployment
+        |> Maybe.map loadTruck
 
 
 reinforcements : Model -> List Factory.Reinforcement
@@ -6848,7 +7357,7 @@ orderBattlefieldInteraction model =
                             Battlefield.UnloadExit
 
                         UnloadCargo.Crate index ->
-                            unloadingStock model.units unloading.truck index
+                            unloadingStock (unloadUnits model) unloading.truck index
                                 |> Maybe.map (.kind >> Battlefield.FreightExit)
                                 |> Maybe.withDefault Battlefield.UnloadExit
             in
@@ -7216,7 +7725,7 @@ mobileOrdersPanel model =
                         context =
                             case unloadPlanning model.currentTurn.phase of
                                 Just planning ->
-                                    mobileUnloadPreview model.units planning
+                                    mobileUnloadPreview (unloadUnits model) planning
 
                                 Nothing ->
                                     if String.isEmpty instruction then
@@ -7378,7 +7887,7 @@ orderMenu model =
     let
         menuUnit : OrderPlanning.Model -> Maybe Unit
         menuUnit =
-            OrderPlanning.visibleOrderMenuUnit model.map model.units
+            OrderPlanning.visibleOrderMenuUnit model.map (planningUnits model)
     in
     case orderMenuFor model menuUnit of
         Just choices ->
@@ -7405,7 +7914,7 @@ selectionView layout model =
         Just planning ->
             case planning.cargo of
                 UnloadCargo.Crate index ->
-                    unloadingStock model.units planning.truck index
+                    unloadingStock (unloadUnits model) planning.truck index
                         |> Maybe.map (BattlefieldInspection.unloadingFreight index)
                         |> Maybe.withDefault (battlefieldSelectionView layout model)
 
@@ -7440,6 +7949,12 @@ freightCargo units truckId =
 battlefieldSelectionView : Layout -> Model -> Html Msg
 battlefieldSelectionView layout model =
     let
+        unitAt : Coordinate -> Maybe Unit
+        unitAt coordinate =
+            ListUtil.find
+                (\unit -> Unit.mapPosition unit == Just coordinate)
+                (planningUnits model)
+
         inspectedUnit : Maybe Unit
         inspectedUnit =
             case selectedUnit model of
@@ -7447,8 +7962,7 @@ battlefieldSelectionView layout model =
                     Just unit
 
                 Nothing ->
-                    inspectionPosition model
-                        |> Maybe.andThen (\coordinate -> ListUtil.find (\unit -> Unit.mapPosition unit == Just coordinate) model.units)
+                    inspectionPosition model |> Maybe.andThen unitAt
 
         unitContent : Unit -> { unit : Unit, content : List (Html Msg) }
         unitContent unit =
@@ -7483,6 +7997,25 @@ battlefieldSelectionView layout model =
                     model.units
                         |> ListUtil.find (\original -> original.id == unit.id)
                         |> Maybe.withDefault unit
+
+                preloaded : List Unit
+                preloaded =
+                    deploymentPassengers model
+
+                cargoUnits : List Unit
+                cargoUnits =
+                    model.units
+                        ++ preloaded
+                        ++ List.map .unit (plannedFactoryDeployments model)
+
+                -- Selecting a preview would discard the truck's unfinished deployment.
+                inspectPassenger : UnitId -> Maybe Msg
+                inspectPassenger id =
+                    if List.any (\passenger -> passenger.id == id) preloaded then
+                        Nothing
+
+                    else
+                        Just (CargoUnitClicked id)
 
                 canCancelOrder : Bool
                 canCancelOrder =
@@ -7525,9 +8058,9 @@ battlefieldSelectionView layout model =
                         authoritativeUnit
                         portraitAction
                     , BattlefieldInspection.cargo
-                        { units = model.units ++ List.map .unit (plannedFactoryDeployments model)
+                        { units = cargoUnits
                         , ownPlayer = ownPlayerNumber model
-                        , onSelectPassenger = CargoUnitClicked
+                        , onSelectPassenger = inspectPassenger
                         , onHelp = InspectionHelpClicked
                         }
                         unit
@@ -7551,7 +8084,7 @@ battlefieldSelectionView layout model =
         { onHelp = InspectionHelpClicked
         , map = model.map
         , buildings = model.buildings
-        , supplyCrates = model.supplyCrates
+        , supplyCrates = shownGroundFreight model
         , visibleTiles = model.visibleTiles
         , position = position
         , unit = Maybe.map unitContent inspectedUnit
@@ -7733,26 +8266,40 @@ savedOrderLabel model unit =
                 partner : Maybe Unit
                 partner =
                     boardingPartner model unit (Plan.finalPosition deployment)
+
+                unloading : Bool
+                unloading =
+                    List.any (\order -> order.unitId == unit.id) (plannedOrders model)
             in
-            case ( deployment.order, partner ) of
-                ( Plan.LoadDrums _ _ Nothing, Nothing ) ->
-                    Just "deploy and load fuel drums"
+            if unloading then
+                Just "deploy and unload"
 
-                ( Plan.LoadDrums _ _ _, _ ) ->
-                    Just "deploy and load cargo"
+            else if Unit.freightCount unit > 0 then
+                Just "deploy and load cargo"
 
-                ( Plan.PickUpGroundFreight _ _, _ ) ->
-                    Just "deploy and load cargo"
+            else if deployment.preload /= Nothing then
+                Just "deploy and load passengers"
 
-                ( _, Just _ ) ->
-                    if unit.kind == UnitKind.Truck then
-                        Just "deploy and load passengers"
+            else
+                case ( deployment.order, partner ) of
+                    ( Plan.LoadDrums _ _ Nothing, Nothing ) ->
+                        Just "deploy and load fuel drums"
 
-                    else
-                        Just "deploy and board truck"
+                    ( Plan.LoadDrums _ _ _, _ ) ->
+                        Just "deploy and load cargo"
 
-                ( _, Nothing ) ->
-                    Just "deploy"
+                    ( Plan.PickUpGroundFreight _ _, _ ) ->
+                        Just "deploy and load cargo"
+
+                    ( _, Just _ ) ->
+                        if unit.kind == UnitKind.Truck then
+                            Just "deploy and load passengers"
+
+                        else
+                            Just "deploy and board truck"
+
+                    ( _, Nothing ) ->
+                        Just "deploy"
 
         Nothing ->
             plannedOrders model
@@ -7801,7 +8348,7 @@ boardingPartner model unit destination =
         projected =
             Factory.transport
                 (reinforcements model)
-                model.units
+                (planningUnits model)
                 (plannedOrders model)
     in
     PlannedTransport.loadingTarget projected.units unit destination projected.orders
@@ -7965,7 +8512,7 @@ unloadChecklist model choice =
             ]
             [ Lazy.lazy7 unloadCargoChecklist
                 model.map
-                model.units
+                (unloadUnits model)
                 (ownPlayerNumber model)
                 model.movementRules
                 model.supplyCrates
@@ -8370,6 +8917,24 @@ gameMenuDialog model _ =
         MobileOrdersHelp ->
             Just (OrderGuide.dialog (GameMenuMsg GameMenu.CloseClicked))
 
+        LoadingTruck queued choices ->
+            let
+                picker : TruckLoading -> Dialog Msg
+                picker loading =
+                    CargoPicker.preloadDialog
+                        { onCheck = CargoChoiceToggled
+                        , confirm = CargoPickupConfirmed
+                        , cancel = DialogDismissed
+                        }
+                        loading.preview
+                        (CargoPickup.pickerDetails loading.selection)
+            in
+            truckLoading model queued choices |> Maybe.map picker
+
+        ChoosingFactoryTarget id ->
+            battlefieldUnit id model
+                |> Maybe.andThen (factoryTargetDialog model)
+
         FactoryOpen position _ ->
             if gameInProgress model && Factory.owns (ownPlayerNumber model) model.buildings position then
                 FactoryDialog.dialog (factoryDetails position model)
@@ -8381,6 +8946,49 @@ gameMenuDialog model _ =
 
         MenuClosed ->
             Nothing
+
+
+factoryTargetDialog : Model -> Unit -> Maybe (Dialog Msg)
+factoryTargetDialog model unit =
+    let
+        unitAction : OrderPlanning.Model -> String
+        unitAction planning =
+            case
+                OrderPlanning.unitSelection
+                    model.map
+                    (planningUnits model)
+                    (ownPlayerNumber model)
+                    unit
+                    planning
+            of
+                UnitSelection _ ->
+                    "give orders"
+
+                Inspecting _ ->
+                    "inspect unit"
+
+        description : String
+        description =
+            if Plan.deploymentFor unit.id (shownFactoryPlan model) /= Nothing then
+                "inspect unit"
+
+            else
+                TurnLifecycle.planning model.currentTurn.phase
+                    |> Maybe.map unitAction
+                    |> Maybe.withDefault "inspect unit"
+
+        picker : Coordinate -> Dialog Msg
+        picker position =
+            FactoryDialog.targetDialog
+                { unit = unit
+                , description = description
+                , onUnit = FactoryTargetClicked unit.id OccupyingUnit
+                , onFactory = FactoryTargetClicked unit.id OccupiedFactory
+                , onClose = DialogDismissed
+                }
+                (factoryDetails position model)
+    in
+    Unit.mapPosition unit |> Maybe.map picker
 
 
 orderGuideDialog : Model -> () -> Maybe (Dialog Msg)
@@ -8522,7 +9130,7 @@ planningDialog model _ =
 
         Just ((OrderPlanning.ChoosingDismountedInfantry _ _) as planning) ->
             Just
-                (OrderPlanning.dismountedInfantryChoices model.units planning
+                (OrderPlanning.dismountedInfantryChoices (planningUnits model) planning
                     |> dismountedInfantryDialog
                 )
 
@@ -8627,11 +9235,11 @@ deploymentStatus model fuel =
         deploying =
             Plan.deployments plan
                 |> List.filterMap
-                    (Factory.reinforcement model.factory.units preview)
+                    (previewReinforcement model preview)
 
         exits : Factory.ExitReservations
         exits =
-            Factory.exitReservations player model.units orders deploying
+            Factory.exitReservations player (planningUnits model) orders deploying
 
         status : QueuedUnit -> FactoryDialog.DeploymentStatus
         status unit =
@@ -8652,7 +9260,7 @@ deploymentStatus model fuel =
                             FactoryDialog.Planned deployment.destination
 
                 Nothing ->
-                    if loadingAtFactory orders unit.id then
+                    if loadingAtFactory plan orders unit.id then
                         FactoryDialog.LoadingOntoTruck
 
                     else
@@ -8697,9 +9305,17 @@ factoryDetails position model =
         crateStatus =
             crateDeploymentStatus position crates model
 
+        placementStatus : Plan.CrateDeployment -> FactoryDialog.CrateStatus
+        placementStatus crate =
+            if crateLoadsOntoTruck model crate then
+                FactoryDialog.CrateOnTruck crate
+
+            else
+                FactoryDialog.CratePlanned crate
+
         crateRows : List FactoryDialog.CrateStatus
         crateRows =
-            List.map FactoryDialog.CratePlanned crates.deployments
+            List.map placementStatus crates.deployments
                 ++ List.repeat crates.loading FactoryDialog.CrateLoadingOntoTruck
                 ++ List.repeat crates.available crateStatus
 

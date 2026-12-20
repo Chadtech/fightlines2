@@ -16,6 +16,7 @@ import Game.Factory.Plan as Plan exposing (Plan)
 import Game.Factory.QueuedUnit exposing (QueuedUnit)
 import Game.PlannedOrder as PlannedOrder exposing (PlannedOrder)
 import Game.Supply as Supply
+import Game.Unit exposing (Unit)
 import Game.Unit.Fuel as Fuel exposing (Fuel)
 import Game.UnitId exposing (UnitId)
 import Game.UnitStats as UnitStats exposing (UnitStats)
@@ -61,7 +62,7 @@ allocate :
     , plan : Plan
     , queue : List QueuedUnit
     , stats : List UnitStats
-    , active : Maybe UnitId
+    , active : Maybe { a | unit : Unit, preload : Maybe Plan.Preload }
     }
     -> Allocation
 allocate context =
@@ -122,8 +123,8 @@ allocate context =
                 (List.foldl reserveOrder openingStock context.orders)
                 deployments
 
-        fill : UnitId -> Allocation -> Allocation
-        fill id allocation =
+        fill : UnitId -> Maybe Plan.Preload -> Allocation -> Allocation
+        fill id preload allocation =
             case ListUtil.find (\unit -> unit.id == id) context.queue of
                 Just unit ->
                     case
@@ -131,7 +132,7 @@ allocate context =
                             |> Maybe.andThen .fuel
                     of
                         Just fuel ->
-                            draw unit fuel.maximum allocation
+                            draw unit fuel.maximum (Plan.drumFuel preload) allocation
 
                         Nothing ->
                             allocation
@@ -141,13 +142,13 @@ allocate context =
 
         saved : Allocation
         saved =
-            List.foldl (fill << .unitId)
+            List.foldl (\entry -> fill entry.unitId entry.preload)
                 (Allocation { remaining = unreserved, vehicles = [] })
                 deployments
     in
     case context.active of
-        Just id ->
-            fill id saved
+        Just draft ->
+            fill draft.unit.id draft.preload saved
 
         Nothing ->
             saved
@@ -158,15 +159,15 @@ linked factory ( x, y ) =
     (abs (factory.x - x) <= 1) && (abs (factory.y - y) <= 1)
 
 
-draw : QueuedUnit -> Int -> Allocation -> Allocation
-draw unit capacity (Allocation allocation) =
+draw : QueuedUnit -> Int -> Int -> Allocation -> Allocation
+draw unit capacity drums (Allocation allocation) =
     let
         takeFuel : Coordinate.Key -> Int -> Transfer -> Transfer
         takeFuel key stock transfer =
             let
                 amount : Int
                 amount =
-                    min stock (capacity - transfer.amount)
+                    min stock (capacity + drums - transfer.amount)
             in
             if (amount > 0) && linked unit.factory key then
                 { amount = transfer.amount + amount
@@ -185,7 +186,7 @@ draw unit capacity (Allocation allocation) =
     in
     Allocation
         { remaining = delivery.remaining
-        , vehicles = Delivery unit.id delivery.amount :: allocation.vehicles
+        , vehicles = Delivery unit.id (min capacity delivery.amount) :: allocation.vehicles
         }
 
 

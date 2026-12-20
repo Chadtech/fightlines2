@@ -273,7 +273,7 @@ applyPlanningEdit units state updated =
     case OrderPlanning.completedFactoryDeployment updated of
         Just deployment ->
             Planning
-                { unitPlanning = OrderPlanning.setSelection Nothing updated
+                { unitPlanning = OrderPlanning.afterDeployment units deployment updated
                 , factoryPlan = commit deployment
                 }
 

@@ -57,24 +57,36 @@ for UI decisions, the [map guide](docs/MAPS.md) for map authoring, and the
 - Movement arrivals use an exact shared timeline. Successful factory deployments
   count as simultaneous arrivals for ambushes before the first movement step.
   A one-square attack move needs an explicit facing and no travel fuel.
-  Its visibility check and shot resolve in the opening volley of its movement
+  Its visibility check and combat resolve at the start of its movement
   phase, with deployments in place or after dismounting.
   Passengers aboard trucks have no targetable board position. Existing units
   retain their usual chance to leave an ambush area on their first step.
   Resolve occupancy and allied retreats before checking contacts at settled
-  positions. Transport follows initial movement. Dismounted infantry act in a
+  positions. Select attack and ambush targets before resolving damage.
+  Ambushers targeting a mover attacking someone else fire first. Build
+  direct exchanges from the surviving participants and their remaining HP.
+  Transport follows initial movement. Dismounted infantry act in a
   second movement phase that preserves readiness, health, supplies, and spent
   ambush shots. Attack movers can answer later frontal collisions in either
   phase while they can afford another shot and upkeep. Indirect fire follows
   that phase. Replenishment precedes upkeep and exhaustion.
 - Each refinery owns its fuel in `Building.stock`. [Factory fuel](src/factory/fuel.rs)
-  reserves drum loads against opening stock, then allocates fuel to vehicles
-  in deployment order. Draw from intact friendly refineries within one square
+  reserves destination drum pickups against opening stock, then allocates fuel
+  in deployment order. Fill each vehicle's tank before its preloaded drums.
+  Draw from intact friendly refineries within one square
   of the factory, including diagonals, in coordinate (x, y) order. Use that
   allocation for route validation and the Elm preview. Debit the reserved
   amounts only on successful deployment, before the opening frame and ambushes.
-  Blocked exits leave their allocations in stock. A deploying truck carries
-  its drum pickup in its factory order. Reserve drums at the end of its route
+  Blocked exits leave their allocations in stock. Preloaded crates and passengers
+  share factory reservations with other orders and count toward berth limits and
+  movement costs from the exit. Only a successful deployment removes them from
+  the factory. A deploying truck can unload its preloads after holding or
+  moving. Submit exits with the deployment and infantry follow-ups as unit
+  orders starting at their exits. Attach those follow-ups to the validated
+  deployment so a contested spawn skips them too. Return the transport and
+  follow-ups in the owner's accepted orders for the waiting view.
+  A deploying truck can also order a separate drum pickup.
+  Reserve those drums at the end of its route
   or at the deployment square if the truck holds. Only successful
   deployments join ordinary transport orders. Load the reserved amount after
   combat only if the truck reaches the intact friendly refinery. Each surviving

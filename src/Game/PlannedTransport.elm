@@ -4,6 +4,7 @@ module Game.PlannedTransport exposing
     , Occupancy
     , attackReservations
     , boardingPassengers
+    , canLoadAtDeparture
     , cargoRoom
     , dismountedInfantry
     , hasCargo
@@ -290,6 +291,37 @@ cargoRoom units truck drafts =
             - incoming
             + unloadingBerths truck.id drafts
         )
+
+
+{-| A crate loaded before movement must fit before any unload
+and leave space for the pickups already ordered at arrival.
+-}
+canLoadAtDeparture : List Unit -> Unit -> List PlannedOrder -> Bool
+canLoadAtDeparture units truck drafts =
+    let
+        room : Int
+        room =
+            cargoRoom units truck drafts
+    in
+    (room > unloadingBerths truck.id drafts)
+        && (room > reservedLoads truck.id drafts)
+
+
+reservedLoads : UnitId -> List PlannedOrder -> Int
+reservedLoads truckId drafts =
+    let
+        loadingCount : PlannedOrder -> Int
+        loadingCount order =
+            case order.action of
+                PlannedOrder.SupplyTransfer plan ->
+                    PlannedOrder.loadingBerths plan
+
+                _ ->
+                    0
+    in
+    ListUtil.find (\order -> order.unitId == truckId) drafts
+        |> Maybe.map loadingCount
+        |> Maybe.withDefault 0
 
 
 unloadingBerths : UnitId -> List PlannedOrder -> Int
@@ -632,21 +664,6 @@ boardingSpace units mover target drafts =
             else
                 1
 
-        plannedCrates : Int
-        plannedCrates =
-            ListUtil.find (\order -> order.unitId == truck.id) drafts
-                |> Maybe.map loadingCount
-                |> Maybe.withDefault 0
-
-        loadingCount : PlannedOrder -> Int
-        loadingCount order =
-            case order.action of
-                PlannedOrder.SupplyTransfer plan ->
-                    PlannedOrder.loadingBerths plan
-
-                _ ->
-                    0
-
         fitsCargo : Bool
         fitsCargo =
             let
@@ -655,7 +672,7 @@ boardingSpace units mover target drafts =
                     alreadyAboard + Unit.freightCount truck + incomingPassengers + movingPassenger
             in
             (occupiedBeforeUnloading <= truck.cargoCapacity)
-                && (occupiedBeforeUnloading - unloadingBerths truck.id drafts + plannedCrates <= truck.cargoCapacity)
+                && (occupiedBeforeUnloading - unloadingBerths truck.id drafts + reservedLoads truck.id drafts <= truck.cargoCapacity)
 
         compatible : Bool
         compatible =

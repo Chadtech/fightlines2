@@ -235,6 +235,23 @@ impl CombatHealth {
     }
 }
 
+/// Positions and targets are settled at contact. Health can change before firing.
+#[derive(Clone, Copy)]
+struct DirectContact {
+    shooter: UnitId,
+    target: UnitId,
+    origin: Coordinate,
+    destination: Coordinate,
+}
+
+impl DirectContact {
+    fn priority(&self) -> (i32, UnitId) {
+        let distance = (self.destination.x() - self.origin.x()).abs()
+            + (self.destination.y() - self.origin.y()).abs();
+        (distance, self.target)
+    }
+}
+
 #[derive(Clone)]
 struct Engagement {
     shooter: UnitId,
@@ -660,7 +677,7 @@ impl Combat {
             let targets = board
                 .units
                 .iter()
-                .filter(|target| combat.engagement(board, shooter, target).is_some())
+                .filter(|target| combat.ambush_contact(board, shooter, target).is_some())
                 .map(Unit::unit_id)
                 .collect();
             combat.deferred_targets.insert(shooter.unit_id(), targets);
@@ -934,7 +951,19 @@ impl Combat {
         }
     }
 
-    fn engagement(&self, board: &Scenario, shooter: &Unit, target: &Unit) -> Option<Engagement> {
+    fn ambush_contact(
+        &self,
+        board: &Scenario,
+        shooter: &Unit,
+        target: &Unit,
+    ) -> Option<DirectContact> {
+        let contact = self.ambush_candidate(shooter, target)?;
+        // Compute shared sight only for enemies the ambusher can cover.
+        let visible = visibility::visible_tiles(board, shooter.player_number());
+        visibility::unit_observable(&board.map, &visible, target).then_some(contact)
+    }
+
+    fn ambush_candidate(&self, shooter: &Unit, target: &Unit) -> Option<DirectContact> {
         let origin = shooter.board_position()?;
         let destination = target.board_position()?;
         let dx = destination.x() - origin.x();
@@ -958,23 +987,38 @@ impl Combat {
         {
             return None;
         }
-        // Most pairs cannot engage. Avoid recomputing the entire army's sight
-        // for them, especially during the AI's repeated candidate simulations.
-        // Shared sightings enable ambush fire even through intervening terrain.
-        let visible = visibility::visible_tiles(board, shooter.player_number());
-        if !visibility::unit_observable(&board.map, &visible, target) {
-            return None;
-        }
-        Some(Engagement {
+        Some(DirectContact {
             shooter: shooter.unit_id(),
             target: target.unit_id(),
+            origin,
+            destination,
+        })
+    }
+
+    fn direct_engagement(
+        &self,
+        board: &Scenario,
+        contact: DirectContact,
+        kind: CombatKind,
+    ) -> Option<Engagement> {
+        let living = |id| {
+            board
+                .units
+                .iter()
+                .find(|unit| unit.unit_id() == id && unit.is_alive())
+        };
+        let shooter = living(contact.shooter)?;
+        let target = living(contact.target)?;
+        Some(Engagement {
+            shooter: contact.shooter,
+            target: contact.target,
             shot: Shot {
-                kind: CombatKind::Ambush,
-                origin,
-                destination,
-                damage: self.damage(board, shooter, target, CombatKind::Ambush),
-                flank_bonus: self.flank_bonus(shooter, target, CombatKind::Ambush),
-                ambush_bonus: self.ambush_bonus(shooter, target, CombatKind::Ambush),
+                kind,
+                origin: contact.origin,
+                destination: contact.destination,
+                damage: self.damage(board, shooter, target, kind),
+                flank_bonus: self.flank_bonus(shooter, target, kind),
+                ambush_bonus: self.ambush_bonus(shooter, target, kind),
                 attacker: theater_participant(shooter),
                 target: theater_participant(target),
                 attacker_health: CombatHealth {
@@ -1108,11 +1152,11 @@ impl Combat {
         self.engage_contacts(board, stopped, frames, &[], &BTreeSet::new(), |_| None);
     }
 
-    fn attack_move_engagement(
+    fn attack_move_contact(
         &self,
         board: &Scenario,
         contact: AttackContact,
-    ) -> Option<Engagement> {
+    ) -> Option<DirectContact> {
         let shooter = board
             .units
             .iter()
@@ -1133,27 +1177,11 @@ impl Combat {
         {
             return None;
         }
-        Some(Engagement {
+        Some(DirectContact {
             shooter: contact.shooter,
             target: contact.target,
-            shot: Shot {
-                kind: CombatKind::AttackMove,
-                origin,
-                destination,
-                damage: self.damage(board, shooter, target, CombatKind::AttackMove),
-                flank_bonus: self.flank_bonus(shooter, target, CombatKind::AttackMove),
-                ambush_bonus: AmbushBonus::None,
-                attacker: theater_participant(shooter),
-                target: theater_participant(target),
-                attacker_health: CombatHealth {
-                    before: shooter.hit_points(),
-                    after: shooter.hit_points(),
-                },
-                target_health: CombatHealth {
-                    before: target.hit_points(),
-                    after: target.hit_points(),
-                },
-            },
+            origin,
+            destination,
         })
     }
 
@@ -1213,18 +1241,12 @@ impl Combat {
                                 .deferred_targets
                                 .get(&gun.unit_id())
                                 .is_some_and(|targets| targets.contains(&tank.unit_id()))
-                            && self.engagement(board, tank, gun).is_some()
+                            && self.ambush_contact(board, tank, gun).is_some()
                     })
-                    .filter_map(|tank| self.engagement(board, gun, tank))
-                    .min_by_key(|engagement| {
-                        (
-                            (engagement.shot.destination.x() - engagement.shot.origin.x()).abs()
-                                + (engagement.shot.destination.y() - engagement.shot.origin.y())
-                                    .abs(),
-                            engagement.target,
-                        )
-                    })
+                    .filter_map(|tank| self.ambush_contact(board, gun, tank))
+                    .min_by_key(DirectContact::priority)
             })
+            .filter_map(|contact| self.direct_engagement(board, contact, CombatKind::Ambush))
             .collect()
     }
 
@@ -1240,21 +1262,12 @@ impl Combat {
     ) {
         let interceptions = self.field_gun_interceptions(board);
         self.volley(board, &interceptions, frames);
-        let mut opening = Vec::new();
-        let mut attacking = BTreeSet::new();
+        let mut attacks = BTreeMap::new();
         for &contact in contacts {
-            if !attacking.contains(&contact.shooter)
-                && let Some(engagement) = self.attack_move_engagement(board, contact)
+            if !attacks.contains_key(&contact.shooter)
+                && let Some(attack) = self.attack_move_contact(board, contact)
             {
-                attacking.insert(contact.shooter);
-                opening.push(engagement);
-            }
-        }
-        self.reduce_frontal_exchanges(board, &mut opening);
-        // Contact fire exposes even a concealed attacker to the same volley.
-        for unit in &mut board.units {
-            if attacking.contains(&unit.unit_id()) {
-                unit.reveal_position();
+                attacks.insert(contact.shooter, attack);
             }
         }
         let eligible: Vec<_> = board
@@ -1265,7 +1278,15 @@ impl Combat {
                 board
                     .units
                     .iter()
-                    .filter_map(|target| self.engagement(board, shooter, target))
+                    .filter_map(|target| {
+                        // An attempted attack can trigger an ambush through concealment.
+                        // Only firing reveals the attacker in playback.
+                        if attacks.contains_key(&target.unit_id()) {
+                            self.ambush_candidate(shooter, target)
+                        } else {
+                            self.ambush_contact(board, shooter, target)
+                        }
+                    })
                     .collect::<Vec<_>>()
             })
             .collect();
@@ -1274,54 +1295,76 @@ impl Combat {
         for (shooter, targets) in &mut self.deferred_targets {
             targets.retain(|target| {
                 !arrived.contains(target)
-                    && !attacking.contains(target)
+                    && !attacks.contains_key(target)
                     && eligible.iter().any(|engagement| {
                         engagement.shooter == *shooter && engagement.target == *target
                     })
             });
         }
-        let ambushes = self.ambushers.iter().filter_map(|shooter| {
-            eligible
-                .iter()
-                .filter(|engagement| {
-                    engagement.shooter == *shooter
-                        && !self
-                            .deferred_targets
-                            .get(shooter)
-                            .is_some_and(|targets| targets.contains(&engagement.target))
-                })
-                .min_by_key(|engagement| {
-                    (
-                        (engagement.shot.destination.x() - engagement.shot.origin.x()).abs()
-                            + (engagement.shot.destination.y() - engagement.shot.origin.y()).abs(),
-                        engagement.target,
-                    )
-                })
-        });
-        for ambush in ambushes {
+        let ambushes: Vec<_> = self
+            .ambushers
+            .iter()
+            .filter_map(|shooter| {
+                eligible
+                    .iter()
+                    .copied()
+                    .filter(|contact| {
+                        contact.shooter == *shooter
+                            && !self
+                                .deferred_targets
+                                .get(shooter)
+                                .is_some_and(|targets| targets.contains(&contact.target))
+                    })
+                    .min_by_key(DirectContact::priority)
+            })
+            .collect();
+        for ambush in &ambushes {
             let mover = ambush.target;
             // Resolve the charge at the cleared approach square. A mover still
             // passing through an ally must settle its position before contact.
             if !stopped.contains(&mover)
-                && !attacking.contains(&mover)
-                && next_attack_step(mover) == Some(ambush.shot.origin)
+                && !attacks.contains_key(&mover)
+                && next_attack_step(mover) == Some(ambush.origin)
                 && !board.units.iter().any(|unit| {
                     unit.unit_id() != mover
                         && unit.is_alive()
-                        && unit.board_position() == Some(ambush.shot.destination)
+                        && unit.board_position() == Some(ambush.destination)
                 })
-                && let Some(reply) = self
-                    .attack_move_engagement(board, AttackContact::frontal(mover, ambush.shooter))
+                && let Some(reply) =
+                    self.attack_move_contact(board, AttackContact::frontal(mover, ambush.shooter))
             {
-                attacking.insert(mover);
-                opening.push(reply);
+                attacks.insert(mover, reply);
             }
-            opening.push(ambush.clone());
         }
-        opening.sort_by_key(|engagement| (engagement.shooter, engagement.target));
-        // Choose all simultaneous replies before an ambush ends the target's route.
-        stopped.extend(opening.iter().map(|engagement| engagement.target));
-        self.volley(board, &opening, frames);
+
+        // Choose every reply before checking mutual fire, even when several
+        // ambushers cover the same approach.
+        stopped.extend(ambushes.iter().map(|ambush| ambush.target));
+        let (covering, simultaneous): (Vec<_>, Vec<_>) = ambushes.into_iter().partition(|ambush| {
+            attacks
+                .get(&ambush.target)
+                .is_some_and(|attack| attack.target != ambush.shooter)
+        });
+        let first: Vec<_> = covering
+            .into_iter()
+            .filter_map(|contact| self.direct_engagement(board, contact, CombatKind::Ambush))
+            .collect();
+        self.volley(board, &first, frames);
+
+        // Only surviving pairs fire, using health after the covering shots.
+        let mut exchange: Vec<_> = attacks
+            .into_values()
+            .filter_map(|contact| self.direct_engagement(board, contact, CombatKind::AttackMove))
+            .collect();
+        self.reduce_frontal_exchanges(board, &mut exchange);
+        exchange.extend(
+            simultaneous
+                .into_iter()
+                .filter_map(|contact| self.direct_engagement(board, contact, CombatKind::Ambush)),
+        );
+        exchange.sort_by_key(|engagement| (engagement.shooter, engagement.target));
+        stopped.extend(exchange.iter().map(|engagement| engagement.target));
+        self.volley(board, &exchange, frames);
         stopped.extend(
             board
                 .units
@@ -2939,7 +2982,10 @@ mod tests {
                     board.units.get_mut(1).fixture()?.rotate(direction);
                     let shooter = board.units.first().fixture()?;
                     let target = board.units.get(1).fixture()?;
-                    let engagement = combat.engagement(&board, shooter, target).fixture()?;
+                    let contact = combat.ambush_contact(&board, shooter, target).fixture()?;
+                    let engagement = combat
+                        .direct_engagement(&board, contact, CombatKind::Ambush)
+                        .fixture()?;
                     let can_defend = match kind {
                         UnitKind::Infantry | UnitKind::Tank => true,
                         UnitKind::FieldGun | UnitKind::Truck => false,
@@ -2961,12 +3007,15 @@ mod tests {
             fixture(UnitKind::Infantry, UnitKind::Tank, Coordinate::new(4, 3))?;
         orders.get_mut(1).fixture()?.action = CombatAction::StandGround(Direction::North);
         let combat = prepare_fixture(&mut board, &orders);
-        let shot = combat
-            .engagement(
+        let contact = combat
+            .ambush_contact(
                 &board,
                 board.units.first().fixture()?,
                 board.units.get(1).fixture()?,
             )
+            .fixture()?;
+        let shot = combat
+            .direct_engagement(&board, contact, CombatKind::Ambush)
             .fixture()?
             .shot;
         let mut recorded = serde_json::to_value(&shot)?;
@@ -4170,99 +4219,119 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn attack_movers_show_their_simultaneous_shot_before_another_pair_kills_them() -> TestResult<()>
-    {
-        let (mut scenario, mut orders) = fixture(
-            UnitKind::FieldGun,
-            UnitKind::Infantry,
-            Coordinate::new(4, 4),
-        )?;
-        let mut defender = Scenario::armored_combat_fixture()
-            .fixture()?
-            .units
-            .into_iter()
-            .find(|unit| {
-                unit.player_number() == PlayerNumber::Player1 && unit.kind() == UnitKind::Infantry
-            })
-            .fixture()?;
-        defender.move_to(Coordinate::new(5, 3));
-        let defender_id = defender.unit_id();
-        let attacker_id = scenario.units.get(1).fixture()?.unit_id();
-        orders.get_mut(1).fixture()?.action = CombatAction::AttackMove;
-        orders.push(CombatFixture {
-            unit_id: defender_id,
-            path: vec![Coordinate::new(5, 3)],
+    fn covered_attack(
+        ambusher: UnitKind,
+        facing: Direction,
+    ) -> TestResult<(Scenario, movement_resolution::MovementResolution)> {
+        use crate::unit_order::{ArrivalFacing, Journey};
 
-            action: CombatAction::Unprepared,
-        });
-        scenario.units.push(defender);
-        let mut combat = prepare_fixture(&mut scenario, &orders);
-        combat.set_advance_facing(attacker_id, Some(Direction::East.into()));
-        scenario
-            .units
-            .get_mut(1)
-            .fixture()?
-            .move_to(Coordinate::new(4, 3));
-        let before = scenario.clone();
-        let mut frames = Vec::new();
-        combat.engage_contacts(
-            &mut scenario,
-            &mut BTreeSet::new(),
-            &mut frames,
-            &[AttackContact::frontal(attacker_id, defender_id)],
-            &BTreeSet::new(),
-            |_| None,
-        );
-        let volley = frames.first().fixture()?;
-        assert_eq!(volley.shots.len(), 2);
-        let attack = volley
-            .shots
-            .iter()
-            .find(|shot| shot.kind == CombatKind::AttackMove)
-            .fixture()?;
-        assert_eq!(attack.attacker_health.before.current(), 16);
-        assert_eq!(attack.attacker_health.after.current(), 16);
-        assert!(attack.target_health.after.current() < attack.target_health.before.current());
-        assert_eq!(
-            volley.shots.first().fixture()?.attacker.unit_id(),
-            attacker_id
-        );
-        assert_eq!(
-            volley.shots.get(1).fixture()?.target_health.after.current(),
-            0
-        );
-        assert!(
-            !scenario
-                .units
-                .iter()
-                .find(|unit| unit.unit_id() == attacker_id)
-                .fixture()?
-                .is_alive()
-        );
+        let start = Coordinate::new(4, 4);
+        let arrival = Coordinate::new(4, 3);
+        let defended = Coordinate::new(4, 2);
+        let (mut board, _) = fixture(ambusher, UnitKind::Infantry, start)?;
+        let gun = UnitId::parse("99").fixture()?;
+        board.units.push(Unit::starting(
+            gun,
+            PlayerNumber::Player1,
+            UnitKind::FieldGun,
+            defended,
+            Some(Direction::West),
+        ));
+        let orders = [
+            UnitOrder {
+                unit_id: board.units.first().fixture()?.unit_id(),
+                action: OrderAction::Ambush {
+                    position: Coordinate::new(3, 3),
+                    direction: Direction::East,
+                },
+            },
+            UnitOrder {
+                unit_id: board.units.get(1).fixture()?.unit_id(),
+                action: OrderAction::AttackMove {
+                    journey: Journey::from_path(vec![start, arrival])?,
+                    facing: ArrivalFacing::Face(facing),
+                },
+            },
+            UnitOrder {
+                unit_id: gun,
+                action: OrderAction::Hold(defended),
+            },
+        ];
+        let result = movement_resolution::resolve(&board, &orders, 1)?;
+        Ok((board, result))
+    }
+
+    #[test]
+    fn lethal_covering_ambush_cancels_the_attack_on_another_unit() -> TestResult<()> {
+        for kind in [UnitKind::FieldGun, UnitKind::Tank] {
+            let (before, result) = covered_attack(kind, Direction::North)?;
+            let fired = shots(&result);
+            assert_eq!(fired.len(), 1);
+            let ambush = fired.first().fixture()?;
+            assert_eq!(ambush.kind, CombatKind::Ambush);
+            assert_eq!(ambush.target_health.after.current(), 0);
+            assert_eq!(
+                result.board.units.last().fixture()?.hit_points().current(),
+                16
+            );
+            let mover = result.board.units.get(1).fixture()?;
+            assert_eq!(
+                mover.supplies().current(),
+                ambush.target.supplies().current()
+            );
+            assert_eq!(mover.unit_id(), before.units.get(1).fixture()?.unit_id());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn surviving_attack_mover_fires_at_reduced_strength_after_a_covering_ambush() -> TestResult<()>
+    {
+        let (before, result) = covered_attack(UnitKind::Infantry, Direction::North)?;
+        let resolution = TurnResolution {
+            reports: Vec::new(),
+            turn_number: 1,
+            events: Vec::new(),
+            frames: result.frames,
+        };
         for player in [PlayerNumber::Player1, PlayerNumber::Player2] {
-            let resolution = crate::turns::TurnResolution {
-                reports: Vec::new(),
-                turn_number: 1,
-                events: Vec::new(),
-                frames: frames.clone(),
-            };
             let projected = visibility::observed_resolution(
                 &before,
                 player,
                 &visibility::visible_tiles(&before, player),
                 &resolution,
             );
-            let shot = projected
+            let mut volleys = projected
                 .frames
-                .first()
-                .fixture()?
-                .shots
-                .first()
-                .fixture()?;
-            assert_eq!(shot.kind, CombatKind::AttackMove);
+                .iter()
+                .filter(|frame| !frame.shots.is_empty());
+            let first = volleys.next().fixture()?;
+            let second = volleys.next().fixture()?;
+            assert!(volleys.next().is_none());
+            assert_eq!(first.shots.len(), 1);
+            assert_eq!(second.shots.len(), 1);
+            let ambush = first.shots.first().fixture()?;
+            let attack = second.shots.first().fixture()?;
+            assert_eq!(ambush.kind, CombatKind::Ambush);
+            assert_eq!(ambush.target_health.after.current(), 4);
+            assert_eq!(attack.kind, CombatKind::AttackMove);
+            assert_eq!(attack.attacker_health.before, ambush.target_health.after);
+            assert_eq!(attack.damage, 2);
+            assert!(attack.attacker.resources().is_none());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn attacking_the_ambusher_on_arrival_still_exchanges_full_strength_shots() -> TestResult<()> {
+        let (_, result) = covered_attack(UnitKind::FieldGun, Direction::West)?;
+        let mut volleys = result.frames.iter().filter(|frame| !frame.shots.is_empty());
+        let exchange = volleys.next().fixture()?;
+        assert!(volleys.next().is_none());
+        assert_eq!(exchange.shots.len(), 2);
+        for shot in &exchange.shots {
             assert_eq!(shot.attacker_health.before.current(), 16);
-            assert!(shot.attacker.resources().is_none());
+            assert_eq!(shot.target_health.after.current(), 0);
         }
         Ok(())
     }

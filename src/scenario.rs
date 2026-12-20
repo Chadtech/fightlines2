@@ -225,7 +225,7 @@ impl Supplies {
 }
 
 impl Supplies {
-    fn for_kind(kind: UnitKind) -> Self {
+    pub(crate) fn for_kind(kind: UnitKind) -> Self {
         let movement_per_tile = match kind {
             UnitKind::Infantry => 13,
             UnitKind::FieldGun => 24,

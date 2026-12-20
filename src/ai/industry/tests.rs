@@ -62,14 +62,15 @@ fn empty_army_buys_and_deploys_reinforcements() -> TestResult {
     let mut memory = Memory::default();
     for turn in 1..=3 {
         let orders = decide(&board, turn, &mut [], &mut memory)?;
-        if turn == 1 {
+        if turn <= 2 {
             let products: Vec<_> = orders.purchases.iter().map(|p| p.product).collect();
-            assert_eq!(
-                products,
-                [FactoryProduct::Infantry, FactoryProduct::FieldGun]
-            );
+            if turn == 1 {
+                assert_eq!(products, [FactoryProduct::Infantry]);
+            } else {
+                assert!(products.contains(&FactoryProduct::FieldGun));
+            }
         }
-        assert_eq!(orders.deployments.len(), if turn == 3 { 2 } else { 0 });
+        assert_eq!(orders.deployments.len(), if turn == 3 { 1 } else { 0 });
         assert!(
             turns
                 .submit_with_factories(&mut board, RED, turn, vec![], orders)?
@@ -77,7 +78,7 @@ fn empty_army_buys_and_deploys_reinforcements() -> TestResult {
         );
         assert!(turns.submit(&mut board, BLUE, turn, vec![])?.is_empty());
     }
-    assert_eq!(board.units.len(), 2);
+    assert_eq!(board.units.len(), 1);
     Ok(())
 }
 

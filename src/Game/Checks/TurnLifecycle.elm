@@ -566,10 +566,14 @@ factoryOrderChecks =
             {"data":{"deployments":[
                 {"unitId":"2","destination":{"x":3,"y":1},
                  "path":[{"x":3,"y":1}],"attackDirection":"EAST",
-                 "loadCrates":0,"refineryFuel":null,"pickupGroundFreight":null},
+                 "preload":null,"exitCrate":null,"loadCrates":0,"refineryFuel":null,"pickupGroundFreight":null},
                 {"unitId":"3","destination":{"x":2,"y":1},
                  "path":[],"attackDirection":null,
-                 "loadCrates":1,"refineryFuel":640,"pickupGroundFreight":"SUPPLY"}
+                 "preload":null,"exitCrate":null,"loadCrates":1,"refineryFuel":640,"pickupGroundFreight":"SUPPLY"},
+                {"unitId":"4","destination":{"x":2,"y":2},
+                 "path":[],"attackDirection":null,
+                 "preload":{"crates":0,"passengers":["5"],"drums":[512]},
+                 "exitCrate":null,"loadCrates":0,"refineryFuel":null,"pickupGroundFreight":null}
             ],"crateDeployments":[
                 {"factory":{"x":1,"y":1},"destination":{"x":1,"y":2}}
             ],"purchases":[
@@ -615,21 +619,25 @@ factoryOrderChecks =
                 )
                 ++ expect "a submitted crate placement survives refresh and resubmission"
                     ((Plan.crateDeployments plan == [ deployment ])
-                        && ((Plan.toInput plan).crateDeployments
+                        && ((Plan.toInput [] plan).crateDeployments
                                 == OptionalArgument.Present [ deployment ]
                            )
-                        && ((Plan.toInput Plan.empty).crateDeployments
+                        && ((Plan.toInput [] Plan.empty).crateDeployments
                                 == OptionalArgument.Absent
                            )
                     )
-                ++ expect "a stationary attack and a mixed refinery pickup survive refresh and resubmission"
-                    ((Plan.toInput plan).deployments
+                ++ expect "attacks, refinery pickups and preloaded trucks survive refresh and resubmission"
+                    ((Plan.toInput [] plan).deployments
                         == [ { unitId = "2"
                              , destination = east
                              , path = OptionalArgument.Present [ east ]
                              , attackDirection = OptionalArgument.Present Direction.East
                              , loadCrates = OptionalArgument.Absent
                              , refineryFuel = OptionalArgument.Absent
+                             , exitCrate = OptionalArgument.Absent
+                             , unloads = OptionalArgument.Absent
+                             , crateUnloads = OptionalArgument.Absent
+                             , preload = OptionalArgument.Absent
                              , pickupGroundFreight = OptionalArgument.Absent
                              }
                            , { unitId = "3"
@@ -638,12 +646,28 @@ factoryOrderChecks =
                              , attackDirection = OptionalArgument.Absent
                              , loadCrates = OptionalArgument.Present 1
                              , refineryFuel = OptionalArgument.Present 640
+                             , exitCrate = OptionalArgument.Absent
+                             , unloads = OptionalArgument.Absent
+                             , crateUnloads = OptionalArgument.Absent
+                             , preload = OptionalArgument.Absent
                              , pickupGroundFreight = OptionalArgument.Present ResourceKind.Supply
+                             }
+                           , { unitId = "4"
+                             , destination = { x = 2, y = 2 }
+                             , path = OptionalArgument.Absent
+                             , attackDirection = OptionalArgument.Absent
+                             , loadCrates = OptionalArgument.Absent
+                             , refineryFuel = OptionalArgument.Absent
+                             , exitCrate = OptionalArgument.Absent
+                             , unloads = OptionalArgument.Absent
+                             , crateUnloads = OptionalArgument.Absent
+                             , preload = OptionalArgument.Present { crates = 0, passengers = [ "5" ], drums = [ 512 ] }
+                             , pickupGroundFreight = OptionalArgument.Absent
                              }
                            ]
                     )
                 ++ expect "submitting a plan keeps duplicate crates in purchase order"
-                    ((Plan.toInput plan).purchases
+                    ((Plan.toInput [] plan).purchases
                         == [ { factory = west
                              , product = FactoryProduct.SupplyCrate
                              }
@@ -675,6 +699,8 @@ factoryDraftChecks readyUnitId orders frames =
                 |> Plan.addDeployment
                     { unitId = readyUnitId
                     , destination = { x = 3, y = 2 }
+                    , exitCrate = Nothing
+                    , preload = Nothing
                     , order = Plan.Hold
                     }
 

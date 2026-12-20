@@ -149,8 +149,11 @@ Infantry without entrenchment remain exposed to heavy weapons even when ambushin
 strongly; infantry readiness does not make them effective against prepared armor.
 Infantry flank and rear ambushes are the exception: at full health on open ground,
 `round(4 × 0.25 × 1.5 × 5) = 8` and `round(4 × 0.25 × 2 × 5) = 10`.
-An ambush hit ends the target's movement for the turn. An attack mover can
-return fire in the same volley if its next step leads onto the ambusher's square.
+An ambush hit ends the target's movement for the turn. Ambushers covering
+another unit fire before the attack mover shoots at that unit. Resolve these
+hits together, then use the survivors' remaining HP for the attack. A mover
+attacking the ambusher itself exchanges fire in the same volley, including
+when its next step leads onto the ambusher's square.
 The 16-damage infantry hit against an unready tank applies from every direction.
 
 Attackers with less current HP than their target lose power quadratically.

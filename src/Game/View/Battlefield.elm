@@ -25,6 +25,7 @@ module Game.View.Battlefield exposing
     , tileHtmlId
     , toSvg
     , touchInputDecoder
+    , unitHtmlId
     , viewportAttributes
     , wheelScrolledDecoder
     )
@@ -2022,6 +2023,11 @@ buildingHtmlId position =
     "building-" ++ tileHtmlId position
 
 
+unitHtmlId : UnitId -> String
+unitHtmlId id =
+    "battlefield-unit-" ++ UnitId.toString id
+
+
 boardDepot : String -> Bool -> Building -> Svg Msg
 boardDepot filter deploymentAvailable depot =
     let
@@ -2182,7 +2188,8 @@ boardUnit unit facing combatFacingLabel ordered passengerCount column armyStyle 
         hitTarget : Svg Msg
         hitTarget =
             Svg.rect
-                [ SA.width "16"
+                [ SA.id (unitHtmlId unit.id)
+                , SA.width "16"
                 , SA.height "16"
                 , SA.fill "transparent"
                 , HA.attribute "tabindex" "0"

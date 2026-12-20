@@ -4,6 +4,7 @@ import Api.Enum.AmbushShape as AmbushShape
 import Api.Enum.BuildingKind as BuildingKind exposing (BuildingKind)
 import Api.Enum.Direction as DirectionEnum
 import Api.Enum.Entrenchment as Entrenchment
+import Api.Enum.ExitCrate as ExitCrate exposing (ExitCrate)
 import Api.Enum.MapTheme as Theme
 import Api.Enum.PlayerNumber as PlayerNumber
 import Api.Enum.ResourceKind as ResourceKind exposing (ResourceKind)
@@ -253,7 +254,10 @@ factoryFuelChecks id otherId secondId =
                 second =
                     { queued | id = secondId }
 
-                allocate : Plan.Plan -> Maybe UnitId -> DeploymentFuel.Allocation
+                allocate :
+                    Plan.Plan
+                    -> Maybe OrderPlanning.PlacedDeployment
+                    -> DeploymentFuel.Allocation
                 allocate plan active =
                     DeploymentFuel.allocate
                         { player = fixture.ownPlayer
@@ -267,7 +271,7 @@ factoryFuelChecks id otherId secondId =
 
                 placing : DeploymentFuel.Allocation
                 placing =
-                    allocate Plan.empty (Just id)
+                    allocate Plan.empty (Just (OrderPlanning.PlacedDeployment vehicle Nothing Nothing))
 
                 placed : Plan.Plan
                 placed =
@@ -275,11 +279,15 @@ factoryFuelChecks id otherId secondId =
                         |> Plan.addDeployment
                             { unitId = id
                             , destination = east.position
+                            , exitCrate = Nothing
+                            , preload = Nothing
                             , order = Plan.Hold
                             }
                         |> Plan.addDeployment
                             { unitId = secondId
                             , destination = { x = 1, y = 0 }
+                            , exitCrate = Nothing
+                            , preload = Nothing
                             , order = Plan.Hold
                             }
 
@@ -299,8 +307,28 @@ factoryFuelChecks id otherId secondId =
                             deployment =
                                 { unitId = id
                                 , destination = east.position
+                                , exitCrate = Nothing
+                                , preload = Nothing
                                 , order = Plan.LoadDrums [] { drums = 1, fuel = 28 } Nothing
                                 }
+
+                            preload : Maybe Plan.Preload
+                            preload =
+                                Just (Plan.Preload 0 [] [ 28 ])
+
+                            preloaded : DeploymentFuel.Allocation
+                            preloaded =
+                                allocate Plan.empty
+                                    (Just (OrderPlanning.PlacedDeployment vehicle preload Nothing))
+
+                            savedPreload : DeploymentFuel.Allocation
+                            savedPreload =
+                                allocate
+                                    (Plan.addDeployment
+                                        { deployment | preload = preload, order = Plan.Hold }
+                                        Plan.empty
+                                    )
+                                    Nothing
 
                             afterLoading : DeploymentFuel.Allocation
                             afterLoading =
@@ -310,6 +338,11 @@ factoryFuelChecks id otherId secondId =
                             ((received afterLoading queued == 64)
                                 && (received afterLoading second == 0)
                             )
+                            ++ expect "the tank and selected drum claim the same fuel before and after saving"
+                                ((received preloaded queued == 64)
+                                    && (DeploymentFuel.available factory preloaded == 0)
+                                    && (preloaded == savedPreload)
+                                )
 
                     else
                         []
@@ -606,12 +639,15 @@ refineryDeploymentChecks infantryId queued vehicle =
                 []
                 queued
                 vehicle
+                Nothing
                 OrderPlanning.init
 
         deployment : Plan.DeploymentOrder -> Plan.Deployment
         deployment order =
             { unitId = queued.id
             , destination = exit
+            , exitCrate = Nothing
+            , preload = Nothing
             , order = order
             }
 
@@ -645,45 +681,49 @@ refineryDeploymentChecks infantryId queued vehicle =
 
         Just placing ->
             let
-                hold : Building -> OrderPlanning.Model
-                hold building =
+                placed : OrderPlanning.Model
+                placed =
                     OrderPlanning.selectTile
                         fixture.map
                         fixture.units
                         fixture.ownPlayer
                         rules
                         [ crate ]
-                        [ building ]
+                        [ refinery ]
                         exit
                         placing
-                        |> IC.andThen
-                            (OrderPlanning.applyOrder []
-                                fixture.map
-                                fixture.units
-                                fixture.ownPlayer
-                                rules
-                                [ crate ]
-                                [ building ]
-                                UnitOrder.HoldPosition
-                            )
+                        |> fixtureValue
+
+                hold : Building -> OrderPlanning.Model -> OrderPlanning.Model
+                hold building planning =
+                    OrderPlanning.applyOrder []
+                        fixture.map
+                        fixture.units
+                        fixture.ownPlayer
+                        rules
+                        [ crate ]
+                        [ building ]
+                        UnitOrder.HoldPosition
+                        planning
                         |> fixtureValue
 
                 pending : OrderPlanning.Model
                 pending =
-                    hold refinery
+                    placed
+                        |> confirmPickup [ GroundLoad ]
+                        |> hold refinery
 
                 skipped : OrderPlanning.Model
                 skipped =
-                    pending
-                        |> OrderPlanning.setPickupChoices [ StockLoad 1 ]
-                        |> OrderPlanning.dismissDialog
+                    OrderPlanning.dismissDialog placed
 
-                offersBoth : Bool
-                offersBoth =
+                offersDrums : Bool
+                offersDrums =
                     case pending of
                         OrderPlanning.ChoosingDeploymentCargo pickup ->
                             (pickup.stock == stock)
-                                && (pickup.ground == Just crate)
+                                && (pickup.ground == Nothing)
+                                && (Unit.freightCount pickup.unit == 1)
                                 && (pickup.unit.id == queued.id)
 
                         _ ->
@@ -696,16 +736,19 @@ refineryDeploymentChecks infantryId queued vehicle =
                         , fuel = stock.current
                         }
 
-                mixed : Plan.DeploymentOrder
-                mixed =
-                    load (Just ResourceKind.Supply)
-
-                saves :
-                    List CargoChoice
+                withChoice :
+                    ExitCrate
                     -> Plan.DeploymentOrder
-                    -> Bool
-                saves choices order =
-                    confirmPickup choices pending == saved order
+                    -> OrderPlanning.Model
+                withChoice choice order =
+                    let
+                        truck : Plan.Deployment
+                        truck =
+                            deployment order
+                    in
+                    OrderPlanning.FactoryDeploymentOrdered
+                        (OrderPlanning.UnitDeployment { truck | exitCrate = Just choice })
+                        []
 
                 enemy : Building
                 enemy =
@@ -713,26 +756,26 @@ refineryDeploymentChecks infantryId queued vehicle =
             in
             if queued.kind == Kind.Tank then
                 expect "a tank deployed onto a refinery holds without a cargo prompt"
-                    (pending == saved Plan.Hold)
+                    (hold refinery placed == saved Plan.Hold)
 
             else
                 List.concat
-                    [ expect "a deploying truck chooses refinery and ground cargo before submission"
-                        (offersBoth
+                    [ expect "a truck can load a crate before ordering and cannot pick it up twice"
+                        (offersDrums
                             && (OrderPlanning.submissionDrafts pending == Nothing)
                         )
-                    , expect "a deploying truck can skip loading and keep its placement"
-                        (skipped == saved Plan.Hold)
-                    , expect "a deployment saves partial drums and visible ground freight separately or together"
-                        (saves [ StockLoad 1 ] (load Nothing)
-                            && saves [ GroundLoad ]
-                                (Plan.PickUpGroundFreight [] ResourceKind.Supply)
-                            && saves [ GroundLoad, StockLoad 1 ] mixed
+                    , expect "skipping refinery drums keeps the crate loaded"
+                        (OrderPlanning.dismissDialog pending == withChoice ExitCrate.Load Plan.Hold)
+                    , expect "a deployment saves the crate and refinery choices independently"
+                        ((confirmPickup [ StockLoad 1 ] pending == withChoice ExitCrate.Load (load Nothing))
+                            && (confirmPickup [ StockLoad 1 ] (hold refinery skipped)
+                                    == withChoice ExitCrate.Leave (load Nothing)
+                               )
                         )
                     , expect "each load on a deploying truck reserves a berth before passenger moves"
-                        (canBoard (load Nothing) && not (canBoard mixed))
-                    , expect "a truck deployed onto an enemy refinery keeps its ordinary hold"
-                        (hold enemy == saved Plan.Hold)
+                        (canBoard (load Nothing) && not (canBoard (load (Just ResourceKind.Supply))))
+                    , expect "a truck deployed onto an enemy refinery can leave the crate there"
+                        (hold enemy skipped == withChoice ExitCrate.Leave Plan.Hold)
                     ]
 
 
@@ -873,6 +916,7 @@ factoryPlacementChecks factoryUnitId truckId enemyId =
                 []
                 queued
                 readyUnit
+                Nothing
 
         pick : Coordinate -> OrderPlanning.Model -> OrderPlanning.Model
         pick position model =
@@ -958,6 +1002,8 @@ factoryPlacementChecks factoryUnitId truckId enemyId =
                                     (OrderPlanning.UnitDeployment
                                         { unitId = factoryUnitId
                                         , destination = factory
+                                        , exitCrate = Nothing
+                                        , preload = Nothing
                                         , order =
                                             Plan.Move
                                                 [ factory, truckPosition ]
@@ -971,6 +1017,8 @@ factoryPlacementChecks factoryUnitId truckId enemyId =
                                 == Just
                                     { unitId = factoryUnitId
                                     , destination = exit
+                                    , exitCrate = Nothing
+                                    , preload = Nothing
                                     , order =
                                         Plan.Move [ exit, destination ]
                                     }
@@ -1002,6 +1050,8 @@ factoryPlacementChecks factoryUnitId truckId enemyId =
                             (OrderPlanning.UnitDeployment
                                 { unitId = factoryUnitId
                                 , destination = factory
+                                , exitCrate = Nothing
+                                , preload = Nothing
                                 , order = Plan.Hold
                                 }
                             )
@@ -1012,6 +1062,8 @@ factoryPlacementChecks factoryUnitId truckId enemyId =
                             (OrderPlanning.UnitDeployment
                                 { unitId = factoryUnitId
                                 , destination = exit
+                                , exitCrate = Nothing
+                                , preload = Nothing
                                 , order =
                                     Plan.AttackMove
                                         [ exit ]
@@ -1071,6 +1123,8 @@ factoryPickupChecks infantryId truckId otherId =
         waiting =
             { unitId = infantryId
             , destination = pickup
+            , exitCrate = Nothing
+            , preload = Nothing
             , order = Plan.Hold
             }
 
@@ -1092,6 +1146,7 @@ factoryPickupChecks infantryId truckId otherId =
                 reinforcements
                 queued
                 (unit queued.id queued.kind (Location.OnMap factory))
+                Nothing
                 (OrderPlanning.setOrders orders OrderPlanning.init)
 
         savesPickup :
@@ -1288,6 +1343,7 @@ deployingTruckChecks truckId gunId tankId =
                 []
                 queued
                 (unit truckId Kind.Truck (Location.OnMap factory))
+                Nothing
                 OrderPlanning.init
     in
     case begin of
@@ -1482,6 +1538,8 @@ factoryBoardingChecks passengerId truckId otherId =
         waiting =
             { unitId = passengerId
             , destination = exit
+            , exitCrate = Nothing
+            , preload = Nothing
             , order = Plan.Hold
             }
 
@@ -1847,6 +1905,8 @@ reservedFactoryDestinationChecks tankId deploymentId =
         reserved =
             [ { unitId = deploymentId
               , destination = exit
+              , exitCrate = Nothing
+              , preload = Nothing
               , order = Plan.Hold
               }
             ]
@@ -1928,6 +1988,8 @@ factorySubmissionChecks queuedId truckId passengerId =
             Plan.addDeployment
                 { unitId = queuedId
                 , destination = exit
+                , exitCrate = Nothing
+                , preload = Nothing
                 , order = Plan.Move [ exit, destination ]
                 }
                 Plan.empty
@@ -1966,6 +2028,8 @@ factorySubmissionChecks queuedId truckId passengerId =
                 |> Plan.addDeployment
                     { unitId = passengerId
                     , destination = freeSquare
+                    , exitCrate = Nothing
+                    , preload = Nothing
                     , order = Plan.Hold
                     }
 
@@ -1999,6 +2063,8 @@ factorySubmissionChecks queuedId truckId passengerId =
             Plan.addDeployment
                 { unitId = passengerId
                 , destination = freeSquare
+                , exitCrate = Nothing
+                , preload = Nothing
                 , order =
                     Plan.Move
                         [ freeSquare
@@ -2013,6 +2079,8 @@ factorySubmissionChecks queuedId truckId passengerId =
             Plan.addDeployment
                 { unitId = passengerId
                 , destination = exit
+                , exitCrate = Nothing
+                , preload = Nothing
                 , order = Plan.Hold
                 }
                 plan
@@ -2046,6 +2114,8 @@ factorySubmissionChecks queuedId truckId passengerId =
             Plan.addDeployment
                 { unitId = queuedId
                 , destination = exit
+                , exitCrate = Nothing
+                , preload = Nothing
                 , order = Plan.Move [ exit, freeSquare ]
                 }
                 Plan.empty
@@ -2191,6 +2261,8 @@ factoryUnloadReservationChecks queuedId truckId passengerId =
             Plan.addDeployment
                 { unitId = queuedId
                 , destination = exit
+                , exitCrate = Nothing
+                , preload = Nothing
                 , order = Plan.Move [ exit, factory, destination ]
                 }
                 Plan.empty

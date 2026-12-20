@@ -133,6 +133,10 @@ type Dashboard
     = Dashboard
 
 
+type DeploymentCargo
+    = DeploymentCargo
+
+
 type DeploymentObservation
     = DeploymentObservation
 

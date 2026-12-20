@@ -3,6 +3,7 @@ module Game.Factory.Plan exposing
     , Deployment
     , DeploymentOrder(..)
     , Plan
+    , Preload
     , Product(..)
     , Purchase
     , addCrateDeployment
@@ -12,10 +13,13 @@ module Game.Factory.Plan exposing
     , crateDeployments
     , deploymentFor
     , deployments
+    , drumFuel
     , empty
     , finalPosition
+    , passengerIds
     , path
     , pickupOrder
+    , preloadedPassengers
     , purchases
     , reservedSquares
     , revokeCrateDeployment
@@ -27,17 +31,19 @@ module Game.Factory.Plan exposing
     )
 
 import Api.Enum.Direction exposing (Direction)
+import Api.Enum.ExitCrate exposing (ExitCrate)
 import Api.Enum.FactoryProduct as FactoryProduct exposing (FactoryProduct)
 import Api.Enum.ResourceKind exposing (ResourceKind)
 import Api.Enum.UnitKind as UnitKind exposing (UnitKind)
 import Api.InputObject as Input
 import Api.Object
+import Api.Object.DeploymentCargo as CargoApi
 import Api.Object.FactoryCrateDeployment as CrateDeploymentApi
 import Api.Object.FactoryDeployment as DeploymentApi
 import Api.Object.FactoryOrders as OrdersApi
 import Api.Object.FactoryPurchase as PurchaseApi
 import Game.Coordinate as Coordinate exposing (Coordinate)
-import Game.PlannedOrder exposing (RefineryLoad)
+import Game.PlannedOrder as PlannedOrder exposing (PlannedOrder, RefineryLoad)
 import Game.UnitId as UnitId exposing (UnitId)
 import Graphql.OptionalArgument as OptionalArgument exposing (OptionalArgument(..))
 import Graphql.SelectionSet as SS exposing (SelectionSet)
@@ -66,8 +72,32 @@ type Product
 type alias Deployment =
     { unitId : UnitId
     , destination : Coordinate
+    , exitCrate : Maybe ExitCrate
+    , preload : Maybe Preload
     , order : DeploymentOrder
     }
+
+
+type alias Preload =
+    { crates : Int
+    , passengers : List UnitId
+    , drums : List Int
+    }
+
+
+passengerIds : Maybe Preload -> List UnitId
+passengerIds =
+    Maybe.map .passengers >> Maybe.withDefault []
+
+
+preloadedPassengers : Plan -> List UnitId
+preloadedPassengers plan =
+    deployments plan |> List.concatMap (.preload >> passengerIds)
+
+
+drumFuel : Maybe Preload -> Int
+drumFuel =
+    Maybe.map (.drums >> List.sum) >> Maybe.withDefault 0
 
 
 type DeploymentOrder
@@ -209,9 +239,19 @@ addCrateDeployment deployment (Plan plan) =
 
 revokeCrateDeployment : CrateDeployment -> Plan -> Plan
 revokeCrateDeployment deployment (Plan plan) =
+    let
+        clearChoice : Deployment -> Deployment
+        clearChoice unit =
+            if unit.destination == deployment.destination then
+                { unit | exitCrate = Nothing }
+
+            else
+                unit
+    in
     Plan
         { plan
-            | crateDeployments =
+            | deployments = List.map clearChoice plan.deployments
+            , crateDeployments =
                 List.filter ((/=) deployment) plan.crateDeployments
         }
 
@@ -378,11 +418,26 @@ selection =
                 |> SS.with DeploymentApi.pickupGroundFreight
                 |> SS.mapOrFail deploymentOrder
 
+        parsePassengers : List String -> Result String (List UnitId)
+        parsePassengers =
+            List.foldr
+                (\raw ids -> Result.map2 (::) (UnitId.parse raw) ids)
+                (Ok [])
+
+        cargoSelection : SelectionSet Preload Api.Object.DeploymentCargo
+        cargoSelection =
+            SS.succeed Preload
+                |> SS.with CargoApi.crates
+                |> SS.with (SS.mapOrFail parsePassengers CargoApi.passengers)
+                |> SS.with CargoApi.drums
+
         deploymentSelection : SelectionSet Deployment Api.Object.FactoryDeployment
         deploymentSelection =
             SS.succeed Deployment
                 |> SS.with (SS.mapOrFail UnitId.parse DeploymentApi.unitId)
                 |> SS.with (DeploymentApi.destination Coordinate.selection)
+                |> SS.with DeploymentApi.exitCrate
+                |> SS.with (DeploymentApi.preload cargoSelection)
                 |> SS.with orderSelection
 
         purchaseSelection : SelectionSet Purchase Api.Object.FactoryPurchase
@@ -397,8 +452,8 @@ selection =
         |> SS.with (OrdersApi.crateDeployments crateSelection)
 
 
-toInput : Plan -> Input.FactoryOrdersInput
-toInput (Plan plan) =
+toInput : List PlannedOrder -> Plan -> Input.FactoryOrdersInput
+toInput orders (Plan plan) =
     let
         purchaseInput : Purchase -> Input.FactoryPurchaseInput
         purchaseInput purchase =
@@ -425,12 +480,41 @@ toInput (Plan plan) =
                 crates ->
                     Present (List.map crateInput crates)
 
+        cargoInput : Preload -> Input.DeploymentCargoInput
+        cargoInput cargo =
+            Input.buildDeploymentCargoInput
+                { crates = cargo.crates
+                , passengers = List.map UnitId.toString cargo.passengers
+                , drums = cargo.drums
+                }
+
         orderInput :
             Deployment
             -> Input.FactoryDeploymentInputOptionalFields
             -> Input.FactoryDeploymentInputOptionalFields
-        orderInput deployment fields =
+        orderInput deployment defaults =
             let
+                exits : Input.FactoryDeploymentInputOptionalFields
+                exits =
+                    case ListUtil.find (\order -> order.unitId == deployment.unitId) orders of
+                        Just truck ->
+                            let
+                                input : Input.UnitOrderInput
+                                input =
+                                    PlannedOrder.toInput truck
+                            in
+                            { defaults | unloads = input.unloads, crateUnloads = input.crateUnloads }
+
+                        Nothing ->
+                            defaults
+
+                fields : Input.FactoryDeploymentInputOptionalFields
+                fields =
+                    { exits
+                        | exitCrate = OptionalArgument.fromMaybe deployment.exitCrate
+                        , preload = OptionalArgument.fromMaybe (Maybe.map cargoInput deployment.preload)
+                    }
+
                 routed : Input.FactoryDeploymentInputOptionalFields
                 routed =
                     case path deployment of

@@ -5,6 +5,8 @@ module Fightlines.Page.GamePage.CargoPickup exposing
     , hasFactoryCargo
     , isValid
     , pickerDetails
+    , preload
+    , preloadSelection
     , selection
     )
 
@@ -90,6 +92,13 @@ selection :
     -> Maybe CargoSelection
 selection player context planning =
     case planning of
+        OrderPlanning.ChoosingExitCrate draft freight choices ->
+            groundSelection freight
+                { room = draft.unit.cargoCapacity - Unit.occupiedCargoSlots context.units draft.unit
+                , selected = choices
+                }
+                |> Just
+
         OrderPlanning.ChoosingDeploymentCargo pickup ->
             let
                 -- Passengers can meet a new truck at the refinery.
@@ -139,13 +148,7 @@ selection player context planning =
             in
             case source of
                 OrderPlanning.GroundOnly freight ->
-                    Just
-                        { title = "pick up " ++ Supply.cargoLabel freight.stock.kind
-                        , source = Nothing
-                        , room = draft.room
-                        , selected = draft.selected
-                        , available = [ groundCargoOption freight ]
-                        }
+                    Just (groundSelection freight draft)
 
                 OrderPlanning.AtBuilding target ground ->
                     buildingSelection player context orders draft target
@@ -154,6 +157,87 @@ selection player context planning =
 
         _ ->
             Nothing
+
+
+{-| Each drum is a separate choice. A partially filled drum retains
+its displayed amount even when it is the only one checked.
+-}
+preloadSelection :
+    PlayerNumber
+    -> Context
+    -> List PlannedOrder
+    -> Coordinate
+    -> { room : Int, fuel : Int, selected : List CargoChoice }
+    -> CargoSelection
+preloadSelection player context orders factory draft =
+    let
+        factoryCargo : CargoSelection
+        factoryCargo =
+            factorySelection player
+                context
+                orders
+                factory
+                { room = draft.room, selected = draft.selected }
+
+        capacity : Int
+        capacity =
+            context.supplyRules.fuelDrumCapacity
+
+        drum : Int -> Maybe CargoOption
+        drum index =
+            let
+                amount : Int
+                amount =
+                    min capacity (draft.fuel - (index - 1) * capacity)
+            in
+            if amount > 0 then
+                Just
+                    { id = CargoChoice.FactoryDrum { index = index, fuel = amount }
+                    , cargo =
+                        CargoPicker.FreightLoad
+                            { kind = ResourceKind.Fuel
+                            , stock = Just { current = amount, maximum = capacity }
+                            , onGround = False
+                            }
+                    }
+
+            else
+                Nothing
+
+        drums : List CargoOption
+        drums =
+            List.range 1 draft.room |> List.filterMap drum
+    in
+    { factoryCargo
+        | title = "load & deploy truck"
+        , available = factoryCargo.available ++ drums
+    }
+
+
+preload : List CargoChoice -> Maybe Plan.Preload
+preload choices =
+    let
+        add : CargoChoice -> Plan.Preload -> Plan.Preload
+        add choice cargo =
+            case choice of
+                CargoChoice.FactoryPassenger id ->
+                    { cargo | passengers = id :: cargo.passengers }
+
+                CargoChoice.StockLoad _ ->
+                    { cargo | crates = cargo.crates + 1 }
+
+                CargoChoice.FactoryDrum drum ->
+                    { cargo | drums = drum.fuel :: cargo.drums }
+
+                CargoChoice.GroundLoad ->
+                    cargo
+    in
+    case choices of
+        [] ->
+            Nothing
+
+        _ ->
+            Just (List.foldr add (Plan.Preload 0 [] []) choices)
 
 
 hasFactoryCargo :
@@ -244,7 +328,7 @@ factoryPickupOptions factory plan orders position =
     let
         reserved : List UnitId
         reserved =
-            List.concatMap PlannedOrder.factoryPassengers orders
+            List.concatMap PlannedOrder.factoryPassengers orders ++ Plan.preloadedPassengers plan
 
         readyPassenger : QueuedUnit -> Bool
         readyPassenger unit =
@@ -350,6 +434,16 @@ factorySelection player context orders position pickup =
     , room = pickup.room
     , selected = pickup.selected
     , available = passengers ++ crates
+    }
+
+
+groundSelection : Supply.GroundCrate -> Pickup -> CargoSelection
+groundSelection freight draft =
+    { title = "pick up " ++ Supply.cargoLabel freight.stock.kind
+    , source = Nothing
+    , room = draft.room
+    , selected = draft.selected
+    , available = [ groundCargoOption freight ]
     }
 
 

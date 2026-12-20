@@ -688,7 +688,7 @@ the nearest eligible observable enemy in its firing area.
 An enemy already on the board at the start of the turn can step directly out
 of the area safely. Stepping onto another covered square can trigger the ambush.
 An enemy that stays on its starting square is checked after movement and
-transport, or in the same volley if it fires an attack-move shot from that square.
+transport, or immediately if it attempts an attack-move shot from that square.
 
 Shared vision or a position reveal enables ambush fire through intervening
 forests, hills, and mountains.
@@ -696,11 +696,18 @@ Terrain still blocks sight normally, and unrevealed enemies in forests remain
 concealed.
 
 An ambush stops a unit on the square where it was hit for the rest of the
-turn, even on attack move. If an attack mover's next step leads onto the adjacent
-ambusher's square and the mover can fire, they exchange shots in the same
-volley. Both shots use each unit's health before the volley. A surviving
-attack mover can still fire if an enemy later tries to enter its square
-from the front. Opposing ready ambushers can exchange fire in one volley too.
+turn, even on attack move. If the mover is attacking another unit, the
+ambusher fires first. A survivor fires at its original target using its
+remaining health. A destroyed mover never gets that shot.
+
+If the mover attacks the adjacent ambusher itself, both fire in the same
+volley using their health before the exchange. This includes a mover that
+can fire and whose next step leads onto the ambusher's square. Any other
+ambushers targeting the mover fire before that exchange.
+
+A surviving attack mover can still fire if an enemy later tries to enter
+its square from the front. Opposing ready ambushers can exchange fire in
+one volley too.
 
 Every combat exchange involving your units opens the theater, even when the enemy
 is concealed on the battlefield. Before the exchange, playback freezes the battlefield and surrounding
@@ -952,9 +959,17 @@ but provides no fuel.
 
 Factories also keep their starting owner, shown by their red or blue walls.
 Click a surviving friendly factory to open its purchase, production, and deploy
-lists. Cash is shared across your factories. Each factory keeps its own units
+lists. If a unit is on the factory, click the unit and choose its portrait for
+orders or inspection, or **factory** to open the building. The factory choice
+shows how many units and crates you can deploy. Press Escape to go back.
+
+Cash is shared across your factories. Each factory keeps its own units
 and supply crates.
-Infantry cost $1,024, trucks $2,048, field guns $4,096, and tanks $8,192.
+Infantry cost $1,072, trucks $2,072, field guns $4,145, and tanks $8,224.
+Each price includes the unit's full starting supplies at the same rate as a
+supply crate ($1 per 4 supplies). For example, infantry cost $1,024 plus $48
+for 192 supplies. Vehicles draw fuel separately from nearby refineries at
+deployment.
 
 Each factory can build four units at a time. Every purchase reserves cash
 immediately. Units also reserve one slot each at that factory. Supply crates
@@ -981,6 +996,21 @@ on the battlefield. Click the factory again to open its dialog. Before
 submitting, you can revoke the deployment there or select the unit on the map
 and choose **revoke order**. The unit returns to its factory's deploy list,
 ready to deploy again.
+
+For a ready truck, **deploy** sends it out empty. Choose **load** to fill
+its two berths first. Check any combination of supply crates, ready infantry,
+field guns, and fuel drums. Each takes one berth. The truck fills its own
+tank first. Drums use the fuel left in nearby friendly refineries and can be
+partly full. The preview shows the truck's fuel use with the selected cargo.
+
+Click **choose deployment square**, then give the truck its usual order.
+Choose **hold position** or **move** to open the **unload** checklist for
+the cargo you loaded at the factory. You can unload beside the truck’s final
+square on this turn, including giving unloaded infantry their next orders.
+Choose **proceed without unloading** to keep everyone and everything aboard.
+Revoking the deployment cancels those orders and frees the cargo and fuel.
+If the deployment square is blocked or contested, the cargo stays at the
+factory and the fuel stays in the refineries.
 
 For ready infantry, you can also click a friendly truck parked immediately
 north, east, south, or west of the factory. The infantry start aboard and the
@@ -1010,10 +1040,20 @@ destroyed factory loses its queued units and purchases.
 
 Supply crates cost $64 each and hold 256 supplies. Choose **deploy** beside
 a ready crate, then select a highlighted square directly north, east, south,
-or west of the factory. The crate can share a square with a friendly unit.
-Each crate needs its own square clear of enemies and other freight. Reopen
-the factory to **revoke** a placement before submitting. Crates deploy before
-movement. A blocked or contested placement leaves the crate at the factory.
+or west of the factory. Choose a friendly truck to load the crate before
+movement, including a truck you just deployed. The truck needs a free berth
+before unloading, room for its planned pickups, and enough fuel to drive its
+route with the added cargo. On other squares the crate stays on the ground
+and can share the square with a friendly unit.
+
+If you place the truck second, choose whether to pick up the supply crate
+before ordering the truck to move or hold. This works with visible ground
+crates and crates you just placed. Choose **proceed without loading** to
+leave the crate on the ground.
+
+Each crate placement needs its own square clear of enemies and other freight.
+Reopen the factory to **revoke** a placement before submitting. A blocked or
+contested placement leaves the crate at the factory.
 
 You can also load ready crates directly onto a truck. Move a truck onto
 your factory or hold it there to open **load factory cargo** when cargo is

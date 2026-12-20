@@ -15,14 +15,18 @@ module Game.Factory exposing
     , Snapshot
     , Transport
     , availableCash
+    , canDeployCrate
     , cratesAt
     , deployPreview
+    , deployedCrates
     , deploymentExitBlocker
     , deploymentTargets
     , destinationReservationAt
     , exitReservations
+    , loadCrate
     , owns
     , parkedTruck
+    , preloadFreight
     , previewUnit
     , productCost
     , productionAt
@@ -37,6 +41,7 @@ import Api.Enum.BuildingKind as BuildingKind
 import Api.Enum.Direction as Facing
 import Api.Enum.Entrenchment as Entrenchment
 import Api.Enum.PlayerNumber as PlayerNumber exposing (PlayerNumber)
+import Api.Enum.ResourceKind as ResourceKind
 import Api.Enum.SpriteFacing as SpriteFacing
 import Api.Enum.UnitKind as UnitKind
 import Api.Object
@@ -57,6 +62,7 @@ import Game.PlannedOrder as PlannedOrder exposing (PlannedOrder)
 import Game.PlannedTransport as PlannedTransport
 import Game.Purse as Purse exposing (Purse)
 import Game.SpriteFacing as UnitSpriteFacing
+import Game.Supply as Supply
 import Game.Terrain exposing (Terrain)
 import Game.Unit as Unit exposing (Unit)
 import Game.Unit.Location as Location
@@ -254,6 +260,20 @@ cratesAt factory snapshot plan orders =
 
         loading : Int
         loading =
+            let
+                crates : Plan.Deployment -> Int
+                crates deployment =
+                    case QueuedUnit.findReady factory deployment.unitId snapshot.units of
+                        Just _ ->
+                            deployment.preload |> Maybe.map .crates |> Maybe.withDefault 0
+
+                        Nothing ->
+                            0
+            in
+            (Plan.deployments plan |> List.map crates |> List.sum) + pickups
+
+        pickups : Int
+        pickups =
             orders
                 |> List.filter (PlannedOrder.destination >> (==) factory)
                 |> List.filterMap PlannedOrder.factoryCargo
@@ -501,6 +521,109 @@ deploymentExitBlocker map rules (ExitReservations exits) unit =
     blocker
 
 
+fullCrate : Supply.Rules -> Supply.CargoStock
+fullCrate rules =
+    { kind = ResourceKind.Supply
+    , current = rules.crateCapacity
+    , maximum = rules.crateCapacity
+    }
+
+
+deployedCrates : Supply.Rules -> Plan -> List Supply.GroundCrate
+deployedCrates rules plan =
+    let
+        crate : Plan.CrateDeployment -> Supply.GroundCrate
+        crate placement =
+            { position = placement.destination
+            , stock = fullCrate rules
+            }
+    in
+    List.map crate (Plan.crateDeployments plan)
+
+
+loadCrate : Supply.CargoStock -> Unit -> Unit
+loadCrate stock =
+    Unit.mapResources
+        (\resources ->
+            { resources | supplyCargo = resources.supplyCargo ++ [ stock ] }
+        )
+
+
+preloadFreight : Supply.Rules -> Maybe Plan.Preload -> Unit -> Unit
+preloadFreight rules preload unit =
+    case preload of
+        Nothing ->
+            unit
+
+        Just cargo ->
+            let
+                drum : Int -> Supply.CargoStock
+                drum amount =
+                    { kind = ResourceKind.Fuel
+                    , current = amount
+                    , maximum = rules.fuelDrumCapacity
+                    }
+
+                freight : List Supply.CargoStock
+                freight =
+                    List.repeat cargo.crates (fullCrate rules) ++ List.map drum cargo.drums
+            in
+            List.foldl loadCrate unit freight
+
+
+canDeployCrate :
+    Supply.Rules
+    -> Map
+    -> List Movement.Rule
+    -> List Unit
+    -> List PlannedOrder
+    -> List Reinforcement
+    -> Coordinate
+    -> Bool
+canDeployCrate supplyRules map rules units orders deploying =
+    let
+        projected : Transport
+        projected =
+            transport deploying units orders
+
+        trucks : List Unit
+        trucks =
+            (units ++ List.map .unit deploying)
+                |> List.filter (\unit -> unit.kind == UnitKind.Truck)
+
+        route : Unit -> List Coordinate
+        route truck =
+            case ListUtil.find (\entry -> entry.unit.id == truck.id) deploying of
+                Just entry ->
+                    Plan.path entry.deployment
+
+                Nothing ->
+                    orders
+                        |> ListUtil.find (\order -> order.unitId == truck.id)
+                        |> Maybe.map PlannedOrder.path
+                        |> Maybe.withDefault []
+
+        available : Coordinate -> Bool
+        available position =
+            case ListUtil.find (\unit -> Unit.mapPosition unit == Just position) trucks of
+                Nothing ->
+                    True
+
+                Just truck ->
+                    PlannedTransport.canLoadAtDeparture
+                        projected.units
+                        truck
+                        projected.orders
+                        && Movement.canAffordFuel
+                            rules
+                            map
+                            units
+                            (loadCrate (fullCrate supplyRules) truck)
+                            (route truck)
+    in
+    available
+
+
 factorySquares : Coordinate -> List Coordinate
 factorySquares factory =
     Direction.all
@@ -543,6 +666,9 @@ reservedByOther id source =
             owner /= id
 
         FactoryDestination owner ->
+            owner /= id
+
+        UnitArrival owner ->
             owner /= id
 
         _ ->
@@ -628,10 +754,18 @@ transport reinforcements units orders =
                     , action = action
                     }
 
+                sameTruck : PlannedOrder -> Bool
+                sameTruck order =
+                    order.unitId == unit.id
+
+                unloading : Maybe PlannedOrder
+                unloading =
+                    ListUtil.find sameTruck projected.orders
+
                 place : PlannedOrder.Action -> Transport
                 place action =
                     { units = Unit.setOnMap destination unit :: projected.units
-                    , orders = arrival action :: projected.orders
+                    , orders = arrival action :: List.filter (not << sameTruck) projected.orders
                     , reserved = reserved
                     }
 
@@ -641,7 +775,10 @@ transport reinforcements units orders =
                         (PlannedOrder.SupplyTransfer
                             { route = [ destination ]
                             , destination = destination
-                            , passengers = []
+                            , passengers =
+                                unloading
+                                    |> Maybe.map PlannedOrder.unloads
+                                    |> Maybe.withDefault []
                             , handling = handling
                             }
                         )
@@ -667,7 +804,10 @@ transport reinforcements units orders =
                     pickup (PlannedOrder.PickingUpGroundFreight kind Nothing)
 
                 _ ->
-                    place (PlannedOrder.Hold destination)
+                    unloading
+                        |> Maybe.map .action
+                        |> Maybe.withDefault (PlannedOrder.Hold destination)
+                        |> place
     in
     List.foldr include
         { units = units, orders = orders, reserved = [] }

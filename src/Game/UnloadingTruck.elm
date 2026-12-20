@@ -2,7 +2,9 @@ module Game.UnloadingTruck exposing
     ( UnloadingTruck
     , addCrateExit
     , addPassengerExit
+    , deployment
     , destination
+    , fromFactory
     , moving
     , stationary
     , toOrder
@@ -10,6 +12,7 @@ module Game.UnloadingTruck exposing
     )
 
 import Game.Coordinate as Coordinate exposing (Coordinate)
+import Game.Factory.Plan as Plan
 import Game.Movement as Movement
 import Game.PlannedOrder as PlannedOrder
     exposing
@@ -17,6 +20,7 @@ import Game.PlannedOrder as PlannedOrder
         , PlannedOrder
         , StationaryUnload
         )
+import Game.Unit exposing (Unit)
 import Game.UnitId as UnitId exposing (UnitId)
 
 
@@ -33,8 +37,15 @@ type UnloadingTruck
     = UnloadingTruck
         { truckId : UnitId
         , crateUnloads : List PlannedOrder.CrateUnload
+        , deployment : Maybe Deployment
         , plan : TruckPlan
         }
+
+
+type alias Deployment =
+    { unit : Unit
+    , deployment : Plan.Deployment
+    }
 
 
 type TruckPlan
@@ -53,6 +64,7 @@ moving id move =
     UnloadingTruck
         { truckId = id
         , crateUnloads = []
+        , deployment = Nothing
         , plan = MovingTruck { move = move, unloads = [] }
         }
 
@@ -62,8 +74,32 @@ stationary id position =
     UnloadingTruck
         { truckId = id
         , crateUnloads = []
+        , deployment = Nothing
         , plan = StationaryTruck { position = position, unloads = [] }
         }
+
+
+fromFactory :
+    Unit
+    -> Plan.Deployment
+    -> Maybe Movement.Option
+    -> UnloadingTruck
+fromFactory unit order movement =
+    let
+        (UnloadingTruck truck) =
+            case movement of
+                Just move ->
+                    moving unit.id move
+
+                Nothing ->
+                    stationary unit.id order.destination
+    in
+    UnloadingTruck { truck | deployment = Just (Deployment unit order) }
+
+
+deployment : UnloadingTruck -> Maybe Deployment
+deployment (UnloadingTruck truck) =
+    truck.deployment
 
 
 unitId : UnloadingTruck -> UnitId

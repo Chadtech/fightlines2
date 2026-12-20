@@ -41,6 +41,7 @@ import ApiRequest exposing (Response)
 import Audio
 import Browser.Dom
 import Effect as E exposing (Eff)
+import Fightlines.MatchMaking.ActionRow as ActionRow
 import Graphql.Http
 import Graphql.SelectionSet as SS exposing (SelectionSet)
 import Html.Styled as H exposing (Html)
@@ -53,6 +54,7 @@ import View.Aria as Aria
 import View.Button as Button exposing (Button)
 import View.Card as Card
 import View.CardHeader as CardHeader
+import View.DescribedButton as DescribedButton
 import View.Dialog as Dialog exposing (Dialog)
 import View.TextField as TextField
 
@@ -792,30 +794,31 @@ waitingAlert model =
                 AlertStatus.Inactive ->
                     "get one text when someone joins the queue, even if you close this tab."
     in
-    alertButton model
-        |> Button.actionRow
-            { description = description
-            , descriptionHtmlId = "matchmaking-alert-description"
-            }
-        |> Button.toHtml
+    ActionRow.toHtml
+        { label = alertButtonLabel model
+        , description = description
+        , descriptionHtmlId = "matchmaking-alert-description"
+        , htmlId = Just alertButtonHtmlId
+        , action = DescribedButton.OpenDialog AlertOpened
+        }
+
+
+alertButtonLabel : Model -> String
+alertButtonLabel model =
+    case alertStatus model of
+        AlertStatus.Active ->
+            "manage text alert"
+
+        AlertStatus.AwaitingVerification ->
+            "finish text alert setup"
+
+        _ ->
+            "text me"
 
 
 alertButton : Model -> Button Msg
 alertButton model =
-    let
-        button : Button Msg
-        button =
-            case alertStatus model of
-                AlertStatus.Active ->
-                    Button.secondary "manage text alert" AlertOpened
-
-                AlertStatus.AwaitingVerification ->
-                    Button.secondary "finish text alert setup" AlertOpened
-
-                _ ->
-                    Button.secondary "text me" AlertOpened
-    in
-    button
+    Button.secondary (alertButtonLabel model) AlertOpened
         |> Button.withHtmlId alertButtonHtmlId
         |> Button.opensDialog
 

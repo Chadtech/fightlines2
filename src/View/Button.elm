@@ -1,7 +1,6 @@
 module View.Button exposing
     ( Button
     , accessibleLabel
-    , actionRow
     , attention
     , choice
     , danger
@@ -35,6 +34,7 @@ import Html.Styled.Attributes as A
 import Html.Styled.Events as Ev
 import Style as S
 import View.Aria as Aria
+import View.Button.Styles as ButtonStyles
 import View.LoadingBar as LoadingBar
 
 
@@ -89,14 +89,7 @@ type Size
 
 type Shape
     = Text
-    | ActionRow ActionDetails
     | IconOnly
-
-
-type alias ActionDetails =
-    { description : String
-    , descriptionHtmlId : String
-    }
 
 
 type Emphasis
@@ -268,40 +261,9 @@ fullWidth button =
     { button | fullWidth = True }
 
 
-{-| A tall, full-width action with a left-aligned label and description.
--}
-actionRow : ActionDetails -> Button msg -> Button msg
-actionRow details button =
-    { button | shape = ActionRow details }
-        |> large
-        |> fullWidth
-
-
 toHtml : Button msg -> Html msg
 toHtml button =
     let
-        actionDetails : Maybe ActionDetails
-        actionDetails =
-            case button.shape of
-                ActionRow details ->
-                    Just details
-
-                _ ->
-                    Nothing
-
-        labelAttr : Maybe (Attribute msg)
-        labelAttr =
-            case button.accessibleLabel of
-                Just label ->
-                    Just (Aria.label label)
-
-                Nothing ->
-                    if actionDetails /= Nothing then
-                        Just (Aria.label (Maybe.withDefault button.label button.feedback))
-
-                    else
-                        Nothing
-
         disclosureAttributes : List (Attribute msg)
         disclosureAttributes =
             case button.disclosure of
@@ -343,9 +305,8 @@ toHtml button =
         conditionalAttrs =
             [ Maybe.map Ev.onClick button.onClick
             , Maybe.map A.id button.htmlId
-            , labelAttr
+            , Maybe.map Aria.label button.accessibleLabel
             , Maybe.map A.title button.accessibleLabel
-            , Maybe.map (.descriptionHtmlId >> A.attribute "aria-describedby") actionDetails
             , popupAttr
             , formType
             ]
@@ -392,35 +353,11 @@ toHtml button =
                     [ H.text (Maybe.withDefault "" button.feedback) ]
                 ]
 
-        textContent : Html msg
-        textContent =
-            case actionDetails of
-                Just details ->
-                    H.span
-                        [ A.css
-                            [ S.col
-                            , S.g1
-                            , S.when (button.variant == Variant__Secondary) [ S.textGray5 ]
-                            ]
-                        ]
-                        [ labelView
-                        , H.span
-                            [ A.id details.descriptionHtmlId
-                            , A.css
-                                [ S.when (button.variant == Variant__Secondary) [ S.textGray4 ]
-                                ]
-                            ]
-                            [ H.text details.description ]
-                        ]
-
-                Nothing ->
-                    labelView
-
         content : List (Html msg)
         content =
             List.filterMap identity
                 [ button.icon
-                , Just textContent
+                , Just labelView
                 ]
 
         iconStyles : List Css.Style
@@ -443,11 +380,7 @@ toHtml button =
                 variantStyles =
                     case button.variant of
                         Disabled ->
-                            [ S.bgGray1
-                            , S.textGray3
-                            , S.indent
-                            , Css.cursor Css.notAllowed
-                            ]
+                            [ ButtonStyles.disabled ]
 
                         Variant__Primary ->
                             [ S.bgYellow2
@@ -496,19 +429,7 @@ toHtml button =
                             ]
 
                         Variant__Secondary ->
-                            [ S.bgGray1
-                            , S.textGray4
-                            , S.outdentStrong
-                            , Css.hover
-                                [ S.bgGray2
-                                , S.textGray5
-                                ]
-                            , Css.active
-                                [ S.bgGray2
-                                , S.textGray5
-                                , S.indentStrong
-                                ]
-                            ]
+                            [ ButtonStyles.secondary ]
 
                 sizeStyles : List Css.Style
                 sizeStyles =
@@ -544,9 +465,6 @@ toHtml button =
                             , S.batch sizeStyles
                             ]
 
-                        ActionRow _ ->
-                            sizeStyles
-
                         IconOnly ->
                             [ S.w6p5
                             , S.minW6p5
@@ -566,7 +484,7 @@ toHtml button =
 
                 touchTargetStyles : List Css.Style
                 touchTargetStyles =
-                    [ S.when (actionDetails == Nothing) [ S.minH11 ]
+                    [ S.minH11
                     , S.when (button.shape == IconOnly) [ S.minW11 ]
                     ]
 
@@ -597,20 +515,13 @@ toHtml button =
             in
             [ A.disabled (button.variant == Disabled)
             , A.css
-                [ S.batch shapeStyles
-                , S.batch iconStyles
+                [ S.batch iconStyles
+                , S.batch shapeStyles
                 , S.when button.fullWidth [ S.wFull ]
-                , Css.maxWidth (Css.pct 100)
-                , S.pointerCursor
-                , S.touchActionManipulation
+                , ButtonStyles.base
                 , S.coarsePointer touchTargetStyles
                 , S.belowWidth 767 touchTargetStyles
                 , S.batch variantStyles
-                , S.when (actionDetails /= Nothing)
-                    [ S.minH20
-                    , S.textLeft
-                    , S.justifyStart
-                    ]
                 , emphasisStyles
                 ]
             ]

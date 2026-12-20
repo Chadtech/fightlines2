@@ -8,14 +8,17 @@ module Fightlines.View.FactoryDialog exposing
     , deployButtonHtmlId
     , dialog
     , slotsHtmlId
+    , targetDialog
     )
 
+import Api.Enum.BuildingKind as BuildingKind
 import Api.Enum.Entrenchment as Entrenchment
 import Api.Enum.PlayerNumber as PlayerNumber exposing (PlayerNumber)
 import Api.Enum.ResourceKind as ResourceKind
 import Api.Enum.SpriteFacing as SpriteFacing
-import Api.Enum.UnitKind exposing (UnitKind)
+import Api.Enum.UnitKind as Kind exposing (UnitKind)
 import Css
+import Game.Building as Building
 import Game.Coordinate exposing (Coordinate)
 import Game.Direction as Direction
 import Game.Dollars as Dollars exposing (Dollars)
@@ -24,6 +27,7 @@ import Game.Factory.Plan as Plan
 import Game.Factory.Price as Price exposing (Price)
 import Game.Factory.QueuedUnit exposing (QueuedUnit)
 import Game.Supply as Supply
+import Game.Unit as Unit exposing (Unit)
 import Game.UnitId as UnitId exposing (UnitId)
 import Game.UnitKind as UnitKind
 import Game.View.UnitSprite as UnitSprite
@@ -35,6 +39,7 @@ import Svg.Styled.Attributes as SA
 import Util.List as ListUtil
 import View.Aria as Aria
 import View.Button as Button exposing (Button)
+import View.DescribedButton as DescribedButton
 import View.Dialog as Dialog exposing (Dialog)
 
 
@@ -44,6 +49,7 @@ type Msg
     | BuyClicked Plan.Product
     | RevokePurchaseClicked Int
     | DeployClicked Deployable
+    | LoadTruckClicked UnitId
     | RevokeDeploymentClicked UnitId
     | RevokeCrateDeploymentClicked Coordinate
 
@@ -64,6 +70,7 @@ type DeploymentStatus
 
 type CrateStatus
     = CratePlanned Plan.CrateDeployment
+    | CrateOnTruck Plan.CrateDeployment
     | CrateReady
     | CrateSquaresBlocked
     | CrateLoadingOntoTruck
@@ -101,6 +108,139 @@ slotsHtmlId =
     "factory-unit-slots"
 
 
+targetDialogHtmlId : String
+targetDialogHtmlId =
+    "factory-target-dialog"
+
+
+portraitChoice :
+    DescribedButton.Details msg
+    -> Html msg
+    -> Html msg
+portraitChoice details portrait =
+    let
+        layout : H.Attribute msg
+        layout =
+            A.css
+                [ S.col
+                , S.itemsCenter
+                , S.justifyCenter
+                , S.g2
+                , S.p3
+                , S.textAlignCenter
+                , S.minW0
+                , S.focusVisible
+                    [ S.outlineYellow5
+                    , S.outlineOffsetNeg1
+                    ]
+                , DescribedButton.style details.action
+                ]
+    in
+    H.button
+        (layout :: DescribedButton.attributes details)
+        [ portrait
+        , DescribedButton.caption details
+        ]
+
+
+targetDialog :
+    { unit : Unit
+    , description : String
+    , onUnit : msg
+    , onFactory : msg
+    , onClose : msg
+    }
+    -> Details
+    -> Dialog msg
+targetDialog choice details =
+    let
+        portraitSize : List S.Style
+        portraitSize =
+            [ S.w24
+            , S.h24
+            , S.belowHeight 300
+                [ S.w16
+                , S.h16
+                ]
+            ]
+
+        appearance : UnitSprite.Appearance
+        appearance =
+            UnitSprite.appearance choice.unit
+
+        unitPortrait : Html msg
+        unitPortrait =
+            Svg.svg
+                [ SA.viewBox
+                    ("0 0 " ++ String.fromFloat (UnitSprite.portraitWidth appearance) ++ " 16")
+                , SA.css portraitSize
+                , Aria.hidden True
+                ]
+                [ UnitSprite.portraitToSvg appearance ]
+
+        factoryImage : String
+        factoryImage =
+            Building.intactImage
+                { kind = BuildingKind.Factory
+                , owner = Just details.player
+                }
+
+        factoryPortrait : Html msg
+        factoryPortrait =
+            H.img
+                [ A.src factoryImage
+                , A.alt ""
+                , A.css portraitSize
+                ]
+                []
+
+        ready : Int
+        ready =
+            List.length (List.filter (\entry -> entry.status == Ready) details.ready)
+                + List.length (List.filter ((==) CrateReady) details.readyCrates)
+
+        factoryAction : String
+        factoryAction =
+            if details.editable && ready > 0 then
+                String.fromInt ready ++ " ready to deploy"
+
+            else
+                "open factory"
+    in
+    Dialog.make targetDialogHtmlId
+        "select"
+        choice.onClose
+        [ H.div
+            [ A.css
+                [ S.grid
+                , S.gridCols2
+                , S.g2
+                , S.wFull
+                , S.maxW96
+                , S.mAuto
+                ]
+            ]
+            [ portraitChoice
+                { label = Unit.name choice.unit
+                , description = choice.description
+                , descriptionHtmlId = targetDialogHtmlId ++ "-unit"
+                , htmlId = Nothing
+                , action = DescribedButton.Click choice.onUnit
+                }
+                unitPortrait
+            , portraitChoice
+                { label = "factory"
+                , description = factoryAction
+                , descriptionHtmlId = targetDialogHtmlId ++ "-factory"
+                , htmlId = Nothing
+                , action = DescribedButton.OpenDialog choice.onFactory
+                }
+                factoryPortrait
+            ]
+        ]
+        |> Dialog.withCloseButton
+
+
 deployButtonHtmlId : Deployable -> String
 deployButtonHtmlId item =
     case item of
@@ -136,6 +276,14 @@ readout field =
             ]
             [ H.text field.value ]
         ]
+
+
+{-| Stack the sections when three columns would squeeze the
+production list between the purchase and truck controls.
+-}
+stackedColumns : List Css.Style -> Css.Style
+stackedColumns =
+    S.belowWidth 767
 
 
 dialog : Details -> Dialog Msg
@@ -217,10 +365,10 @@ dialog details =
             [ A.css
                 [ S.minH0
                 , S.grid
-                , S.gridColumns "minmax(0, 1fr) minmax(0, 1.12fr) minmax(0, 1fr)"
+                , S.gridColumns "minmax(13.25rem, 1fr) minmax(0, 1.12fr) minmax(16.25rem, 1fr)"
                 , S.gridRows "auto minmax(0, 1fr)"
                 , S.g4
-                , S.belowWidth 680
+                , stackedColumns
                     [ S.col
                     , S.overflowAuto
                     ]
@@ -280,7 +428,7 @@ column name detail empty rows =
             , Css.property "grid-row" "span 2"
             , S.minH0
             , S.minW0
-            , S.belowWidth 680 [ S.col, S.g2, S.shrink0 ]
+            , stackedColumns [ S.col, S.g2, S.shrink0 ]
             ]
         ]
         [ H.div
@@ -306,7 +454,7 @@ column name detail empty rows =
                 , S.h80
                 , S.maxHFull
                 , Css.property "scrollbar-gutter" "stable"
-                , S.belowWidth 680
+                , stackedColumns
                     [ S.hAuto
                     , S.maxH68
                     ]
@@ -462,7 +610,26 @@ deploymentRow details deployment =
                 (RevokeDeploymentClicked unit.id)
 
         Ready ->
-            deploy (Available (DeployClicked item))
+            if (unit.kind == Kind.Truck) && details.editable then
+                let
+                    actions : Html Msg
+                    actions =
+                        H.div
+                            [ A.css [ S.row, S.g1 ] ]
+                            [ Button.secondary "load" (LoadTruckClicked unit.id)
+                                |> Button.accessibleLabel "load truck"
+                                |> Button.opensDialog
+                                |> Button.toHtml
+                            , Button.primary "deploy" (DeployClicked item)
+                                |> Button.accessibleLabel "deploy truck"
+                                |> Button.withHtmlId (deployButtonHtmlId item)
+                                |> Button.toHtml
+                            ]
+                in
+                productRow details.player product (H.text "") actions
+
+            else
+                deploy (Available (DeployClicked item))
 
         SquaresBlocked ->
             deploy (Blocked "deployment squares blocked")
@@ -505,6 +672,12 @@ crateDeploymentRows details =
                     plannedRow details
                         Plan.SupplyCrate
                         (squareLabel placement.factory placement.destination)
+                        (RevokeCrateDeploymentClicked placement.destination)
+
+                CrateOnTruck placement ->
+                    plannedRow details
+                        Plan.SupplyCrate
+                        ("truck on " ++ squareLabel placement.factory placement.destination)
                         (RevokeCrateDeploymentClicked placement.destination)
 
                 CrateReady ->

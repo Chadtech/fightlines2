@@ -96,11 +96,31 @@ impl RefineryStock {
         let Some(fuel) = Fuel::for_kind(unit.kind) else {
             return draw;
         };
-        let mut room = fuel.maximum;
+        self.draw_from(unit.factory, fuel.maximum, &mut draw);
+        draw
+    }
+
+    /// The truck's tank has first claim. The selected drums use the remaining
+    /// linked stock, with the same all-or-nothing debit on successful placement.
+    pub(super) fn fill_drums(
+        &mut self,
+        factory: Coordinate,
+        draw: &mut FuelDraw,
+        drums: &[i32],
+    ) -> Result<(), &'static str> {
+        for &amount in drums {
+            if self.draw_from(factory, amount, draw) != 0 {
+                return Err("the factory does not have enough fuel left for these drums.");
+            }
+        }
+        Ok(())
+    }
+
+    fn draw_from(&mut self, factory: Coordinate, mut room: i32, draw: &mut FuelDraw) -> i32 {
         for (&position, stock) in &mut self.0 {
-            if *stock > 0 && refinery_in_range(unit.factory, position) {
+            if *stock > 0 && refinery_in_range(factory, position) {
                 let amount = room.min(*stock);
-                draw.0.insert(position, amount);
+                *draw.0.entry(position).or_default() += amount;
                 *stock -= amount;
                 room -= amount;
                 if room == 0 {
@@ -108,7 +128,7 @@ impl RefineryStock {
                 }
             }
         }
-        draw
+        room
     }
 }
 
@@ -128,7 +148,10 @@ pub(crate) fn deployment_fuel(
             .iter()
             .find(|queued| queued.id == id)
             .ok_or("the planned factory unit is missing.")?;
-        stock.draw(queued);
+        let mut draw = stock.draw(queued);
+        if let Some(cargo) = &deployment.preload {
+            stock.fill_drums(queued.factory, &mut draw, &cargo.drums)?;
+        }
     }
     Ok(stock.draw(unit).total())
 }

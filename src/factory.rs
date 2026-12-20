@@ -6,11 +6,14 @@ use crate::{
     movement,
     player_number::PlayerNumber,
     scenario::{
-        Building, BuildingKind, Direction, FactoryIdSeat, ResourceKind, Scenario, Unit, UnitId,
-        UnitKind,
+        Building, BuildingKind, Direction, FactoryIdSeat, ResourceKind, Scenario, Supplies, Unit,
+        UnitId, UnitKind,
     },
     supplies::{self, CargoStock, GroundSupplyCrate, SupplyOrder},
-    turns::{CoordinateInput, ResolutionIssue, TurnReport, UnitOrderInput},
+    turns::{
+        CoordinateInput, CrateUnloadInput, ResolutionIssue, TurnReport, UnitOrderInput,
+        UnloadOrderInput,
+    },
     unit_order::{Journey, OrderAction, UnitOrder, UnitOrderKind},
 };
 pub(crate) use fuel::deployment_fuel;
@@ -30,12 +33,15 @@ struct FactoryPrice {
 }
 
 fn unit_cost(kind: UnitKind) -> i32 {
-    match kind {
+    let base_cost = match kind {
         UnitKind::Infantry => 1_024,
         UnitKind::Truck => 2_048,
         UnitKind::FieldGun => 4_096,
         UnitKind::Tank => 8_192,
-    }
+    };
+    let starting_supplies = Supplies::for_kind(kind).current();
+    let supply_cost = starting_supplies * SUPPLY_CRATE_COST / supplies::rules().crate_capacity;
+    base_cost + supply_cost
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, GraphQLEnum, Serialize, Deserialize)]
@@ -141,8 +147,25 @@ pub struct FactoryCrateDeploymentInput {
     pub(crate) destination: CoordinateInput,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, GraphQLEnum, Serialize, Deserialize)]
+pub(crate) enum ExitCrate {
+    Load,
+    Leave,
+}
+
 #[derive(Clone, GraphQLInputObject, Serialize, Deserialize)]
 pub struct FactoryDeploymentInput {
+    /// Loaded at the factory before the first movement or ambush.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) preload: Option<DeploymentCargoInput>,
+    /// Destinations for cargo loaded before departure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) unloads: Option<Vec<UnloadOrderInput>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) crate_unloads: Option<Vec<CrateUnloadInput>>,
+    /// Choice when deploying a truck onto a visible or planned supply crate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) exit_crate: Option<ExitCrate>,
     pub(crate) unit_id: String,
     pub(crate) destination: CoordinateInput,
     /// Starts at the deployment square. Use just that square and an
@@ -162,6 +185,10 @@ impl FactoryDeploymentInput {
     pub(crate) fn stationary(unit_id: UnitId, destination: CoordinateInput) -> Self {
         Self {
             unit_id: unit_id.to_string(),
+            preload: None,
+            unloads: None,
+            crate_unloads: None,
+            exit_crate: None,
             destination,
             path: None,
             attack_direction: None,
@@ -180,12 +207,16 @@ struct FactoryPurchase {
 
 #[derive(Clone, Copy, Debug, GraphQLObject)]
 struct FactoryCrateDeployment {
+    #[graphql(ignore)]
+    truck: Option<UnitId>,
     factory: Coordinate,
     destination: Coordinate,
 }
 
 #[derive(Clone, Debug)]
 struct FactoryDeployment {
+    preload: Option<DeploymentCargo>,
+    exit_crate: Option<ExitCrate>,
     unit: Unit,
     destination: Coordinate,
     fuel: FuelDraw,
@@ -194,6 +225,14 @@ struct FactoryDeployment {
 
 #[graphql_object]
 impl FactoryDeployment {
+    fn preload(&self) -> Option<&DeploymentCargo> {
+        self.preload.as_ref()
+    }
+
+    fn exit_crate(&self) -> Option<ExitCrate> {
+        self.exit_crate
+    }
+
     fn unit_id(&self) -> String {
         self.unit.unit_id().to_string()
     }
@@ -255,6 +294,40 @@ impl FactoryCrateStock {
 pub struct FactoryCargoInput {
     pub(crate) crates: i32,
     pub(crate) passengers: Vec<String>,
+}
+
+#[derive(Clone, GraphQLInputObject, Serialize, Deserialize)]
+pub struct DeploymentCargoInput {
+    pub(crate) crates: i32,
+    pub(crate) passengers: Vec<String>,
+    /// Individual contents, including a possible partially filled drum.
+    pub(crate) drums: Vec<i32>,
+}
+
+#[derive(Clone, Debug)]
+struct DeploymentCargo {
+    crates: i32,
+    passengers: Vec<Unit>,
+    dismounts: Vec<UnitOrder>,
+    drums: Vec<i32>,
+}
+
+#[graphql_object]
+impl DeploymentCargo {
+    fn crates(&self) -> i32 {
+        self.crates
+    }
+
+    fn passengers(&self) -> Vec<String> {
+        self.passengers
+            .iter()
+            .map(|unit| unit.unit_id().to_string())
+            .collect()
+    }
+
+    fn drums(&self) -> &[i32] {
+        &self.drums
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -438,6 +511,8 @@ impl CargoReservations {
 }
 
 pub(crate) struct DeploymentDraft {
+    preload: Option<DeploymentCargo>,
+    exit_crate: Option<ExitCrate>,
     pub(crate) unit: Unit,
     pub(crate) destination: Coordinate,
     fuel: FuelDraw,
@@ -446,6 +521,18 @@ pub(crate) struct DeploymentDraft {
 }
 
 impl DeploymentDraft {
+    pub(crate) fn carries(&self, id: UnitId) -> bool {
+        self.preload
+            .as_ref()
+            .is_some_and(|load| load.passengers.iter().any(|unit| unit.unit_id() == id))
+    }
+
+    pub(crate) fn preloaded_freight(&self) -> usize {
+        self.preload
+            .as_ref()
+            .map_or(0, |load| load.crates as usize + load.drums.len())
+    }
+
     fn new(
         player: PlayerNumber,
         queued: FactoryUnit,
@@ -472,6 +559,8 @@ impl DeploymentDraft {
             None => return Err("a factory attack move needs a route."),
         };
         Ok(Self {
+            preload: None,
+            exit_crate: input.exit_crate,
             unit: queued.deployed_unit(player, destination, fuel.total()),
             fuel,
             destination,
@@ -486,12 +575,12 @@ impl DeploymentDraft {
                 dig_in: None,
                 sabotage: None,
                 indirect_fire: None,
-                unloads: None,
+                unloads: input.unloads,
                 load_crates: input.load_crates,
                 refinery_fuel: input.refinery_fuel,
                 pickup_ground_freight: input.pickup_ground_freight,
                 factory_cargo: None,
-                crate_unloads: None,
+                crate_unloads: input.crate_unloads,
             },
         })
     }
@@ -604,7 +693,13 @@ impl FactoryPlanDraft {
                 );
             }
             draft.reservations.reserve_crates(scenario, factory, 1)?;
+            let truck = observed.units.iter().find(|unit| {
+                unit.kind() == UnitKind::Truck
+                    && unit.player_number() == player
+                    && unit.board_position() == Some(destination)
+            });
             draft.crate_deployments.push(FactoryCrateDeployment {
+                truck: truck.map(Unit::unit_id),
                 factory,
                 destination,
             });
@@ -619,7 +714,7 @@ impl FactoryPlanDraft {
             .filter_map(|unit| unit.board_position().map(|position| (position, unit)))
             .collect();
         let mut exits = BTreeSet::new();
-        for deployment in input.deployments {
+        for mut deployment in input.deployments {
             let unit_id = UnitId::parse(&deployment.unit_id).ok_or("invalid factory unit id.")?;
             let unit = scenario
                 .factory_units
@@ -639,8 +734,53 @@ impl FactoryPlanDraft {
             if !draft.reservations.passengers.insert(unit_id) {
                 return Err("a factory unit can only be deployed or loaded once per turn.");
             }
+            let preload = deployment.preload.take();
             let mut spawn =
                 DeploymentDraft::new(player, *unit, destination, deployment, stock.draw(unit))?;
+            if let Some(load) = preload {
+                let cargo = DeploymentCargo::prepare(
+                    scenario,
+                    unit.factory,
+                    &mut spawn.unit,
+                    load,
+                    &mut draft.reservations,
+                )?;
+                stock.fill_drums(unit.factory, &mut spawn.fuel, &cargo.drums)?;
+                spawn.preload = Some(cargo);
+            }
+            let placement = draft
+                .crate_deployments
+                .iter_mut()
+                .find(|order| order.destination == destination);
+            if unit.kind == UnitKind::Truck {
+                if let Some(placement) = placement {
+                    // A crate placed onto a truck loads by default. Placing the
+                    // truck second lets the player leave that crate on the ground.
+                    if spawn.exit_crate != Some(ExitCrate::Leave) {
+                        placement.truck = Some(unit_id);
+                    }
+                } else if let Some(choice) = spawn.exit_crate {
+                    let freight = observed
+                        .supply_crates
+                        .iter()
+                        .find(|freight| {
+                            freight.position == destination
+                                && freight.stock.kind == ResourceKind::Supply
+                        })
+                        .ok_or("deployment requires a visible supply crate at the exit.")?;
+                    if choice == ExitCrate::Load {
+                        spawn.unit.supply_cargo.push(freight.stock.clone());
+                    }
+                }
+            } else if spawn.exit_crate.is_some() {
+                return Err("only a truck can choose a crate at deployment.");
+            }
+            if spawn.exit_crate.is_some()
+                && spawn.input.pickup_ground_freight.is_some()
+                && spawn.input.path.last().map(coordinate).transpose()? == Some(destination)
+            {
+                return Err("choose the exit crate only once.");
+            }
             let loading = spawn.input.load_crates.is_some_and(|count| count > 0)
                 || spawn.input.pickup_ground_freight.is_some();
             if loading {
@@ -673,15 +813,64 @@ impl FactoryPlanDraft {
         Ok(draft)
     }
 
-    pub(crate) fn accept(self, orders: Vec<UnitOrder>) -> Result<FactoryOrders, &'static str> {
+    /// Project opening cargo for fuel costs and both berth checks. Resolve
+    /// against the actual board only after contested exits have settled.
+    pub(crate) fn project(&self, scenario: &Scenario) -> Option<Scenario> {
+        if self.deployments.is_empty()
+            && self
+                .crate_deployments
+                .iter()
+                .all(|drop| drop.truck.is_none())
+        {
+            return None;
+        }
+        let mut board = scenario.clone();
+        board
+            .units
+            .extend(self.deployments.iter().map(|spawn| spawn.unit.clone()));
+        for load in self
+            .deployments
+            .iter()
+            .filter_map(|spawn| spawn.preload.as_ref())
+        {
+            board.units.extend(load.passengers.iter().cloned());
+        }
+        for id in self.crate_deployments.iter().filter_map(|drop| drop.truck) {
+            if let Some(truck) = board.units.iter_mut().find(|unit| unit.unit_id() == id) {
+                truck.supply_cargo.push(full_supply_crate());
+            }
+        }
+        Some(board)
+    }
+
+    pub(crate) fn accept(
+        mut self,
+        orders: Vec<UnitOrder>,
+        battlefield: &mut Vec<UnitOrder>,
+    ) -> Result<FactoryOrders, &'static str> {
         if orders.len() != self.deployments.len() {
             return Err("a factory deployment needs an order.");
+        }
+        // A follow-up belongs to the spawn. If its exit is contested neither
+        // the passenger nor its order may enter the movement timeline.
+        for spawn in &mut self.deployments {
+            if let Some(load) = &mut spawn.preload {
+                load.dismounts = battlefield
+                    .extract_if(.., |order| {
+                        load.passengers
+                            .iter()
+                            .any(|unit| unit.unit_id() == order.unit_id)
+                    })
+                    .collect();
+            }
         }
         let deployments = self
             .deployments
             .into_iter()
             .zip(orders)
             .map(|(deployment, order)| FactoryDeployment {
+                preload: deployment.preload,
+                exit_crate: deployment.exit_crate,
                 unit: deployment.unit,
                 destination: deployment.destination,
                 fuel: deployment.fuel,
@@ -697,6 +886,17 @@ impl FactoryPlanDraft {
 }
 
 impl FactoryOrders {
+    /// The waiting player sees the same transport orders as during planning.
+    pub(crate) fn unloading_orders(&self) -> impl Iterator<Item = &UnitOrder> {
+        self.deployments.iter().flat_map(|deployment| {
+            let truck = &deployment.order;
+            let unloading = !truck.unloads().is_empty()
+                || matches!(truck.supply(), Some(SupplyOrder::UnloadCrates(_)));
+            let dismounts = deployment.preload.iter().flat_map(|load| &load.dismounts);
+            unloading.then_some(truck).into_iter().chain(dismounts)
+        })
+    }
+
     pub(crate) fn apply_purchases(
         &self,
         scenario: &mut Scenario,
@@ -789,12 +989,53 @@ pub(crate) fn deploy(
     for (deployment, factory) in exits.into_values().flatten().chain(passengers) {
         let unit = deployment.unit;
         let id = unit.unit_id();
+        if let Some(load) = &deployment.preload
+            && !load.available(scenario, factory)
+        {
+            issues.push(ResolutionIssue::DeploymentUnavailable(id));
+            continue;
+        }
         if !deployment
             .fuel
             .withdraw(scenario, unit.player_number(), factory)
         {
             issues.push(ResolutionIssue::DeploymentUnavailable(id));
             continue;
+        }
+        if let Some(load) = deployment.preload {
+            if let Some(stock) = scenario
+                .factory_crates
+                .iter_mut()
+                .find(|stock| stock.factory == factory)
+            {
+                stock.count -= load.crates;
+            }
+            for passenger in load.passengers {
+                deployed.ids.insert(passenger.unit_id());
+                if !load
+                    .dismounts
+                    .iter()
+                    .any(|order| order.unit_id == passenger.unit_id())
+                {
+                    deployed
+                        .orders
+                        .push(UnitOrder::hold(passenger.unit_id(), deployment.destination));
+                }
+                scenario.units.push(passenger);
+            }
+            deployed.orders.extend(load.dismounts);
+        }
+        // A preload alone never collects ground freight. A planned exit crate
+        // is settled separately by deploy_crates, even on a concealed blocker.
+        if deployment.exit_crate == Some(ExitCrate::Load)
+            && !orders
+                .iter()
+                .flat_map(|p| &p.crate_deployments)
+                .any(|drop| drop.truck == Some(id))
+        {
+            scenario
+                .supply_crates
+                .retain(|freight| freight.position != deployment.destination);
         }
         deployed.ids.insert(id);
         scenario.units.push(unit);
@@ -818,16 +1059,33 @@ pub(crate) fn deploy_crates(
         exits
             .entry(order.destination)
             .and_modify(|claim| *claim = None)
-            .or_insert(Some(order.factory));
+            .or_insert(Some(order));
     }
     for (destination, claim) in exits {
-        let Some(factory) = claim else {
+        let Some(order) = claim else {
             continue;
         };
+        let factory = order.factory;
         let Some(player) = factory_owner(&scenario.buildings, factory) else {
             continue;
         };
         if !supplies::legal_crate_exit(scenario, player, factory, destination) {
+            continue;
+        }
+        if let Some(id) = order.truck {
+            if let Some(truck) = scenario
+                .units
+                .iter_mut()
+                .find(|unit| unit.unit_id() == id && unit.board_position() == Some(destination))
+            {
+                load_crates(
+                    truck,
+                    &scenario.buildings,
+                    &mut scenario.factory_crates,
+                    factory,
+                    1,
+                );
+            }
             continue;
         }
         let Some(stock) = scenario
@@ -881,6 +1139,87 @@ fn ready_passenger(unit: &FactoryUnit, factory: Coordinate) -> bool {
         UnitKind::Truck | UnitKind::Tank => false,
     };
     unit.factory == factory && unit.turns_left == 0 && can_board
+}
+
+impl DeploymentCargo {
+    fn prepare(
+        scenario: &Scenario,
+        factory: Coordinate,
+        truck: &mut Unit,
+        input: DeploymentCargoInput,
+        reservations: &mut CargoReservations,
+    ) -> Result<Self, &'static str> {
+        if truck.kind() != UnitKind::Truck {
+            return Err("only a deploying truck can start with cargo.");
+        }
+        let room = truck.cargo_capacity() as usize;
+        if input.drums.len() > room
+            || input
+                .drums
+                .iter()
+                .any(|amount| !(1..=supplies::rules().fuel_drum_capacity).contains(amount))
+        {
+            return Err("choose fuel drums that fit in the truck.");
+        }
+        let mut passengers = Vec::new();
+        if input.crates == 0 && input.passengers.is_empty() {
+            if input.drums.is_empty() {
+                return Err("choose cargo before loading the truck.");
+            }
+        } else {
+            let cargo = validate_cargo(
+                scenario,
+                truck.player_number(),
+                factory,
+                room - input.drums.len(),
+                FactoryCargoInput {
+                    crates: input.crates,
+                    passengers: input.passengers,
+                },
+                reservations,
+            )?;
+            for id in cargo.passengers {
+                let queued = scenario
+                    .factory_units
+                    .iter()
+                    .find(|unit| unit.id == id)
+                    .ok_or("the factory passenger is missing.")?;
+                let mut passenger = queued.deployed_unit(truck.player_number(), factory, 0);
+                passenger.board(truck.unit_id());
+                passengers.push(passenger);
+            }
+            truck
+                .supply_cargo
+                .extend((0..cargo.crates).map(|_| full_supply_crate()));
+        }
+        truck.supply_cargo.extend(
+            input
+                .drums
+                .iter()
+                .map(|&amount| CargoStock::new(ResourceKind::Fuel, amount)),
+        );
+        Ok(Self {
+            crates: input.crates,
+            passengers,
+            dismounts: Vec::new(),
+            drums: input.drums,
+        })
+    }
+
+    fn available(&self, board: &Scenario, factory: Coordinate) -> bool {
+        (self.crates == 0
+            || board
+                .factory_crates
+                .iter()
+                .any(|stock| stock.factory == factory && stock.count >= self.crates))
+            && self.passengers.iter().all(|passenger| {
+                board.factory_units.iter().any(|queued| {
+                    queued.id == passenger.unit_id()
+                        && queued.kind == passenger.kind()
+                        && ready_passenger(queued, factory)
+                })
+            })
+    }
 }
 
 pub(crate) fn validate_cargo(
@@ -1221,10 +1560,10 @@ mod tests {
         assert_eq!(
             prices,
             [
-                (UnitKind::Infantry, 1_024),
-                (UnitKind::Truck, 2_048),
-                (UnitKind::FieldGun, 4_096),
-                (UnitKind::Tank, 8_192),
+                (UnitKind::Infantry, 1_072),
+                (UnitKind::Truck, 2_072),
+                (UnitKind::FieldGun, 4_145),
+                (UnitKind::Tank, 8_224),
             ]
         );
         assert_eq!(snapshot.crate_price, 64);
@@ -1293,6 +1632,126 @@ mod tests {
                 unit.unit_id() == infantry.id && unit.board_position() == Some(exit)
             })
         );
+        Ok(())
+    }
+
+    #[test]
+    fn crate_deployment_loads_a_departing_truck_and_reserves_its_berth() -> TestResult {
+        let mut board = board()?;
+        let truck_id = UnitId::parse("3").fixture()?;
+        let exit = Coordinate::new(1, 2);
+        let mut truck = Unit::starting(truck_id, RED, UnitKind::Truck, exit, None);
+        truck.supply_cargo = vec![full_supply_crate(); 2];
+        board.units.push(truck);
+        board.factory_crates.push(FactoryCrateStock {
+            factory: WEST,
+            count: 1,
+            turns_left: vec![],
+        });
+        let drops = drop_crates(WEST, &[exit]);
+        assert!(accept_factories(&board, RED, drops.clone()).is_err());
+        let mut orders = holds(&board, RED)?;
+        orders
+            .last_mut()
+            .fixture()?
+            .path
+            .push(input(Coordinate::new(2, 2)));
+        let truck = board.units.last_mut().fixture()?;
+        truck.supply_cargo.clear();
+        truck.set_fuel_for_test(8);
+        assert_eq!(
+            AcceptedTurnPlan::validate(&board, RED, orders.clone(), drops.clone()).err(),
+            Some("movement exceeds the unit's available fuel.")
+        );
+        board.units.last_mut().fixture()?.set_fuel_for_test(10);
+        let mut turns = Turns::default();
+        turns.submit_with_factories(&mut board, RED, 1, orders, drops)?;
+        submit(&mut turns, &mut board, BLUE, FactoryOrdersInput::default())?;
+        let resolution = turns.last_resolution.as_ref().fixture()?;
+        let first = resolution.frames.first().fixture()?;
+        let loaded = first
+            .units
+            .iter()
+            .find(|unit| unit.unit_id() == truck_id)
+            .fixture()?;
+        assert_eq!(loaded.supply_cargo, [full_supply_crate()]);
+        assert!(first.supply_crates.is_empty());
+        assert!(
+            resolution
+                .reports
+                .iter()
+                .all(|report| report.deployed_crates.is_empty())
+        );
+        assert!(board.factory_crates.is_empty());
+        let moved = board
+            .units
+            .iter()
+            .find(|unit| unit.unit_id() == truck_id)
+            .fixture()?;
+        assert_eq!(moved.board_position(), Some(Coordinate::new(2, 2)));
+        assert_eq!(moved.fuel().fixture()?.current, 0);
+        assert_eq!(moved.supply_cargo.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn truck_can_load_or_leave_a_ground_or_planned_crate_before_driving() -> TestResult {
+        let exit = Coordinate::new(4, 1);
+        for ground in [true, false] {
+            for choice in [Some(ExitCrate::Load), Some(ExitCrate::Leave), None] {
+                let mut board = board()?;
+                let truck = ready_truck_at_refinery(&mut board, exit)?;
+                let mut plan = FactoryOrdersInput::default();
+                let stock = if ground {
+                    let stock = CargoStock::new(ResourceKind::Supply, 85);
+                    board.supply_crates.push(GroundSupplyCrate {
+                        position: exit,
+                        stock: stock.clone(),
+                    });
+                    stock
+                } else {
+                    board.factory_crates.push(FactoryCrateStock {
+                        factory: CENTER,
+                        count: 1,
+                        turns_left: vec![],
+                    });
+                    plan = drop_crates(CENTER, &[exit]);
+                    full_supply_crate()
+                };
+                plan.deployments.push(FactoryDeploymentInput {
+                    exit_crate: choice,
+                    path: Some(vec![input(exit), input(CENTER)]),
+                    ..deploy(truck, exit)
+                });
+                let mut turns = Turns::default();
+                submit(&mut turns, &mut board, RED, plan)?;
+                submit(&mut turns, &mut board, BLUE, FactoryOrdersInput::default())?;
+                let first = turns
+                    .last_resolution
+                    .as_ref()
+                    .fixture()?
+                    .frames
+                    .first()
+                    .fixture()?;
+                let vehicle = first
+                    .units
+                    .iter()
+                    .find(|unit| unit.unit_id() == truck.id)
+                    .fixture()?;
+                assert_eq!(vehicle.board_position(), Some(exit));
+                if choice == Some(ExitCrate::Load) || (!ground && choice.is_none()) {
+                    assert_eq!(vehicle.supply_cargo, [stock]);
+                    assert!(first.supply_crates.is_empty());
+                } else {
+                    assert!(vehicle.supply_cargo.is_empty());
+                    assert_eq!(first.supply_crates.first().fixture()?.stock, stock);
+                }
+                assert!(board.factory_crates.is_empty());
+                assert!(board.units.iter().any(
+                    |unit| unit.unit_id() == truck.id && unit.board_position() == Some(CENTER)
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -1467,7 +1926,7 @@ mod tests {
         assert_eq!(submitted, products);
         assert!(board.factory_crates.is_empty());
         submit(&mut turns, &mut board, BLUE, FactoryOrdersInput::default())?;
-        assert_eq!(board.purse(RED).dollars(), balance - 1_024 - 2 * 64 + 2_560);
+        assert_eq!(board.purse(RED).dollars(), balance - 1_072 - 2 * 64 + 2_560);
         let stock = board.factory_crates.first().fixture()?;
         assert_eq!(stock.count, 0);
         assert_eq!(stock.turns_left, [1, 1]);
@@ -1845,7 +2304,7 @@ mod tests {
             },
         )?;
         submit(&mut turns, &mut board, BLUE, FactoryOrdersInput::default())?;
-        assert_eq!(board.purse(RED).dollars(), 6_656);
+        assert_eq!(board.purse(RED).dollars(), 6_608);
         assert_eq!(supplies::refinery_fuel_at(&board, refinery, RED), None);
         assert_eq!(board.cash_income(RED).fixture()?.dollars(), 2_560);
 
@@ -2127,6 +2586,310 @@ mod tests {
         };
         board.factory_units.push(truck);
         Ok(truck)
+    }
+
+    #[test]
+    fn preloaded_infantry_and_drum_unload_only_after_successful_deployment() -> TestResult {
+        let exit = Coordinate::new(4, 1);
+        let dismount = Coordinate::new(3, 2);
+        let destination = Coordinate::new(3, 3);
+        let drop = Coordinate::new(2, 1);
+        for contested in [false, true] {
+            let mut board = board()?;
+            let truck = ready_truck_at_refinery(&mut board, exit)?;
+            let passenger = FactoryUnit {
+                id: UnitId::parse("4").fixture()?,
+                kind: UnitKind::Infantry,
+                ..truck
+            };
+            let enemy = FactoryUnit {
+                id: UnitId::parse("5").fixture()?,
+                factory: EAST,
+                ..passenger
+            };
+            board.factory_units.extend([passenger, enemy]);
+            let mut order = deploy(truck, exit);
+            order.path = Some(vec![input(exit), input(CENTER)]);
+            order.preload = Some(DeploymentCargoInput {
+                crates: 0,
+                passengers: vec![passenger.id.to_string()],
+                drums: vec![100],
+            });
+            order.unloads = Some(vec![UnloadOrderInput::new(passenger.id, dismount)]);
+            order.crate_unloads = Some(vec![CrateUnloadInput::new(0, drop)]);
+            let plan = FactoryOrdersInput {
+                deployments: vec![order],
+                ..Default::default()
+            };
+            let mut orders = holds(&board, RED)?;
+            let mut follow = orders.first().fixture()?.clone();
+            follow.unit_id = passenger.id.to_string();
+            follow.path = vec![input(dismount), input(destination)];
+            assert!(
+                AcceptedTurnPlan::validate(&board, RED, vec![follow.clone()], plan.clone())
+                    .is_err()
+            );
+            orders.push(follow);
+            let mut wrong_origin = orders.clone();
+            wrong_origin.last_mut().fixture()?.path = vec![input(exit)];
+            assert!(AcceptedTurnPlan::validate(&board, RED, wrong_origin, plan.clone()).is_err());
+            let mut wrong_slot = plan.clone();
+            wrong_slot.deployments.first_mut().fixture()?.crate_unloads =
+                Some(vec![CrateUnloadInput::new(1, drop)]);
+            assert!(AcceptedTurnPlan::validate(&board, RED, orders.clone(), wrong_slot).is_err());
+            let mut turns = Turns::default();
+            assert!(
+                turns
+                    .submit_with_factories(&mut board, RED, 1, orders, plan)
+                    .fixture()?
+                    .is_empty()
+            );
+            let mut other = FactoryOrdersInput::default();
+            if contested {
+                other.deployments.push(deploy(enemy, exit));
+            }
+            submit(&mut turns, &mut board, BLUE, other)?;
+            if contested {
+                assert_eq!(board.factory_units, [truck, passenger, enemy]);
+                assert!(board.supply_crates.is_empty());
+            } else {
+                let infantry = board
+                    .units
+                    .iter()
+                    .find(|unit| unit.unit_id() == passenger.id)
+                    .fixture()?;
+                assert_eq!(infantry.board_position(), Some(destination));
+                assert_eq!(board.passenger_count(truck.id), 0);
+                let drum = board.supply_crates.first().fixture()?;
+                assert_eq!(drum.position, drop);
+                assert_eq!(drum.stock.kind, ResourceKind::Fuel);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn stationary_deployment_can_unload_a_preloaded_field_gun() -> TestResult {
+        let mut board = board()?;
+        let exit = Coordinate::new(4, 1);
+        let truck = ready_truck_at_refinery(&mut board, exit)?;
+        let gun = FactoryUnit {
+            id: UnitId::parse("4").fixture()?,
+            kind: UnitKind::FieldGun,
+            ..truck
+        };
+        board.factory_units.push(gun);
+        let mut order = deploy(truck, exit);
+        order.preload = Some(DeploymentCargoInput {
+            crates: 0,
+            passengers: vec![gun.id.to_string()],
+            drums: vec![],
+        });
+        order.unloads = Some(vec![UnloadOrderInput::new(gun.id, CENTER)]);
+        let mut turns = Turns::default();
+        submit(
+            &mut turns,
+            &mut board,
+            RED,
+            FactoryOrdersInput {
+                deployments: vec![order],
+                ..Default::default()
+            },
+        )?;
+        submit(&mut turns, &mut board, BLUE, FactoryOrdersInput::default())?;
+        let deployed = board
+            .units
+            .iter()
+            .find(|unit| unit.unit_id() == gun.id)
+            .fixture()?;
+        assert_eq!(deployed.board_position(), Some(CENTER));
+        Ok(())
+    }
+
+    #[test]
+    fn preloaded_truck_leaves_with_its_gun_and_drum_or_keeps_both_at_factory() -> TestResult {
+        let exit = Coordinate::new(4, 1);
+        for contested in [false, true] {
+            let mut board = board()?;
+            let truck = ready_truck_at_refinery(&mut board, exit)?;
+            let gun = FactoryUnit {
+                id: UnitId::parse("4").fixture()?,
+                kind: UnitKind::FieldGun,
+                ..truck
+            };
+            let enemy = FactoryUnit {
+                id: UnitId::parse("5").fixture()?,
+                factory: EAST,
+                kind: UnitKind::Infantry,
+                turns_left: 0,
+            };
+            board.factory_units.extend([gun, enemy]);
+            let mut order = deploy(truck, exit);
+            order.path = Some(vec![
+                input(exit),
+                input(CENTER),
+                input(Coordinate::new(3, 2)),
+            ]);
+            order.preload = Some(DeploymentCargoInput {
+                crates: 0,
+                passengers: vec![gun.id.to_string()],
+                drums: vec![688],
+            });
+            let mut turns = Turns::default();
+            submit(
+                &mut turns,
+                &mut board,
+                RED,
+                FactoryOrdersInput {
+                    deployments: vec![order],
+                    ..Default::default()
+                },
+            )?;
+            assert_eq!(supplies::refinery_fuel_at(&board, exit, RED), Some(1200));
+            let mut other = FactoryOrdersInput::default();
+            if contested {
+                other.deployments.push(deploy(enemy, exit));
+            }
+            submit(&mut turns, &mut board, BLUE, other)?;
+            if contested {
+                assert_eq!(board.factory_units, [truck, gun, enemy]);
+                assert_eq!(supplies::refinery_fuel_at(&board, exit, RED), Some(1264));
+            } else {
+                assert_eq!(board.factory_units, [enemy]);
+                let vehicle = board
+                    .units
+                    .iter()
+                    .find(|unit| unit.unit_id() == truck.id)
+                    .fixture()?;
+                assert_eq!(vehicle.board_position(), Some(Coordinate::new(3, 2)));
+                assert_eq!(board.passenger_count(truck.id), 1);
+                assert_eq!(
+                    vehicle.supply_cargo,
+                    [CargoStock::new(ResourceKind::Fuel, 664)]
+                );
+                assert_eq!(supplies::refinery_fuel_at(&board, exit, RED), Some(64));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn preloads_share_stock_berths_and_fuel_without_collecting_exit_freight() -> TestResult {
+        let exit = Coordinate::new(4, 1);
+        let mut board = board()?;
+        let truck = ready_truck_at_refinery(&mut board, exit)?;
+        board.factory_crates.push(FactoryCrateStock {
+            factory: CENTER,
+            count: 1,
+            turns_left: vec![],
+        });
+        let freight = GroundSupplyCrate {
+            position: exit,
+            stock: CargoStock::new(ResourceKind::Supply, 85),
+        };
+        board.supply_crates.push(freight.clone());
+        let passenger = FactoryUnit {
+            id: UnitId::parse("4").fixture()?,
+            kind: UnitKind::Infantry,
+            ..truck
+        };
+        board.factory_units.push(passenger);
+        let mut order = deploy(truck, exit);
+        order.preload = Some(DeploymentCargoInput {
+            crates: 1,
+            passengers: vec![passenger.id.to_string()],
+            drums: vec![],
+        });
+        order.exit_crate = Some(ExitCrate::Leave);
+        let plan = FactoryOrdersInput {
+            deployments: vec![order],
+            ..Default::default()
+        };
+        let orders = holds(&board, RED)?;
+        let validate = |input| AcceptedTurnPlan::validate(&board, RED, orders.clone(), input);
+        let mut substituted = orders.clone();
+        let replaced = substituted.first_mut().fixture()?;
+        replaced.unit_id = passenger.id.to_string();
+        replaced.path = vec![input(exit)];
+        assert!(AcceptedTurnPlan::validate(&board, RED, substituted, plan.clone()).is_err());
+        let mut duplicate = plan.clone();
+        duplicate.deployments.push(deploy(passenger, CENTER));
+        assert!(validate(duplicate).is_err());
+        let mut drop = drop_crates(CENTER, &[Coordinate::new(3, 2)]);
+        drop.deployments = plan.deployments.clone();
+        assert!(validate(drop).is_err());
+        let mut excess = plan.clone();
+        excess.deployments.first_mut().fixture()?.exit_crate = Some(ExitCrate::Load);
+        assert!(validate(excess).is_err());
+        for amount in [-1, 0, 689, 1025] {
+            let mut invalid = plan.clone();
+            invalid.deployments.first_mut().fixture()?.preload = Some(DeploymentCargoInput {
+                crates: 1,
+                passengers: vec![],
+                drums: vec![amount],
+            });
+            assert!(validate(invalid).is_err());
+        }
+        let mut turns = Turns::default();
+        submit(&mut turns, &mut board, RED, plan)?;
+        submit(&mut turns, &mut board, BLUE, FactoryOrdersInput::default())?;
+        assert_eq!(board.passenger_count(truck.id), 1);
+        assert!(board.factory_crates.is_empty());
+        assert_eq!(board.supply_crates, [freight]);
+        let truck = board
+            .units
+            .iter()
+            .find(|unit| unit.unit_id() == truck.id)
+            .fixture()?;
+        assert_eq!(truck.supply_cargo, [full_supply_crate()]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_preloaded_drum_cannot_spend_fuel_reserved_for_a_later_pickup() -> TestResult {
+        let exit = Coordinate::new(4, 1);
+        let mut board = board()?;
+        let truck = ready_truck_at_refinery(&mut board, exit)?;
+        let plan = |amount| FactoryOrdersInput {
+            deployments: vec![FactoryDeploymentInput {
+                preload: Some(DeploymentCargoInput {
+                    crates: 0,
+                    passengers: vec![],
+                    drums: vec![amount],
+                }),
+                load_crates: Some(1),
+                refinery_fuel: Some(300),
+                ..deploy(truck, exit)
+            }],
+            ..Default::default()
+        };
+        // Opening stock is 1,200. Reserve the destination pickup, then fill
+        // the truck's tank before allocating the remaining 388 to the preload.
+        assert!(AcceptedTurnPlan::validate(&board, RED, holds(&board, RED)?, plan(389)).is_err());
+        let mut turns = Turns::default();
+        submit(&mut turns, &mut board, RED, plan(388))?;
+        let accepted = turns.accepted_plan(RED).fixture()?;
+        let spawn = accepted.factory_orders.deployments.first().fixture()?;
+        assert_eq!(spawn.unit.fuel().fixture()?.current, 512);
+        assert_eq!(
+            spawn.unit.supply_cargo,
+            [CargoStock::new(ResourceKind::Fuel, 388)]
+        );
+        submit(&mut turns, &mut board, BLUE, FactoryOrdersInput::default())?;
+        let deployed = board
+            .units
+            .iter()
+            .find(|unit| unit.unit_id() == truck.id)
+            .fixture()?;
+        assert_eq!(
+            deployed.supply_cargo,
+            [
+                CargoStock::new(ResourceKind::Fuel, 388),
+                CargoStock::new(ResourceKind::Fuel, 300),
+            ]
+        );
+        assert_eq!(supplies::refinery_fuel_at(&board, exit, RED), Some(64));
+        Ok(())
     }
 
     #[test]
@@ -2494,7 +3257,7 @@ mod tests {
     }
 
     #[test]
-    fn a_city_funds_first_turn_infantry_and_the_queue_survives_its_loss() -> TestResult {
+    fn one_city_funds_infantry_on_turn_two_and_the_queue_survives_its_loss() -> TestResult {
         let mut definition = definition()?;
         definition.units.clear();
         definition
@@ -2512,19 +3275,29 @@ mod tests {
         assert_eq!(board.purse(RED).dollars(), 1_024);
         assert_eq!(board.purse(BLUE).dollars(), 1_024);
 
+        let purchase = FactoryOrdersInput {
+            purchases: vec![buy(EAST, FactoryProduct::Infantry)],
+            ..Default::default()
+        };
+        assert_eq!(
+            turns.submit_with_factories(&mut board, BLUE, 1, vec![], purchase.clone()),
+            Err("you do not have enough cash for those purchases.")
+        );
+        assert!(turns.accepted_plan(BLUE).is_none());
+        submit(&mut turns, &mut board, RED, FactoryOrdersInput::default())?;
+        submit(&mut turns, &mut board, BLUE, FactoryOrdersInput::default())?;
+        assert_eq!(turns.outcome, None);
+        assert_eq!(board.purse(BLUE).dollars(), 1_536);
+
         for building in &mut board.buildings {
             if building.kind == BuildingKind::City {
                 building.sabotage();
             }
         }
-        let purchase = FactoryOrdersInput {
-            purchases: vec![buy(EAST, FactoryProduct::Infantry)],
-            ..Default::default()
-        };
         submit(&mut turns, &mut board, RED, FactoryOrdersInput::default())?;
         submit(&mut turns, &mut board, BLUE, purchase)?;
         assert_eq!(turns.outcome, None);
-        assert_eq!(board.purse(BLUE).dollars(), 0);
+        assert_eq!(board.purse(BLUE).dollars(), 464);
         assert_eq!(board.factory_units.first().fixture()?.turns_left, 1);
 
         submit(&mut turns, &mut board, RED, FactoryOrdersInput::default())?;
@@ -2589,6 +3362,7 @@ mod tests {
     #[test]
     fn a_fifth_unit_at_one_factory_is_rejected_without_locking_the_turn() -> TestResult {
         let mut board = board()?;
+        board.collect_cash_income();
         let mut turns = Turns::default();
         let orders = holds(&board, RED)?;
         let batch = FactoryOrdersInput {
@@ -2601,7 +3375,7 @@ mod tests {
             Err("all unit production slots at this factory are in use.")
         );
         assert!(turns.accepted_plan(RED).is_none());
-        assert_eq!(board.purse(RED).dollars(), 5_120);
+        assert_eq!(board.purse(RED).dollars(), 7_680);
         assert!(board.factory_units.is_empty());
 
         let split = FactoryOrdersInput {
@@ -2779,6 +3553,8 @@ mod tests {
         assert!(board.factory_crates.is_empty());
         assert_eq!(board.purse(RED).dollars(), 5_120);
 
+        submit(&mut turns, &mut board, RED, FactoryOrdersInput::default())?;
+        submit(&mut turns, &mut board, BLUE, FactoryOrdersInput::default())?;
         let red_purchases = FactoryOrdersInput {
             purchases: vec![
                 buy(WEST, FactoryProduct::Infantry),
@@ -2787,13 +3563,13 @@ mod tests {
             ..Default::default()
         };
         submit(&mut turns, &mut board, RED, red_purchases)?;
-        assert_eq!(board.purse(RED).dollars(), 5_120);
+        assert_eq!(board.purse(RED).dollars(), 7_680);
         let blue_purchase = FactoryOrdersInput {
             purchases: vec![buy(EAST, FactoryProduct::Infantry)],
             ..Default::default()
         };
         submit(&mut turns, &mut board, BLUE, blue_purchase)?;
-        assert_eq!(board.purse(RED).dollars(), 4_608);
+        assert_eq!(board.purse(RED).dollars(), 7_096);
         let red_units = FactorySnapshot::new(&board, RED, FactoryOrders::default()).units;
         assert_eq!(
             red_units
@@ -3705,6 +4481,7 @@ mod tests {
     fn contested_or_occupied_exits_keep_units_ready_and_destruction_clears_only_its_queue()
     -> TestResult {
         let mut board = board()?;
+        board.collect_cash_income();
         let red_order = FactoryOrdersInput {
             purchases: vec![
                 buy(WEST, FactoryProduct::Infantry),
