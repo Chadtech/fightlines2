@@ -2514,13 +2514,6 @@
     },
     {
       "position": {
-        "x": 14,
-        "y": 16
-      },
-      "terrain": "Mountains"
-    },
-    {
-      "position": {
         "x": 15,
         "y": 16
       },
@@ -3418,9 +3411,16 @@
     {
       "position": {
         "x": 14,
-        "y": 17
+        "y": 16
       },
       "kind": "Supply"
+    },
+    {
+      "position": {
+        "x": 14,
+        "y": 17
+      },
+      "kind": "Fortress"
     },
     {
       "position": {

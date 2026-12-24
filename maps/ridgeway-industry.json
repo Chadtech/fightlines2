@@ -1510,6 +1510,20 @@
         "y": 14
       },
       "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 12,
+        "y": 11
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 6,
+        "y": 3
+      },
+      "terrain": "Forest"
     }
   ],
   "depots": [

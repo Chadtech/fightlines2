@@ -2202,7 +2202,7 @@
         "x": 5,
         "y": 10
       },
-      "terrain": "Hills"
+      "terrain": "Forest"
     },
     {
       "position": {
@@ -3154,7 +3154,7 @@
         "x": 5,
         "y": 14
       },
-      "terrain": "Hills"
+      "terrain": "Forest"
     },
     {
       "position": {
