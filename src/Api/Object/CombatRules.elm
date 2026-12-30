@@ -57,3 +57,8 @@ readinessCost =
 shotCost : SelectionSet Int Api.Object.CombatRules
 shotCost =
     Object.selectionForField "Int" "shotCost" [] Decode.int
+
+
+indirectShotCost : SelectionSet Int Api.Object.CombatRules
+indirectShotCost =
+    Object.selectionForField "Int" "indirectShotCost" [] Decode.int

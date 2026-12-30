@@ -164,12 +164,3 @@ controllerLabel controller =
 
         Controller.Ai ->
             "ai"
-
-        Controller.AiMedium ->
-            "artillery spotters"
-
-        Controller.AiHard ->
-            "learned ai"
-
-        Controller.AiCheckpoint05b ->
-            "ai checkpoint 05b"

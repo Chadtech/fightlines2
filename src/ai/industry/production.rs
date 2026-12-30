@@ -1,5 +1,8 @@
 //! Spend the shared cash budget and find local fuel for new vehicles.
-use super::{Planner, coordinate, destination, has_refueling_exit, in_fuel_range};
+use super::{
+    DeploymentPriority, FactoryChoice, Planner, coordinate, destination, has_refueling_exit,
+    in_fuel_range,
+};
 use crate::{
     ai::{
         coordinate_input, distance,
@@ -61,6 +64,11 @@ impl Forecast {
         let tanks = self.size(UnitKind::Tank);
         let trucks = self.size(UnitKind::Truck);
         let defenders = troops + guns + tanks;
+        let urgent = planner.board.units.iter().any(|u| {
+            u.player_number() != planner.player
+                && u.board_position()
+                    .is_some_and(|p| distance(p, factory) <= 4)
+        });
         let mut best = None;
         for candidate in [
             FactoryProduct::Infantry,
@@ -119,8 +127,13 @@ impl Forecast {
             if defenders == 0 && candidate == FactoryProduct::Infantry {
                 score += 300;
             }
+            if urgent && kind == UnitKind::Infantry && troops < 5 {
+                score += 110;
+            }
             if candidate.cost() > self.money
-                && (defenders == 0 || candidate.cost() > self.money.saturating_add(2 * self.income))
+                && (urgent
+                    || defenders == 0
+                    || candidate.cost() > self.money.saturating_add(2 * self.income))
             {
                 continue;
             }
@@ -303,7 +316,12 @@ impl Planner<'_> {
         } else {
             9
         };
-        while forecast.count.values().sum::<i32>() < max_force {
+        let extra = if forecast.income >= FactoryProduct::FieldGun.cost() {
+            2
+        } else {
+            0
+        };
+        while forecast.count.values().sum::<i32>() < max_force + extra {
             let Some((&factory, room)) = slots
                 .iter_mut()
                 .filter(|(_, room)| **room > 0)
@@ -356,5 +374,180 @@ impl Planner<'_> {
                 forecast.money -= price;
             }
         }
+    }
+}
+
+impl super::Proposals<'_> {
+    /// Score opening deployments with the final movement orders.
+    /// Newly purchased units still need to finish production.
+    pub(in crate::ai) fn deployments(
+        &mut self,
+        orders: &[UnitOrderInput],
+    ) -> Result<Vec<FactoryChoice>, &'static str> {
+        let planner = &mut self.0;
+        let mut deploy = FactoryOrdersInput::default();
+        planner.deploy(orders, &mut deploy)?;
+        planner.drop_supplies(orders, &mut deploy);
+        let mut plans = Vec::new();
+        if !deploy.is_empty() {
+            plans.push((DeploymentPriority::Wave, deploy.clone()));
+            let mut guard = deploy.clone();
+            for deployment in &mut guard.deployments {
+                deployment.path = None;
+                deployment.attack_direction = None;
+                let exit = coordinate(&deployment.destination);
+                let shooter = planner.board.factory_units.iter().any(|u| {
+                    u.id.to_string() == deployment.unit_id
+                        && matches!(u.kind, UnitKind::Infantry | UnitKind::Tank)
+                });
+                if shooter
+                    && let Some(direction) = planner
+                        .board
+                        .units
+                        .iter()
+                        .filter(|u| u.player_number() != planner.player)
+                        .filter_map(Unit::board_position)
+                        .find_map(|p| Direction::between(exit, p))
+                {
+                    deployment.attack_direction = Some(direction);
+                    deployment.path = Some(vec![deployment.destination.clone()]);
+                }
+            }
+            // A large reserve need not choose between waiting and sending
+            // everyone out. Compare a single sortie and a stationary guard.
+            let mut singles = Vec::new();
+            let combatant = |deployment: &FactoryDeploymentInput| {
+                planner
+                    .board
+                    .factory_units
+                    .iter()
+                    .any(|u| u.id.to_string() == deployment.unit_id && u.kind.is_combat())
+            };
+            for (priority, wave) in [
+                (DeploymentPriority::Single, &deploy),
+                (DeploymentPriority::Other, &guard),
+            ] {
+                if let Some(unit) = wave.deployments.iter().max_by_key(|d| {
+                    let ready = d.attack_direction.is_some();
+                    let distance = d.path.as_ref().map_or(0, Vec::len);
+                    (combatant(d), ready, distance)
+                }) {
+                    singles.push((
+                        priority,
+                        FactoryOrdersInput {
+                            deployments: vec![unit.clone()],
+                            ..FactoryOrdersInput::default()
+                        },
+                    ));
+                }
+            }
+            plans.push((DeploymentPriority::Other, guard));
+            plans.extend(singles);
+        }
+        planner.dispatch(orders, &mut plans)?;
+        Ok(plans)
+    }
+
+    pub(in crate::ai) fn purchases(
+        &mut self,
+        deployed: &FactoryOrdersInput,
+    ) -> Vec<FactoryOrdersInput> {
+        let planner = &mut self.0;
+        let mut plans = Vec::new();
+        let mut combined = deployed.clone();
+        planner.buy(&mut combined);
+        if !combined.purchases.is_empty() {
+            plans.push(combined);
+        }
+        let openings = planner.open_slots();
+        let money = planner.board.purse(planner.player).dollars();
+        // Crates use no unit slots. A full factory can still replenish stock.
+        if money >= FactoryProduct::SupplyCrate.cost()
+            && let Some(&factory) = openings.keys().find(|&&p| {
+                let needs_stock = !planner
+                    .board
+                    .factory_crates
+                    .iter()
+                    .any(|s| s.factory == p && (s.count > 0 || !s.turns_left.is_empty()));
+                needs_stock
+                    && (planner
+                        .board
+                        .factory_units
+                        .iter()
+                        .any(|u| u.factory == p && u.kind == UnitKind::Truck)
+                        || planner.board.units.iter().any(|u| {
+                            u.player_number() == planner.player
+                                && u.kind() == UnitKind::Truck
+                                && u.board_position().is_some_and(|q| distance(p, q) <= 4)
+                        }))
+            })
+        {
+            let mut supply = deployed.clone();
+            supply.purchases.push(FactoryPurchaseInput {
+                factory: coordinate_input(factory),
+                product: FactoryProduct::SupplyCrate,
+            });
+            plans.push(supply);
+        }
+        let mut factories: Vec<_> = openings.into_iter().filter(|(_, room)| *room > 0).collect();
+        factories.sort_by_key(|(factory, _)| {
+            planner
+                .board
+                .units
+                .iter()
+                .filter(|u| u.player_number() != planner.player)
+                .filter_map(Unit::board_position)
+                .map(|p| distance(*factory, p))
+                .min()
+        });
+        let Some(&(factory, room)) = factories.first() else {
+            return plans;
+        };
+        // At the checkpoint's usual field strength, continue to offer
+        // replacements but avoid opening another four-unit wave every turn.
+        let strength = planner
+            .board
+            .units
+            .iter()
+            .filter(|u| u.player_number() == planner.player)
+            .count()
+            + planner.board.factory_units.len();
+        let reinforcements = if strength >= 12 {
+            1
+        } else {
+            room.min(12 - strength as i32)
+        };
+        let sources = logistics::stationary_fuel_sources(planner.board, planner.player);
+        for (product, quantity) in [
+            (FactoryProduct::Infantry, 1),
+            (FactoryProduct::FieldGun, 1),
+            (FactoryProduct::Tank, 1),
+            (FactoryProduct::Truck, 1),
+            (FactoryProduct::Infantry, reinforcements),
+        ] {
+            if money < product.cost()
+                || product.unit_kind().is_some_and(|kind| {
+                    kind.uses_fuel()
+                        && !has_refueling_exit(
+                            planner.board,
+                            planner.player,
+                            &sources,
+                            factory,
+                            kind,
+                        )
+                })
+            {
+                continue;
+            }
+            let mut variant = deployed.clone();
+            for _ in 0..quantity.min(money / product.cost()) {
+                variant.purchases.push(FactoryPurchaseInput {
+                    factory: coordinate_input(factory),
+                    product,
+                });
+            }
+            plans.push(variant);
+        }
+        plans
     }
 }

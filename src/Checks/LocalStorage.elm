@@ -476,15 +476,8 @@ featureChecks =
                 == Ok ( on, Nothing )
             )
         , check "retired AI checkpoints preserve other features"
-            (load "{\"features\":[\"ai-checkpoint-040\",\"placeholder\",\"ai-checkpoint-05h\"]}"
+            (load "{\"features\":[\"ai-checkpoint-040\",\"placeholder\",\"ai-checkpoint-05b\",\"ai-checkpoint-05h\"]}"
                 == Ok ( on, Nothing )
-            )
-        , check "saved checkpoint 05b opt-in is restored"
-            (load "{\"features\":[\"ai-checkpoint-05b\"]}"
-                == Ok
-                    ( { enabled = [ Features.AiCheckpoint05b ] }
-                    , Nothing
-                    )
             )
         , check "feature storage round trips"
             (roundTrip { enabled = Features.all })

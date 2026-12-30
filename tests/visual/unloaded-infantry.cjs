@@ -36,7 +36,6 @@ async function startWithLoadedTruck(page, peer) {
   expect(game.turnNumber).toBe(2);
   expect(game.scenario.units.filter(unit => unit.location.carrierId === '4').map(unit => unit.id))
     .toEqual(['1', '2']);
-  await page.goto(`/game/${id}`);
   return { id, peerOrders };
 }
 
@@ -44,6 +43,7 @@ async function checkUnloadedInfantry({ page, browser, baseURL, hasTouch }) {
   const peer = await browser.newContext({ baseURL });
   try {
     const { id, peerOrders } = await startWithLoadedTruck(page, peer);
+    await page.goto(`/game/${id}`);
     const battlefield = page.getByRole('group', { name: 'battlefield', exact: true });
     const orders = page.getByRole('region', { name: 'unit orders', exact: true });
     const picker = page.getByRole('dialog', { name: 'order unloaded infantry', exact: true });
@@ -129,7 +129,9 @@ async function checkUnloadedInfantry({ page, browser, baseURL, hasTouch }) {
     await activate(picker.getByRole('button', { name: 'infantry 2', exact: true }));
     await activate(move);
     await tile(0, 8);
-    await activate(orders.getByRole('button', { name: /^hold position( \(h\))?$/ }));
+    // Infantry 1 follows infantry 2 onto its now-vacated unload square.
+    await activate(move);
+    await tile(1, 8);
     await expect(unloads).toHaveCount(1);
     await expect(infantryRoute).toHaveCount(1);
     await activate(page.getByRole('button', { name: 'submit turn', exact: true }));
@@ -148,7 +150,7 @@ async function checkUnloadedInfantry({ page, browser, baseURL, hasTouch }) {
     expect(game.turnNumber).toBe(3);
     const position = id => game.scenario.units.find(unit => unit.id === id).location.position;
     expect(position('4')).toEqual({ x: 1, y: 7 });
-    expect(position('1')).toEqual({ x: 2, y: 7 });
+    expect(position('1')).toEqual({ x: 1, y: 8 });
     expect(position('2')).toEqual({ x: 0, y: 8 });
 
     await page.reload();
@@ -159,4 +161,4 @@ async function checkUnloadedInfantry({ page, browser, baseURL, hasTouch }) {
   }
 }
 
-module.exports = { checkUnloadedInfantry };
+module.exports = { checkUnloadedInfantry, startWithLoadedTruck };

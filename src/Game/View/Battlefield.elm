@@ -174,6 +174,7 @@ inspection : OrdersView
 inspection =
     { saved = emptySavedOverlays
     , readyFactories = []
+    , discoveryFactories = []
     , interaction = Inspecting
     }
 
@@ -1084,6 +1085,7 @@ type alias ReviewView =
 type alias OrdersView =
     { saved : SavedOverlays
     , readyFactories : List Coordinate
+    , discoveryFactories : List Coordinate
     , interaction : Interaction
     }
 
@@ -1251,6 +1253,15 @@ toSvg args =
             at position
                 [ StyledSvg.toUnstyled BattlefieldBadge.factoryReady
                 ]
+
+        factoryHighlights : List (Svg Msg)
+        factoryHighlights =
+            case args.presentation of
+                Viewing view ->
+                    factoryDiscoveryHighlights view.discoveryFactories
+
+                _ ->
+                    []
 
         deploymentAvailable : Coordinate -> Bool
         deploymentAvailable position =
@@ -1890,6 +1901,7 @@ toSvg args =
             )
         , SA.width "100%"
         , HA.style "display" "block"
+        , SA.class BattlefieldBadge.clockClass
         , Aria.svgRole Aria.Group
         , Aria.svgLabel "battlefield"
         , Ev.on "mouseleave" (Decode.succeed TargetPreviewLeft)
@@ -1915,6 +1927,7 @@ toSvg args =
             , rotationOverlay
             , facingOverlay
             , List.filterMap depotStockView args.buildings
+            , factoryHighlights
             , List.map factoryBadge readyFactories
             , [ indirectFireOverlay ]
             , targetPreview
@@ -1923,6 +1936,38 @@ toSvg args =
             , lossOverlay
             ]
         )
+
+
+factoryDiscoveryHighlights : List Coordinate -> List (Svg msg)
+factoryDiscoveryHighlights positions =
+    let
+        outline : Coordinate -> Svg msg
+        outline position =
+            at position
+                [ Svg.rect
+                    [ HA.attribute "data-factory-discovery" ""
+                    , SA.x "0.7"
+                    , SA.y "0.7"
+                    , SA.width "14.6"
+                    , SA.height "14.6"
+                    , SA.fill "none"
+                    , SA.stroke S.yellow5Str
+                    , SA.strokeWidth "1.1"
+                    ]
+                    []
+                ]
+    in
+    if List.isEmpty positions then
+        []
+
+    else
+        [ Svg.g
+            [ SA.class BattlefieldBadge.factoryDiscoveryClass
+            , SA.pointerEvents "none"
+            , Aria.svgHidden True
+            ]
+            (List.map outline positions)
+        ]
 
 
 {-| Map.positions allocates coordinates each view; compare their components at lazy boundaries.

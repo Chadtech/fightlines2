@@ -26,10 +26,6 @@ styles =
     H.node "style"
         []
         [ H.text """
-            @keyframes fightlines-depot-stock-blink {
-                0%, 100% { opacity: 1; }
-                50% { opacity: 0; }
-            }
             .fightlines-depot-stock-target { cursor: pointer; outline: none; }
         """
         ]
@@ -181,18 +177,13 @@ depotBar stock =
             else
                 S.green1Str
 
-        warningStyles : List Css.Style
-        warningStyles =
+        stockOpacity : String
+        stockOpacity =
             if (stock.current > 0) && (fraction <= 0.25) then
-                [ S.animation "fightlines-depot-stock-blink 2s step-end infinite"
-                , S.reducedMotion
-                    [ S.animationNone
-                    , S.opaque
-                    ]
-                ]
+                BattlefieldBadge.blinkOpacity
 
             else
-                []
+                "1"
 
         emptySymbol : List (Svg msg)
         emptySymbol =
@@ -235,7 +226,7 @@ depotBar stock =
             ]
             []
         , Svg.g
-            [ SA.css warningStyles
+            [ SA.opacity stockOpacity
             ]
             [ Svg.rect
                 [ SA.x "0.8"

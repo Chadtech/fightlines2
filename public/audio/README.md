@@ -316,6 +316,14 @@ The approved stereo 44.1kHz WAV was encoded as Vorbis quality 6 without another
 gain change. Live games and replays play one thud at the start of each visible
 collision hold through the movement volume channel.
 
+## Truck passengers
+
+`movement/truck-in-v1.ogg` and `movement/truck-out-v1.ogg` use the approved
+Sound boot effects from `audio-experiments/truck-audition-v1/B-in.wav` and
+`B-out.wav`. Both 640ms stereo masters were encoded at Vorbis quality 6
+without gain changes. Live games and replays use the movement channel for
+boarding and dismounting when the passenger appears in both projected frames.
+
 ## Combat spotlight
 
 `combat/indirect-fire-spotlight-v2.ogg` is a 430ms edit of

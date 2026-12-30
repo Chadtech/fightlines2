@@ -4,6 +4,7 @@ module View.Button exposing
     , attention
     , choice
     , danger
+    , describedBy
     , disabled
     , disclosure
     , fullWidth
@@ -46,6 +47,7 @@ import View.LoadingBar as LoadingBar
 
 type alias Button msg =
     { accessibleLabel : Maybe String
+    , descriptionHtmlId : Maybe String
     , htmlId : Maybe String
     , onClick : Maybe msg
     , label : String
@@ -122,6 +124,7 @@ setEmphasis emphasis model =
 fromLabelAndVariant : String -> Variant -> Button msg
 fromLabelAndVariant label variant =
     { accessibleLabel = Nothing
+    , descriptionHtmlId = Nothing
     , popup = NoPopup
     , disclosure = Nothing
     , htmlId = Nothing
@@ -216,6 +219,11 @@ accessibleLabel label button =
     { button | accessibleLabel = Just label }
 
 
+describedBy : String -> Button msg -> Button msg
+describedBy htmlId button =
+    { button | descriptionHtmlId = Just htmlId }
+
+
 disabled : String -> Button msg
 disabled label =
     fromLabelAndVariant label Disabled
@@ -306,6 +314,7 @@ toHtml button =
             [ Maybe.map Ev.onClick button.onClick
             , Maybe.map A.id button.htmlId
             , Maybe.map Aria.label button.accessibleLabel
+            , Maybe.map (A.attribute "aria-describedby") button.descriptionHtmlId
             , Maybe.map A.title button.accessibleLabel
             , popupAttr
             , formType

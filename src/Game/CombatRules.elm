@@ -10,10 +10,10 @@ type alias CombatRules =
     { range : Int
     , indirectRange : Int
     , shape : AmbushShape
-    , damage : Int
     , readinessCost : Int
     , digInCost : Int
     , shotCost : Int
+    , indirectShotCost : Int
     }
 
 
@@ -23,7 +23,7 @@ selection =
         |> SS.with RulesApi.range
         |> SS.with RulesApi.indirectRange
         |> SS.with RulesApi.shape
-        |> SS.with RulesApi.damage
         |> SS.with RulesApi.readinessCost
         |> SS.with RulesApi.digInCost
         |> SS.with RulesApi.shotCost
+        |> SS.with RulesApi.indirectShotCost

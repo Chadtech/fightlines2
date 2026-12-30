@@ -109,8 +109,7 @@ dialog events details =
 
         footer : Html msg
         footer =
-            H.div
-                [ A.css [ S.row, S.flexWrap, S.g2, S.shrink0 ] ]
+            Dialog.footer
                 [ events.confirm
                     |> Maybe.map (Button.primary "load cargo")
                     |> Maybe.withDefault (Button.disabled "load cargo")
@@ -250,10 +249,11 @@ preloadDialog events preview details =
                 , checklist events.onCheck details.choices
                 ]
             ]
-        , H.div
-            [ A.css [ S.row, S.flexWrap, S.g2, S.justifySpaceBetween, S.shrink0 ] ]
-            [ Button.secondary "back to factory" events.cancel |> Button.toHtml
-            , Button.primary action events.confirm |> Button.toHtml
+        , Dialog.footer
+            [ Button.secondary "back to factory" events.cancel
+                |> Button.toHtml
+            , Button.primary action events.confirm
+                |> Button.toHtml
             ]
         ]
         |> Dialog.reference

@@ -465,7 +465,6 @@ mod tests {
         game_log, graphql,
         map_definition::MapDefinition,
         map_id::MapId,
-        player::AiOpponent,
         scenario::Scenario,
         test_support::{FixtureValue, TestResult},
     };
@@ -827,7 +826,7 @@ mod tests {
                         },
                         Player {
                             player_number: PlayerNumber::Player2,
-                            controller: PlayerController::Ai(AiOpponent::Easy),
+                            controller: PlayerController::Ai,
                             name: PlayerName::parse("AI player").fixture()?,
                         },
                     ],

@@ -5,6 +5,7 @@ use crate::{
     planning_error,
     scenario::UnitId,
     seed::Seed,
+    server_limits::Limits,
     store::Store,
     test_support::{FixtureValue, TestResult},
 };
@@ -161,6 +162,7 @@ async fn endpoints_protect_private_data_and_keep_player_identity_separate() -> T
                 Environment::Production,
                 auth,
                 game_archive::Browser { directory: logs },
+                Limits::default(),
             )))
             .app_data(web::Data::new(crate::feedback::Directory::open(
                 root.join("feedback"),

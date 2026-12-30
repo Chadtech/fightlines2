@@ -46,7 +46,8 @@ the [asset catalog](public/assets/README.md) for approved artwork.
 - Use native dialogs with an appropriate initial focus and a clear return
   target. Escape follows the dialog's close or cancel action. Phone dialogs
   fill the viewport, with long content scrolling between the title and actions.
-  Keep visible actions reachable at short heights.
+  Keep visible actions reachable at short heights. Group footer buttons on
+  the left, including when they wrap. Use `Dialog.footer` for ordinary button rows.
 - Show request failures near the affected action, with useful text and retry
   where supported. Preserve edits and prevent duplicate submissions in flight.
   Use the muted danger card with its ordinary gray title bar for battlefield
@@ -59,8 +60,8 @@ the [asset catalog](public/assets/README.md) for approved artwork.
 
 Use short physical-switch recordings for affirm, cancel, and confirm. Play a
 single low buzz when a player chooses an unavailable destination, target, or
-facing during planning. Play the cash register when a factory purchase enters
-production and the garage door when a unit or crate is placed on the map.
+facing during planning. Play the cash register when a factory purchase joins
+the plan and the garage door when a unit or crate is placed on the map.
 Use recorded radio cues for valid chat sends and newly
 received messages, and distinct roster cues for joins and departures.
 The matchmaking cue plays once on entering **get ready**. Initial history
@@ -233,8 +234,9 @@ reloads and synchronize across tabs.
   closing. Releasing its pointer or keyboard action restores the card without
   continuing. Keep timed firing and impact cues tied to playback across pauses.
 - Building hits use a separate strike over their terrain after any occupant
-  exchange. Sabotage shows a demolition charge beside the building and then
-  wreckage. Use the same theater controls.
+  exchange. Infantry sabotage shows a demolition charge beside the building. Tank
+  sabotage shows the firing formation on the left and the building exploding
+  on the right. Both leave wreckage. Use the same theater controls.
 - Use an explosion, disappearance, and skull marker for observable combat
   losses on the map. A carrier and its lost passengers share one acknowledgment
   at the carrier tile. Supply exhaustion uses the separate skull-and-crossbones
@@ -249,6 +251,14 @@ placements, and cues.
 
 ## Turn dialogs
 
+- Show each unit production slot as a stacked inset with the turns remaining or
+  muted open-slot markings. New supply crates go straight into **storage**.
+  Keep **refund** distinct from revoking a placement.
+- Below 768px wide, show the factory's **purchase**, **production**, and
+  **storage** lists as horizontal tabs. Count occupied slots and available
+  deployments separately. Open on **storage** when something is ready and
+  **purchase** otherwise. Keep the balances, tabs, and **done** visible
+  while the selected list scrolls. Use three columns at wider sizes.
 - The **before your first turn** briefing explains the depot → truck → front-line
   loop with the existing artwork, a short example of resupply reach, and the
   distinction between supplies and fuel. Remember acknowledgment independently

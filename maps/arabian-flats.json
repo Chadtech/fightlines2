@@ -1,7 +1,7 @@
 {
   "description": "each side starts with one truck and one infantry unit. meet at the nearest depot to load a supply crate, race for the central depot, or head straight for the exposed enemy refinery.",
-  "releaseStatus": "Draft",
-  "matchMaking": false,
+  "releaseStatus": "Released",
+  "matchMaking": true,
   "width": 27,
   "height": 21,
   "theme": "Desert",

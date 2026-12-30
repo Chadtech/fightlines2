@@ -1,8 +1,8 @@
-//! Behavior first used by 05b in the second industry tournament.
-use super::{Planner, destination};
+//! Track visible factory damage and coordinate assaults and reinforcements.
+use super::{Planner, coordinate, destination};
 use crate::{
     ai::{coordinate_input, neighbors},
-    factory::{FactoryCrateDeploymentInput, FactoryOrdersInput},
+    factory::{FactoryCrateDeploymentInput, FactoryOrdersInput, FactoryProduct},
     map::Coordinate,
     scenario::{BuildingKind, UnitId},
     supplies,
@@ -74,7 +74,19 @@ impl Planner<'_> {
     // Avoid wasting a crate on full reinforcements. Supply the largest deficit
     // covered by each exit after movement and let planned truck loads go first.
     pub(super) fn drop_supplies(&self, orders: &[UnitOrderInput], result: &mut FactoryOrdersInput) {
-        for stock in self.board.factory_crates.iter().filter(|s| s.count > 0) {
+        let stored = self
+            .board
+            .factory_crates
+            .iter()
+            .filter(|s| s.count > 0)
+            .map(|s| s.factory);
+        let purchased = result
+            .purchases
+            .iter()
+            .filter(|p| p.product == FactoryProduct::SupplyCrate)
+            .map(|p| coordinate(&p.factory))
+            .collect::<Vec<_>>();
+        for factory in stored.chain(purchased) {
             let need = |exit: Coordinate| {
                 orders
                     .iter()
@@ -84,8 +96,8 @@ impl Planner<'_> {
                     .map(|u| u.supplies().maximum() - u.supplies().current())
                     .sum::<i32>()
             };
-            let best = neighbors(stock.factory)
-                .filter(|&p| supplies::legal_crate_exit(self.board, self.player, stock.factory, p))
+            let best = neighbors(factory)
+                .filter(|&p| supplies::legal_crate_exit(self.board, self.player, factory, p))
                 .filter(|&p| {
                     !self.board.units.iter().any(|u| {
                         u.player_number() != self.player
@@ -102,7 +114,7 @@ impl Planner<'_> {
                     .crate_deployments
                     .get_or_insert_with(Vec::new)
                     .push(FactoryCrateDeploymentInput {
-                        factory: coordinate_input(stock.factory),
+                        factory: coordinate_input(factory),
                         destination: coordinate_input(exit),
                     });
                 if AcceptedTurnPlan::validate(

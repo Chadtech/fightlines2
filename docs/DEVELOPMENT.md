@@ -124,26 +124,36 @@ run once, then runs `make check-visual`. Install the pinned browser first with
 `npm run test:visual:install`; see [visual regression testing](VISUAL_TESTING.md).
 Run it before committing and pushing through the workflow below.
 
-See [the November 2026 AI tournament](AI_TOURNAMENT.md) for the method and
-results behind Artillery Spotters.
+### Frontier-3 and future tournaments
 
-### Hard AI training
+Lobby and matchmaking games call [the same search](../src/ai/search.rs).
+The server embeds both checkpoints. It needs no training directory at runtime.
+To try factory play locally, run `make dev`, choose a draft factory map such
+as Locktown and select **ai** in the other lobby slot.
 
-Hard embeds [the active checkpoint](../src/ai/learned/coordinated-resupply.json)
-and scores the shared planner's forecasts with
-[the learned evaluator](../src/ai/learned.rs). The checkpoint's feature names
-and order must match [the runtime feature extractor](../src/ai/learned/features.rs).
-The evaluator checks the feature layout, neural layer dimensions, and finite
-parameters. After installing a candidate, update the reference scores in the
-evaluator test and run `cargo test --bin fightlines-server ai::learned::`.
+The reference is the `frontier-3` entry in Industry IX's `selection.json`,
+with the `relief` search configuration. Keep these parts together when
+comparing a candidate against the incumbent.
 
-The November 24 tournament used a frozen engine and local scripts to collect
-training positions and fit candidates. Those tools lived outside Git.
-To start a new campaign, freeze the current engine and maps in a separate run
-directory and use the active checkpoint as the incumbent. Pair games with sides
-swapped on identical starts and evaluate on maps or starting formations held
-out from fitting. Keep the seeds, checkpoints, and per-game results so candidates
-can be compared again later.
+- [05d](../src/ai/learned/05d.json) scores tactical forecasts using
+  [55 ordered inputs](../src/ai/learned/industry_features.rs). The pressure
+  policy supplies the initial factory orders.
+- [Frontier-3](../src/ai/spatial/frontier-3.json) scores alternatives using
+  the [board and action encoding](../src/ai/spatial/encode.rs). Proposal
+  order, the seeded shuffles and the first maximum on ties affect play.
+- The [November tournament](AI_TOURNAMENT.md) describes the origin of the
+  Artillery Spotters tactics that still generate candidate moves.
+
+Run `cargo test --bin fightlines-server ai::` for the model reference scores
+and planner tests. When porting a winner, compare complete orders from both
+seats with the frozen runner on identical maps and seeds. Include purchases,
+deployments and cargo. Verify both model hashes against the selection record.
+
+For a new league, freeze the engine and maps in a separate run directory.
+Pair games with sides swapped on identical starts. Evaluate on maps or starts
+held out from training and keep fixed opponents for comparison across runs.
+Preserve runners, scripts, training data, seeds, checkpoints and per-game
+results. Local runs under `output/fightlines-ml/` are outside Git.
 
 ### Check in workflow
 
@@ -197,15 +207,6 @@ starts with no enabled features; malformed values also record a diagnostic.
 Open the dev panel with backtick and select **features** to toggle local features.
 Changes persist on this device, including across reloads and other open tabs.
 The **placeholder** flag exercises the switch and storage flow.
-
-Enable **ai checkpoint 05b**, then choose **ai 05b** in the other player's
-lobby slot. This Industry League II champion combines
-[04e's network](../src/ai/learned/checkpoint-05b.json) with a balanced
-factory strategy. Choose a map with factories to see it buy and deploy
-reinforcements. Run `make dev` to try draft maps such as Locktown on localhost.
-
-Turning the switch off preserves an existing selection until you choose
-another opponent. Easy, Medium, Hard and matchmaking are unchanged.
 
 Army style switches change the current player's tank, truck, and unentrenched
 infantry sprites on the live board, including turn playback. Trucks also use

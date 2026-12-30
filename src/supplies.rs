@@ -800,7 +800,7 @@ mod tests {
             unit.set_fuel_for_test(0);
         }
         let blue_truck = board.units.last_mut().fixture()?;
-        blue_truck.set_fuel_for_test(500);
+        blue_truck.set_fuel_for_test(244);
         blue_truck
             .supply_cargo
             .push(CargoStock::new(ResourceKind::Fuel, 5));
@@ -817,7 +817,7 @@ mod tests {
             .iter()
             .map(|unit| Ok(unit.fuel().fixture()?.current))
             .collect::<TestResult<Vec<_>>>()?;
-        assert_eq!(fuel_levels, [0, 2, 2, 0, 0, 0, 512]);
+        assert_eq!(fuel_levels, [0, 2, 2, 0, 0, 0, 256]);
         assert_eq!(
             refinery_fuel_at(&board, Coordinate::new(1, 1), red),
             Some(0)
@@ -1146,15 +1146,14 @@ mod tests {
         }
         board.finish_turn_resources(1);
         for unit in &board.units {
-            assert_eq!(
-                unit.fuel().fixture()?.current,
-                if unit.id() == "9" { 0 } else { 512 }
-            );
+            let fuel = unit.fuel().fixture()?;
+            let expected = if unit.id() == "9" { 0 } else { fuel.maximum };
+            assert_eq!(fuel.current, expected);
         }
         assert!(!board.units.iter().any(|unit| unit.id() == "10"));
-        assert_eq!(board.buildings.first().fixture()?.stock.current, 2560);
+        assert_eq!(board.buildings.first().fixture()?.stock.current, 3072);
         board.finish_turn_resources(2);
-        assert_eq!(board.buildings.first().fixture()?.stock.current, 2560);
+        assert_eq!(board.buildings.first().fixture()?.stock.current, 3072);
         Ok(())
     }
 
@@ -1293,7 +1292,7 @@ mod tests {
             .units
             .retain(|unit| ["4", "11", "14"].contains(&unit.id().as_str()));
         for (id, position, fuel) in [
-            ("4", truck_position, 482),
+            ("4", truck_position, 226),
             ("11", Coordinate::new(3, 5), 392),
             ("14", Coordinate::new(4, 6), 292),
         ] {
@@ -1315,7 +1314,7 @@ mod tests {
             .push(CargoStock::new(ResourceKind::Fuel, 1024));
 
         board.finish_turn_resources(1);
-        for (id, fuel) in [("4", 512), ("11", 512), ("14", 292)] {
+        for (id, fuel) in [("4", 256), ("11", 512), ("14", 292)] {
             let unit = board.units.iter().find(|unit| unit.id() == id).fixture()?;
             assert_eq!(unit.fuel().fixture()?.current, fuel, "unit {id}");
         }
@@ -1326,7 +1325,7 @@ mod tests {
             .fixture()?;
         let remaining_cargo = vec![CargoStock::new(ResourceKind::Fuel, 874)];
         assert_eq!(truck.supply_cargo, remaining_cargo);
-        truck.set_fuel_for_test(502);
+        truck.set_fuel_for_test(246);
 
         board.supply_crates.push(GroundSupplyCrate {
             position: truck_position,
@@ -1335,7 +1334,8 @@ mod tests {
         board.finish_turn_resources(2);
         assert!(board.supply_crates.is_empty());
         for unit in &board.units {
-            assert_eq!(unit.fuel().fixture()?.current, 512, "unit {}", unit.id());
+            let fuel = unit.fuel().fixture()?;
+            assert_eq!(fuel.current, fuel.maximum, "unit {}", unit.id());
         }
         let truck = board.units.iter().find(|unit| unit.id() == "4").fixture()?;
         assert_eq!(truck.supply_cargo, remaining_cargo);

@@ -1,0 +1,17 @@
+{
+  "releaseStatus": "Released",
+  "description": "first-turn factory discovery with an occupied factory",
+  "width": 7,
+  "height": 5,
+  "theme": "GreenForest",
+  "features": [],
+  "depots": [
+    { "kind": "Factory", "owner": "Player1", "position": { "x": 2, "y": 2 } },
+    { "kind": "Factory", "owner": "Player1", "position": { "x": 1, "y": 3 } },
+    { "kind": "Factory", "owner": "Player2", "position": { "x": 4, "y": 2 } },
+    { "kind": "City", "owner": "Player2", "position": { "x": 6, "y": 3 } }
+  ],
+  "units": [
+    { "id": 1, "position": { "x": 2, "y": 2 }, "playerNumber": "Player1", "kind": "Infantry", "direction": "East" }
+  ]
+}

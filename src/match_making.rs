@@ -10,7 +10,7 @@ use crate::{
     map_id::CatalogAccess,
     matchmaking_data::{CodeRequest, MatchmakingChatInput, MatchmakingRoom, MatchmakingTextAlert},
     matchmaking_sms::{self, PhoneNumber, VerificationCode},
-    player::{AiOpponent, Player, PlayerController},
+    player::{Player, PlayerController},
     player_name::PlayerName,
     player_number::PlayerNumber,
     server_log,
@@ -364,13 +364,7 @@ impl Queue {
         let player = self.waiting_player(session, ticket)?;
         require_follow_up(player, now)?;
         let name = PlayerName::parse("ai").ok_or("invalid ai opponent name.")?;
-        let (found, started) = create_match(
-            store,
-            maps,
-            player,
-            PlayerController::Ai(AiOpponent::ArtillerySpotters),
-            name,
-        )?;
+        let (found, started) = create_match(store, maps, player, PlayerController::Ai, name)?;
         self.matches.insert(session.clone(), found);
         self.waiting = None;
         self.last_game_started = Some(started);

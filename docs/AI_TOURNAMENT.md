@@ -1,10 +1,10 @@
 # November 2026 AI tournament
 
-The tournament selected Artillery Spotters (`s20261120-g14-c08`) as the new
-Very Hard opponent at the time. It is now the Medium planner, and Hard uses its
-search with a trained position evaluator. Find the Blind Side and Screened
-Battery were the Hard and Medium opponents at the end of the tournament.
-[Artillery Spotters](../src/ai/artillery_spotters.rs)
+The tournament selected Artillery Spotters (`s20261120-g14-c08`) as the
+Very Hard opponent at the time. Find the Blind Side and Screened Battery
+were the Hard and Medium opponents at the end of the tournament.
+Frontier-3 still uses [Artillery Spotters tactics](../src/ai/artillery_spotters.rs)
+to generate moves. See [the current AI setup](DEVELOPMENT.md#frontier-3-and-future-tournaments).
 
 ## Method
 

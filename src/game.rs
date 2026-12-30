@@ -18,7 +18,7 @@ use crate::{
     money::Income,
     movement::{self, MovementRule},
     planning_error,
-    player::{AiOpponent, Controller, Player, PlayerController},
+    player::{Controller, Player, PlayerController},
     player_number::PlayerNumber,
     scenario::Scenario,
     server_limits::{Limits, Rejection},
@@ -534,49 +534,16 @@ impl Game {
     fn plan_ai_turn(
         &self,
         player: PlayerNumber,
-        opponent: AiOpponent,
         industry_memory: &mut ai::industry::Memory,
     ) -> Result<Submission, &'static str> {
-        let board = &self.scenario;
-        let turn = self.turns.number;
-        let collision_seed = self.turns.collision_seed;
-        let mut factory_orders = FactoryOrdersInput::default();
-        let orders = match opponent {
-            AiOpponent::Easy => ai::easy::plan_with_observation(
-                board,
-                player,
-                turn,
-                collision_seed,
-                &self.observations[player.index()],
-            )?,
-            AiOpponent::ArtillerySpotters => {
-                ai::artillery_spotters::plan(board, player, &self.ai_memory, turn, collision_seed)?
-            }
-            AiOpponent::Learned => {
-                ai::learned::plan(board, player, &self.ai_memory, turn, collision_seed)?
-            }
-            AiOpponent::Checkpoint05b => {
-                let profile = ai::industry::Profile::for_game(player, collision_seed);
-                let mut orders = ai::learned::plan_industry(
-                    board,
-                    player,
-                    &self.ai_memory,
-                    turn,
-                    collision_seed,
-                    profile,
-                )?;
-                factory_orders = ai::industry::plan(
-                    board,
-                    player,
-                    turn,
-                    &mut orders,
-                    profile,
-                    &self.observations[player.index()],
-                    industry_memory,
-                )?;
-                orders
-            }
-        };
+        let (orders, factory_orders) = ai::plan(
+            &self.scenario,
+            player,
+            &self.ai_memory,
+            &self.turns,
+            &self.observations[player.index()],
+            industry_memory,
+        )?;
         Ok(Submission {
             player_number: player,
             orders,
@@ -624,7 +591,7 @@ impl Game {
             .players
             .iter()
             .find_map(|player| match player.controller {
-                PlayerController::Ai(opponent) => Some((player.player_number, opponent)),
+                PlayerController::Ai => Some(player.player_number),
                 PlayerController::Human(_) => None,
             });
         let mut next_turns = self.turns.clone();
@@ -654,9 +621,9 @@ impl Game {
         // An archive failure must also roll back the AI's estimates of losses and
         // previous orders, so a retry makes the same decisions.
         let mut next_industry_memory = self.industry_memory.clone();
-        if let Some((ai_player, opponent)) = ai_player {
+        if let Some(ai_player) = ai_player {
             let submission = self
-                .plan_ai_turn(ai_player, opponent, &mut next_industry_memory)
+                .plan_ai_turn(ai_player, &mut next_industry_memory)
                 .map_err(|error| {
                     tracing::error!(
                         event = "ai_planning_failed",
@@ -714,8 +681,7 @@ impl Game {
                 for (observation, player) in self.observations.iter_mut().zip(PlayerNumber::ALL) {
                     observation.resolve(&self.scenario, player, resolution);
                 }
-                if let Some((player, opponent)) = ai_player
-                    && !matches!(opponent, AiOpponent::Easy)
+                if let Some(player) = ai_player
                     && let Some(projected) = &self.observations[player.index()].last_resolution
                 {
                     self.ai_memory
@@ -1563,8 +1529,7 @@ mod tests {
             let ai = human.opponent();
             let mut fixture = inactivity_fixture(Instant::now())?;
             let host = SessionToken::from_token(format!("{human:?}"));
-            fixture.players.get_mut(ai.index()).fixture()?.controller =
-                PlayerController::Ai(AiOpponent::Easy);
+            fixture.players.get_mut(ai.index()).fixture()?.controller = PlayerController::Ai;
             let mut game = Game::new(
                 fixture.source_lobby,
                 fixture.name,
@@ -1653,7 +1618,7 @@ mod tests {
     }
 
     #[test]
-    fn checkpoint_05b_buys_and_deploys_in_a_replayable_game() -> TestResult {
+    fn frontier_3_buys_and_deploys_in_a_replayable_game() -> TestResult {
         use crate::game_log::{self, Archive};
         use std::{
             fs,
@@ -1662,8 +1627,7 @@ mod tests {
 
         let mut fixture = inactivity_fixture(Instant::now())?;
         let ai = PlayerNumber::Player2;
-        fixture.players.get_mut(ai.index()).fixture()?.controller =
-            PlayerController::Ai(AiOpponent::Checkpoint05b);
+        fixture.players.get_mut(ai.index()).fixture()?.controller = PlayerController::Ai;
         let scenario = MapDefinition::parse(
             r#"{
                 "width": 13, "height": 5, "theme": "GreenForest", "features": [],
@@ -1757,7 +1721,7 @@ mod tests {
                 },
                 Player {
                     player_number: PlayerNumber::Player2,
-                    controller: PlayerController::Ai(AiOpponent::Easy),
+                    controller: PlayerController::Ai,
                     name: PlayerName::parse("AI").fixture()?,
                 },
             ],
@@ -1808,7 +1772,7 @@ mod tests {
         .fixture()?;
         assert!(game.turns.accepted_plan(PlayerNumber::Player1).is_some());
         game.turns = Turns::default();
-        game.players.get_mut(1).fixture()?.controller = PlayerController::Ai(AiOpponent::Easy);
+        game.players.get_mut(1).fixture()?.controller = PlayerController::Ai;
         drop(permit);
         game.submit_turn(
             Some(&host),

@@ -8,12 +8,12 @@ module Fightlines.Page.GamePage.Menu exposing
     , returnFocusHtmlId
     )
 
+import Fightlines.View.FactoryDialog as FactoryDialog
 import Fightlines.View.GameMenu as GameMenu
 import Fightlines.View.MobileBattlefield as MobileBattlefield
 import Fightlines.View.Settings as Settings
 import Game.CargoChoice exposing (CargoChoice)
 import Game.Coordinate exposing (Coordinate)
-import Game.Factory exposing (Deployable)
 import Game.Factory.QueuedUnit exposing (QueuedUnit)
 import Game.UnitId exposing (UnitId)
 import Game.View.TurnControls as TurnControls
@@ -34,7 +34,7 @@ type Menu
     | AboutMenu
     | SettingsMenu Settings.Tab
     | ChoosingFactoryTarget UnitId
-    | FactoryOpen Coordinate (Maybe Deployable)
+    | FactoryOpen Coordinate FactoryDialog.Selection
     | LoadingTruck QueuedUnit (List CargoChoice)
 
 

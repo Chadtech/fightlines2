@@ -193,7 +193,6 @@ conclusion config =
             if config.showMatchMaking then
                 Button.primary "find another match" MatchMakingClicked
                     |> Button.large
-                    |> Button.fullWidth
                     |> Button.toHtml
 
             else
@@ -228,24 +227,13 @@ conclusion config =
                         ]
                     ]
                     [ H.text "thanks for playing! your feedback helps us improve fightlines." ]
-                , matchMakingButton
-                , H.div
-                    [ A.css
-                        [ S.grid
-                        , S.gridCols2
-                        , S.g3
-                        , compactConclusion [ S.gridCols1 ]
-                        , S.belowWidth 480
-                            [ S.gridCols1 ]
-                        ]
-                    ]
-                    [ returnButton
+                , Dialog.footer
+                    [ matchMakingButton
+                    , returnButton
                         |> Button.large
-                        |> Button.fullWidth
                         |> Button.toHtml
                     , Button.secondary "give feedback" FeedbackClicked
                         |> Button.large
-                        |> Button.fullWidth
                         |> Button.withHtmlId feedbackButtonHtmlId
                         |> Button.toHtml
                     ]

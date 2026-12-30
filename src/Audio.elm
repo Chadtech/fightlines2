@@ -38,6 +38,8 @@ module Audio exposing
     , syncMovement
     , tankFire
     , toggleMute
+    , truckLoad
+    , truckUnload
     )
 
 import Error exposing (Error)
@@ -301,6 +303,8 @@ type Audio
     | CombatImpact
     | CombatSpotlight
     | MovementCollision
+    | TruckLoad
+    | TruckUnload
 
 
 none : Event
@@ -388,6 +392,16 @@ movementCollision =
     e MovementCollision
 
 
+truckLoad : Event
+truckLoad =
+    e TruckLoad
+
+
+truckUnload : Event
+truckUnload =
+    e TruckUnload
+
+
 e : Audio -> Event
 e audio =
     Play audio
@@ -443,6 +457,12 @@ audioToName audio =
 
         MovementCollision ->
             "movementCollision"
+
+        TruckLoad ->
+            "truckLoad"
+
+        TruckUnload ->
+            "truckUnload"
 
 
 encodeEvent : Event -> Je.Value

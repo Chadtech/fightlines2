@@ -6,6 +6,7 @@ module Game.View.BattlefieldWorkspace exposing
     , focusClass
     , inspectorHtmlId
     , mobileViewport
+    , overlayBounds
     , toHtml
     , touchRoutePoint
     )
@@ -167,6 +168,24 @@ measuredViewport { element } camera railInset =
     { origin = { x = element.x, y = element.y }
     , camera = camera
     , mobileRailInset = railInset
+    }
+
+
+overlayBounds : BattlefieldViewport -> Browser.Dom.Element -> Camera.Bounds
+overlayBounds measured { element } =
+    let
+        left : Float
+        left =
+            element.x - measured.origin.x - measured.camera.size.x / 2
+
+        top : Float
+        top =
+            element.y - measured.origin.y - measured.camera.size.y / 2
+    in
+    { left = left
+    , right = left + element.width
+    , top = top
+    , bottom = top + element.height
     }
 
 

@@ -823,8 +823,15 @@ advancePlayback delta model =
 
                     ( remaining, frame ) =
                         advance delta playing.animation
+
+                    passengerCues : Eff Msg
+                    passengerCues =
+                        PlaybackPresentation.passengerAudioDuringTick
+                            { before = playing.animation, after = remaining }
+                            |> List.map E.audio
+                            |> E.batch
                 in
-                case remaining of
+                (case remaining of
                     Nothing ->
                         model
                             |> applyFrame frame
@@ -851,6 +858,8 @@ advancePlayback delta model =
                         else
                             updated
                                 |> updateLossDialog (activeDialogHtmlId model)
+                )
+                    |> E.and passengerCues
 
         Ready ->
             model
@@ -1534,7 +1543,6 @@ selectionView model =
                     Nothing
                 , BattlefieldInspection.cargo
                     { units = model.battlefield.units
-                    , ownPlayer = model.position.player
                     , onSelectPassenger = CargoUnitClicked >> Just
                     , onHelp = InspectionHelpClicked
                     }

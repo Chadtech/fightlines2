@@ -18,7 +18,6 @@ module Game.Factory.Plan exposing
     , finalPosition
     , passengerIds
     , path
-    , pickupOrder
     , preloadedPassengers
     , purchases
     , reservedSquares
@@ -26,6 +25,7 @@ module Game.Factory.Plan exposing
     , revokeDeployment
     , revokeDeploymentsAt
     , revokePurchase
+    , routeWithGroundPickup
     , selection
     , toInput
     )
@@ -104,6 +104,7 @@ type DeploymentOrder
     = Hold
     | Move (List Coordinate)
     | AttackMove (List Coordinate) Direction
+    | LoadDepot (List Coordinate) Int (Maybe ResourceKind)
     | LoadDrums (List Coordinate) RefineryLoad (Maybe ResourceKind)
     | PickUpGroundFreight (List Coordinate) ResourceKind
 
@@ -111,7 +112,7 @@ type DeploymentOrder
 type alias AcceptedDeploymentOrder =
     { route : List Coordinate
     , direction : Maybe Direction
-    , drums : Int
+    , loadCount : Int
     , fuel : Maybe Int
     , ground : Maybe ResourceKind
     }
@@ -147,20 +148,16 @@ crateDeployments (Plan plan) =
     plan.crateDeployments
 
 
-pickupOrder :
+routeWithGroundPickup :
     List Coordinate
-    -> Maybe RefineryLoad
     -> Maybe ResourceKind
     -> DeploymentOrder
-pickupOrder route drums ground =
-    case ( drums, ground ) of
-        ( Just load, _ ) ->
-            LoadDrums route load ground
-
-        ( Nothing, Just kind ) ->
+routeWithGroundPickup route ground =
+    case ground of
+        Just kind ->
             PickUpGroundFreight route kind
 
-        ( Nothing, Nothing ) ->
+        Nothing ->
             case route of
                 [] ->
                     Hold
@@ -176,6 +173,9 @@ path deployment =
             route
 
         AttackMove route _ ->
+            route
+
+        LoadDepot route _ _ ->
             route
 
         LoadDrums route _ _ ->
@@ -256,16 +256,26 @@ revokeCrateDeployment deployment (Plan plan) =
         }
 
 
-{-| The index is the purchase's position in the plan across all factories.
+{-| Indices refer to the full plan across all factories. Recheck crate
+availability here so a stale refund cannot invalidate an existing order.
 -}
-revokePurchase : Coordinate -> Int -> Plan -> Plan
-revokePurchase factory index (Plan plan) =
+revokePurchase :
+    { factory : Coordinate
+    , index : Int
+    , refundableCrates : List Int
+    }
+    -> Plan
+    -> Plan
+revokePurchase request (Plan plan) =
     let
         keepPurchase : Int -> Purchase -> Maybe Purchase
         keepPurchase purchaseIndex purchase =
             if
-                (purchaseIndex == index)
-                    && (purchase.factory == factory)
+                (purchaseIndex == request.index)
+                    && (purchase.factory == request.factory)
+                    && ((purchase.product /= SupplyCrate)
+                            || List.member purchaseIndex request.refundableCrates
+                       )
             then
                 Nothing
 
@@ -353,15 +363,15 @@ deploymentOrder accepted =
     let
         hasPickup : Bool
         hasPickup =
-            (accepted.drums /= 0)
+            (accepted.loadCount /= 0)
                 || (accepted.fuel /= Nothing)
                 || (accepted.ground /= Nothing)
     in
     case ( accepted.route, accepted.direction ) of
         ( route, Nothing ) ->
-            case ( accepted.drums, accepted.fuel ) of
+            case ( accepted.loadCount, accepted.fuel ) of
                 ( 0, Nothing ) ->
-                    Ok (pickupOrder route Nothing accepted.ground)
+                    Ok (routeWithGroundPickup route accepted.ground)
 
                 ( count, Just fuel ) ->
                     if (count > 0) && (fuel > 0) then
@@ -373,8 +383,12 @@ deploymentOrder accepted =
                     else
                         Err "a refinery load requires fuel and drums."
 
-                ( _, Nothing ) ->
-                    Err "a deployment cannot load empty drums."
+                ( count, Nothing ) ->
+                    if count > 0 then
+                        Ok (LoadDepot route count accepted.ground)
+
+                    else
+                        Err "a depot load requires a positive count."
 
         ( [], Just _ ) ->
             Err "a factory attack move needs a route."
@@ -531,6 +545,12 @@ toInput orders (Plan plan) =
             case deployment.order of
                 AttackMove _ direction ->
                     { routed | attackDirection = Present direction }
+
+                LoadDepot _ count ground ->
+                    { routed
+                        | loadCrates = Present count
+                        , pickupGroundFreight = OptionalArgument.fromMaybe ground
+                    }
 
                 LoadDrums _ load ground ->
                     { routed

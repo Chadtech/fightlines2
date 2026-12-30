@@ -221,10 +221,10 @@ playbackChecks first second =
                     { range = 1
                     , indirectRange = 0
                     , shape = AmbushShape.Line
-                    , damage = 4
                     , readinessCost = 2
                     , digInCost = 64
                     , shotCost = 2
+                    , indirectShotCost = 0
                     }
               , cargoCapacity = 0
               , id = first
@@ -263,10 +263,10 @@ playbackChecks first second =
                     { range = 1
                     , indirectRange = 0
                     , shape = AmbushShape.Line
-                    , damage = 4
                     , readinessCost = 2
                     , digInCost = 64
                     , shotCost = 2
+                    , indirectShotCost = 0
                     }
               , cargoCapacity = 0
               , id = second
@@ -1209,10 +1209,10 @@ truckPlaybackChecks unitId =
                     { range = 1
                     , indirectRange = 0
                     , shape = AmbushShape.Line
-                    , damage = 4
                     , readinessCost = 2
                     , digInCost = 64
                     , shotCost = 2
+                    , indirectShotCost = 0
                     }
               , cargoCapacity = 0
               , id = unitId
@@ -1304,10 +1304,10 @@ transportPlaybackChecks passengerId truckId =
                 { range = 1
                 , indirectRange = 0
                 , shape = AmbushShape.Line
-                , damage = 4
                 , readinessCost = 2
                 , digInCost = 64
                 , shotCost = 2
+                , indirectShotCost = 0
                 }
             , cargoCapacity = 2
             , location =
@@ -1351,10 +1351,10 @@ transportPlaybackChecks passengerId truckId =
                     { range = 1
                     , indirectRange = 0
                     , shape = AmbushShape.Line
-                    , damage = 4
                     , readinessCost = 2
                     , digInCost = 64
                     , shotCost = 2
+                    , indirectShotCost = 0
                     }
                 |> Unit.setCargoCapacity 0
                 |> Unit.setLocation (Location.Aboard truckId)
@@ -1465,39 +1465,108 @@ transportPlaybackChecks passengerId truckId =
                 ]
                 |> Tuple.second
 
+        aboardFrame : TurnPlayback.Frame
+        aboardFrame =
+            { depots = []
+            , supplyCrates = []
+            , departures = []
+            , collisions = []
+            , losses = []
+            , sabotages = []
+            , indirectImpacts = []
+            , shots = []
+            , durationMs = 180
+            , units = units
+            , visibleTiles = []
+            }
+
+        exitFrame : TurnPlayback.Frame
+        exitFrame =
+            TurnPlayback.setFrameUnits unloadUnits aboardFrame
+
+        unloadingPlayback : TurnPlayback.Playback
+        unloadingPlayback =
+            battlefieldPlayback aboardFrame [ exitFrame, exitFrame ]
+
         ( sharedUnloading, sharedUnloadFrame ) =
-            TurnPlayback.tick 90
-                (battlefieldPlayback
-                    { depots = []
-                    , supplyCrates = []
-                    , departures = []
-                    , collisions = []
-                    , losses = []
-                    , sabotages = []
-                    , indirectImpacts = []
-                    , shots = []
-                    , durationMs = 180
-                    , units = units
-                    , visibleTiles = []
-                    }
-                    [ { depots = []
-                      , supplyCrates = []
-                      , departures = []
-                      , collisions = []
-                      , losses = []
-                      , sabotages = []
-                      , indirectImpacts = []
-                      , shots = []
-                      , durationMs = 180
-                      , units = unloadUnits
-                      , visibleTiles = []
-                      }
-                    ]
-                )
+            TurnPlayback.tick 90 unloadingPlayback
+
+        movedFrame : TurnPlayback.Frame
+        movedFrame =
+            TurnPlayback.setFrameUnits
+                [ Unit.setOnMap { x = 3, y = 0 } passenger, truck ]
+                aboardFrame
+
+        dismountAndMove : TurnPlayback.Playback
+        dismountAndMove =
+            battlefieldPlayback aboardFrame [ exitFrame, movedFrame, movedFrame ]
+
+        tickAudio : Float -> TurnPlayback.Playback -> List Audio.Event
+        tickAudio delta playing =
+            PlaybackPresentation.passengerAudioDuringTick
+                { before = playing
+                , after = TurnPlayback.tick delta playing |> Tuple.first
+                }
+
+        arrivalAudio :
+            TurnPlayback.Frame
+            -> TurnPlayback.Frame
+            -> List Audio.Event
+        arrivalAudio start end =
+            tickAudio 180 (battlefieldPlayback start [ end, end ])
+
+        hiddenFrame : TurnPlayback.Frame
+        hiddenFrame =
+            TurnPlayback.setFrameUnits [ truck ] aboardFrame
+
+        gap : TurnPlayback.Playback
+        gap =
+            battlefieldPlayback aboardFrame
+                [ hiddenFrame, exitFrame, exitFrame ]
     in
     List.concat
         [ transportExpect "shared unloading displays the passenger walking from its truck"
             (TurnPlayback.movingPositions sharedUnloading == [ { unitId = passengerId, position = { x = 1.5, y = 0 } } ] && List.map Unit.mapPosition sharedUnloadFrame.units == [ Just { x = 1, y = 0 }, Just { x = 1, y = 0 } ])
+        , transportExpect "passenger boots sound once on boarding"
+            (arrivalAudio exitFrame aboardFrame == [ Audio.truckLoad ])
+        , transportExpect "landing sounds on arrival"
+            (arrivalAudio aboardFrame exitFrame == [ Audio.truckUnload ])
+        , transportExpect "landing sounds once across normal ticks"
+            (tickAudio 180 dismountAndMove
+                == [ Audio.truckUnload ]
+                && (TurnPlayback.tick 180 dismountAndMove
+                        |> Tuple.first
+                        |> Maybe.map (tickAudio 180)
+                   )
+                == Just []
+            )
+        , transportExpect "a delayed tick sounds a landing it passes once"
+            (tickAudio 360 dismountAndMove
+                == [ Audio.truckUnload ]
+                && (TurnPlayback.tick 360 dismountAndMove
+                        |> Tuple.first
+                        |> Maybe.map .current
+                   )
+                == Just movedFrame
+                && (TurnPlayback.tick 360 dismountAndMove
+                        |> Tuple.first
+                        |> Maybe.map (tickAudio 180)
+                   )
+                == Just []
+            )
+        , transportExpect "a delayed tick sounds a landing before playback ends"
+            (tickAudio 540 dismountAndMove == [ Audio.truckUnload ])
+        , transportExpect "walking and pausing before landing are silent"
+            (List.isEmpty (tickAudio 90 unloadingPlayback)
+                && Maybe.map (tickAudio 0) sharedUnloading
+                == Just []
+            )
+        , transportExpect "a missing passenger cannot trigger a transfer sound"
+            (List.isEmpty (arrivalAudio hiddenFrame aboardFrame)
+                && List.isEmpty (arrivalAudio aboardFrame hiddenFrame)
+            )
+        , transportExpect "skipping a gap in sight cannot imply a landing"
+            (List.isEmpty (tickAudio 360 gap))
         , transportExpect "loading rewind restores passengers to the board" (List.map Unit.carrierId rewound == [ Nothing, Nothing ])
         , transportExpect "load event attaches cargo after movement" (afterLoading == units)
         , transportExpect "riding passengers follow their truck" (riding == units)
@@ -1545,10 +1614,10 @@ spriteFacingChecks id =
                 { range = 1
                 , indirectRange = 0
                 , shape = AmbushShape.Line
-                , damage = 4
                 , readinessCost = 2
                 , digInCost = 64
                 , shotCost = 2
+                , indirectShotCost = 0
                 }
             , cargoCapacity = 0
             , location =
@@ -1718,10 +1787,10 @@ combatPlaybackChecks first second =
                 { range = 1
                 , indirectRange = 0
                 , shape = AmbushShape.Line
-                , damage = 8
                 , readinessCost = 2
                 , digInCost = 64
                 , shotCost = 2
+                , indirectShotCost = 0
                 }
             , cargoCapacity = 0
             , location = Location.OnMap { x = 2, y = 2 }
@@ -4141,10 +4210,10 @@ combatDeathChecks first second =
                         { range = 1
                         , indirectRange = 0
                         , shape = AmbushShape.Line
-                        , damage = 8
                         , readinessCost = 2
                         , digInCost = 64
                         , shotCost = 2
+                        , indirectShotCost = 0
                         }
                     , cargoCapacity = 0
                     , location = Location.OnMap { x = 2, y = 2 }
@@ -4744,10 +4813,10 @@ deathPlaybackChecks id =
                 { range = 1
                 , indirectRange = 0
                 , shape = AmbushShape.Line
-                , damage = 4
                 , readinessCost = 2
                 , digInCost = 64
                 , shotCost = 2
+                , indirectShotCost = 0
                 }
             , cargoCapacity = 0
             , location =
@@ -4930,7 +4999,12 @@ deathPlaybackChecks id =
 
                 encounter : TurnPlayback.Encounter
                 encounter =
-                    TurnPlayback.Sabotage building
+                    TurnPlayback.Sabotage { building = building, saboteur = TurnPlayback.InfantrySaboteur }
+
+                tankPanel : Unit -> Maybe TurnPlayback.Panel
+                tankPanel unit =
+                    show [ Unit.setKind Kind.Tank unit ]
+                        |> Maybe.andThen TurnPlayback.panels
 
                 ready : Float -> Bool
                 ready elapsed =
@@ -4938,7 +5012,19 @@ deathPlaybackChecks id =
                         { encounter = encounter, elapsed = elapsed, mapView = TurnPlayback.CardVisible }
             in
             expect "sabotage retains the observed building" (show [ alive ] |> Maybe.andThen TurnPlayback.activeEncounter |> (==) (Just encounter))
-                ++ expect "sabotage scenes do not depend on a visible infantry occupant" (show [] |> Maybe.andThen TurnPlayback.activeEncounter |> (==) (Just encounter))
+                ++ expect "visible tanks fire before the building explodes"
+                    (Maybe.map (CombatTheater.firingTimes Kind.Tank) (tankPanel spent)
+                        == Just [ 1200, 1290, 1380, 1470 ]
+                        && Maybe.map CombatTheater.impactTimes (tankPanel spent)
+                        == Just [ 2640 ]
+                    )
+                ++ expect "a tank with concealed resources shows one firing vehicle"
+                    (Maybe.map (CombatTheater.firingTimes Kind.Tank) (tankPanel alive) == Just [ 1200 ])
+                ++ expect "sabotage scenes do not depend on a visible infantry occupant"
+                    (show []
+                        |> Maybe.andThen TurnPlayback.activeEncounter
+                        |> (==) (Just (TurnPlayback.Sabotage { building = building, saboteur = TurnPlayback.UnseenSaboteur }))
+                    )
                 ++ expect "sabotage focuses only its projected tile" (show [] |> Maybe.map TurnPlayback.focusPositions |> (==) (Just [ { x = 2, y = 2 } ]))
                 ++ expect "sabotage waits for the dynamite, destruction, and automatic-close delay" (not (ready 3599) && ready 3600)
                 ++ expect "sabotage has one blast while exhaustion has no impact sounds"
@@ -4946,7 +5032,7 @@ deathPlaybackChecks id =
                         == [ 2420 ]
                         && List.isEmpty (CombatTheater.impactTimes { encounter = TurnPlayback.Exhaustion alive, elapsed = 0, mapView = TurnPlayback.CardVisible })
                     )
-                ++ expect "sabotage has no firing cues or unit losses" (show [ alive ] |> Maybe.map (\playback -> List.isEmpty (TurnPlayback.losses playback) && (TurnPlayback.panels playback |> Maybe.map (CombatTheater.firingTimes Kind.Tank) |> (==) (Just []))) |> (==) (Just True))
+                ++ expect "infantry sabotage has no firing cues or unit losses" (show [ alive ] |> Maybe.map (\playback -> List.isEmpty (TurnPlayback.losses playback) && (TurnPlayback.panels playback |> Maybe.map (CombatTheater.firingTimes Kind.Tank) |> (==) (Just []))) |> (==) (Just True))
 
         ( held, heldFrame ) =
             TurnPlayback.tickUntilLoss 60000 animation
@@ -4989,7 +5075,7 @@ deathPlaybackChecks id =
         ++ expect "exhaustion keeps casualty acknowledgment after the theater" (continued |> Maybe.map (.animation >> TurnPlayback.losses >> List.map .cause) |> (==) (Just [ TurnPlayback.SuppliesExhausted ]))
         ++ expect "exhaustion waits for the final skull flicker and the close delay" (not (exhaustionReady 4699 TurnPlayback.CardVisible) && exhaustionReady 4700 TurnPlayback.CardVisible && not (exhaustionReady 6000 TurnPlayback.SeeingMap))
         ++ List.concatMap exhaustionKindChecks [ Kind.Infantry, Kind.Tank, Kind.Truck, Kind.FieldGun ]
-        ++ List.concatMap sabotageChecks [ BuildingKind.Supply, BuildingKind.Fuel, BuildingKind.Fortress ]
+        ++ List.concatMap sabotageChecks [ BuildingKind.City, BuildingKind.Supply, BuildingKind.Fuel, BuildingKind.Fortress ]
 
 
 deathFocusChecks : UnitId -> UnitId -> List String
@@ -5010,10 +5096,10 @@ deathFocusChecks first second =
                 { range = 1
                 , indirectRange = 0
                 , shape = AmbushShape.Line
-                , damage = 4
                 , readinessCost = 2
                 , digInCost = 64
                 , shotCost = 2
+                , indirectShotCost = 0
                 }
             , cargoCapacity = 0
             , location = Location.OnMap { x = 2, y = 2 }
@@ -5350,10 +5436,10 @@ lossDetailsChecks first second =
                 { range = 1
                 , indirectRange = 0
                 , shape = AmbushShape.Line
-                , damage = 4
                 , readinessCost = 2
                 , digInCost = 64
                 , shotCost = 2
+                , indirectShotCost = 0
                 }
             , location = Location.OnMap { x = 0, y = 0 }
             }
@@ -5468,10 +5554,10 @@ carrierLossEventChecks first second =
                         { range = 0
                         , indirectRange = 0
                         , shape = AmbushShape.Line
-                        , damage = 0
                         , readinessCost = 0
                         , digInCost = 64
                         , shotCost = 0
+                        , indirectShotCost = 0
                         }
                     , cargoCapacity = 2
                     , location = Location.OnMap { x = 2, y = 2 }

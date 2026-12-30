@@ -127,6 +127,8 @@ impl PlayerObservation {
     }
 }
 
+const CITY_SIGHT_RANGE: i32 = 1;
+
 /// Sight is a circular radius measured between tile centers.
 pub fn sight_range(kind: UnitKind) -> i32 {
     match kind {
@@ -152,7 +154,15 @@ pub(crate) fn terrain_sight(
     origin: Coordinate,
     kind: UnitKind,
 ) -> impl Iterator<Item = Coordinate> + '_ {
-    let range = sight_range(kind) + sight_bonus(map, origin);
+    sight_from(map, origin, sight_range(kind))
+}
+
+fn sight_from(
+    map: &Map,
+    origin: Coordinate,
+    base_range: i32,
+) -> impl Iterator<Item = Coordinate> + '_ {
+    let range = base_range + sight_bonus(map, origin);
     let min_x = (origin.x() - range).max(0);
     let max_x = (origin.x() + range).min(map.width() - 1);
     let min_y = (origin.y() - range).max(0);
@@ -190,10 +200,10 @@ pub fn visible_tiles(scenario: &Scenario, player_number: PlayerNumber) -> BTreeS
         .filter(|building| building.owner == Some(player_number) && !building.is_destroyed())
     {
         match building.kind {
-            BuildingKind::City => visible.extend(terrain_sight(
+            BuildingKind::City => visible.extend(sight_from(
                 &scenario.map,
                 building.position,
-                UnitKind::Infantry,
+                CITY_SIGHT_RANGE,
             )),
             BuildingKind::Factory | BuildingKind::Refinery => {
                 visible.insert(building.position);
@@ -708,23 +718,39 @@ mod tests {
     }
 
     #[test]
-    fn surviving_cities_share_infantry_sight_with_their_owner() -> TestResult<()> {
+    fn city_spots_approaching_infantry_only_when_adjacent() -> TestResult<()> {
+        let owner = PlayerNumber::Player2;
+        let mut board = scenario(UnitKind::Infantry, "...")?;
+        board.buildings = vec![Building::new(
+            BuildingKind::City,
+            Coordinate::new(2, 0),
+            Some(owner),
+        )];
+        let observed =
+            |board: &Scenario| observed_scenario(board, owner, &visible_tiles(board, owner));
+        assert!(observed(&board).units.is_empty());
+        board
+            .units
+            .first_mut()
+            .fixture()?
+            .move_to(Coordinate::new(1, 0));
+        assert_eq!(observed(&board).units.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn surviving_hill_city_sees_two_tiles_for_its_owner() -> TestResult<()> {
         let player = PlayerNumber::Player1;
         let position = Coordinate::new(2, 2);
-        let mut board = scenario(
-            UnitKind::Infantry,
-            ".......\n..^....\n..%#...\n.......\n.......",
-        )?;
-        board.units.first_mut().fixture()?.move_to(position);
-        let infantry_sight = visible_tiles(&board, player);
-        assert!(infantry_sight.contains(&Coordinate::new(6, 2)));
-        assert!(!infantry_sight.contains(&Coordinate::new(2, 0)));
-
+        let mut board = scenario(UnitKind::Infantry, "......\n..^...\n..%#..")?;
         board.units.clear();
         let mut city = Building::new(BuildingKind::City, position, Some(player));
         city.take_structural_hit();
         board.buildings = vec![city];
-        assert_eq!(visible_tiles(&board, player), infantry_sight);
+        let sight = visible_tiles(&board, player);
+        assert!(sight.contains(&Coordinate::new(4, 2)));
+        assert!(!sight.contains(&Coordinate::new(5, 2)));
+        assert!(!sight.contains(&Coordinate::new(2, 0)));
         assert!(visible_tiles(&board, player.opponent()).is_empty());
         Ok(())
     }
@@ -760,7 +786,7 @@ mod tests {
             .into_iter()
             .find(|unit| unit.player_number() == player.opponent())
             .fixture()?;
-        enemy.move_to(Coordinate::new(8, 0));
+        enemy.move_to(Coordinate::new(6, 0));
         board.units.push(enemy);
 
         let mut observation = PlayerObservation::new(&board, player);

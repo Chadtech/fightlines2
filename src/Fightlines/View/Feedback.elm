@@ -100,14 +100,7 @@ dialog layout draft =
                 ]
             ]
         , status draft
-        , H.div
-            [ A.css
-                [ S.row
-                , S.flexWrap
-                , S.g2
-                , S.shrink0
-                ]
-            ]
+        , Dialog.footer
             [ submit
                 |> Button.toHtml
             , Button.secondary "close" CloseClicked

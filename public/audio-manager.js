@@ -35,6 +35,8 @@ function createAudioManager(reportError = () => {}, assets = createAssetLoader()
       "audio/combat/impact-05.ogg",
     ],
     movementCollision: ["audio/movement/collision-thud-v1.ogg"],
+    truckLoad: ["audio/movement/truck-in-v1.ogg"],
+    truckUnload: ["audio/movement/truck-out-v1.ogg"],
   });
   const movementFiles = Object.freeze({
     truck: "audio/movement/truck-volvo-6s.ogg",
@@ -492,9 +494,10 @@ function createAudioManager(reportError = () => {}, assets = createAssetLoader()
     if (!context || document.hidden || muted) return;
     const combat = event.play === "tankFire" || event.play === "fieldGunFire" ||
       event.play === "combatImpact" || event.play === "combatSpotlight";
-    const collision = event.play === "movementCollision";
-    const group = combat || collision ? "combat" : "ui";
-    const channel = collision ? "movement" : combat ? "combat" : "interface";
+    const movement = event.play === "movementCollision" ||
+      event.play === "truckLoad" || event.play === "truckUnload";
+    const group = combat || movement ? "combat" : "ui";
+    const channel = movement ? "movement" : combat ? "combat" : "interface";
     const files = sounds[event.play];
     const variant = nextVariants.get(event.play) ?? 0;
     const file = files[variant % files.length];

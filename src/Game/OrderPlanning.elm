@@ -199,7 +199,7 @@ the battlefield orders until the server places the truck.
 type alias DeploymentPickup =
     { unit : Unit
     , deployment : Plan.Deployment
-    , stock : Supply.Stock
+    , target : LoadingTarget
     , ground : Maybe Supply.GroundCrate
     , choices : List CargoChoice
     , orders : List PlannedOrder
@@ -983,9 +983,9 @@ confirmCargoPickup drumCapacity model =
                 ground =
                     selectedGroundFreight pickup.choices pickup.ground
 
-                drums : Maybe PlannedOrder.RefineryLoad
-                drums =
-                    selectedDrums drumCapacity pickup.stock pickup.choices
+                route : List Coordinate
+                route =
+                    Plan.path deployment
 
                 deployment : Plan.Deployment
                 deployment =
@@ -993,7 +993,15 @@ confirmCargoPickup drumCapacity model =
 
                 order : Plan.DeploymentOrder
                 order =
-                    Plan.pickupOrder (Plan.path deployment) drums ground
+                    case selectedBuildingLoad drumCapacity pickup.target pickup.choices of
+                        Just (PlannedOrder.LoadingCrates count) ->
+                            Plan.LoadDepot route count ground
+
+                        Just (PlannedOrder.LoadingRefineryFuel load) ->
+                            Plan.LoadDrums route load ground
+
+                        _ ->
+                            Plan.routeWithGroundPickup route ground
             in
             saveUnitDeployment
                 { deployment | order = order }
@@ -2753,27 +2761,57 @@ deploymentPickup freight buildings unit deployment drafts =
         destination =
             Plan.finalPosition deployment
 
+        unloads : List PlannedOrder.CrateUnload
+        unloads =
+            ListUtil.find (\order -> order.unitId == unit.id) drafts
+                |> Maybe.map PlannedOrder.crateUnloads
+                |> Maybe.withDefault []
+
+        handledExit : Bool
+        handledExit =
+            (destination == deployment.destination)
+                && (deployment.exitCrate /= Nothing)
+
         ground : Maybe Supply.GroundCrate
         ground =
-            if (destination == deployment.destination) && (deployment.exitCrate /= Nothing) then
+            if handledExit || not (List.isEmpty unloads) then
                 Nothing
 
             else
                 groundFreightAt freight destination
-    in
-    case ( unit.kind, loadingTargetAt buildings unit destination ) of
-        ( Kind.Truck, Just (RefineryLoading stock) ) ->
+
+        offer : LoadingTarget -> Model
+        offer target =
             ChoosingDeploymentCargo
                 { unit = unit
                 , deployment = deployment
-                , stock = stock
+                , target = target
                 , ground = ground
                 , choices = []
                 , orders = drafts
                 }
 
-        _ ->
+        save : () -> Model
+        save _ =
             saveUnitDeployment deployment drafts
+    in
+    case ( unit.kind, loadingTargetAt buildings unit destination ) of
+        ( Kind.Truck, Just ((RefineryLoading _) as target) ) ->
+            if List.isEmpty unloads then
+                offer target
+
+            else
+                save ()
+
+        ( Kind.Truck, Just ((DepotLoading depot) as target) ) ->
+            if canLoadAtDepot depot unloads unit then
+                offer target
+
+            else
+                save ()
+
+        _ ->
+            save ()
 
 
 groundFreightAt :
@@ -2782,6 +2820,35 @@ groundFreightAt :
     -> Maybe Supply.GroundCrate
 groundFreightAt freight position =
     ListUtil.find (\crate -> crate.position == position) freight
+
+
+{-| Only fuel drum drops can share a turn with supply depot loading.
+-}
+canLoadAtDepot :
+    LoadingSource
+    -> List PlannedOrder.CrateUnload
+    -> Unit
+    -> Bool
+canLoadAtDepot depot unloads truck =
+    let
+        stock : List Supply.CargoStock
+        stock =
+            truck.resources
+                |> Maybe.map .supplyCargo
+                |> Maybe.withDefault []
+
+        unloadsFuel : PlannedOrder.CrateUnload -> Bool
+        unloadsFuel unload =
+            stock
+                |> List.drop unload.cargoIndex
+                |> List.head
+                |> Maybe.map .kind
+                |> (==) (Just ResourceKind.Fuel)
+    in
+    List.isEmpty unloads
+        || ((depot.kind == ResourceKind.Supply)
+                && List.all unloadsFuel unloads
+           )
 
 
 loadingTargetAt :
@@ -2823,21 +2890,6 @@ offerCrateLoading units supplyCrates depots order drafts =
         hasCargoRoom : Bool
         hasCargoRoom =
             Maybe.map hasFreeBerth truck == Just True
-
-        stock : List Supply.CargoStock
-        stock =
-            truck
-                |> Maybe.andThen .resources
-                |> Maybe.map .supplyCargo
-                |> Maybe.withDefault []
-
-        unloadsFuel : PlannedOrder.CrateUnload -> Bool
-        unloadsFuel unload =
-            stock
-                |> List.drop unload.cargoIndex
-                |> List.head
-                |> Maybe.map .kind
-                |> (==) (Just ResourceKind.Fuel)
 
         destinationSource : Maybe LoadingTarget
         destinationSource =
@@ -2884,8 +2936,8 @@ offerCrateLoading units supplyCrates depots order drafts =
                         let
                             fuelForSupplies : Bool
                             fuelForSupplies =
-                                (depot.kind == ResourceKind.Supply)
-                                    && List.all unloadsFuel exits
+                                Maybe.map (canLoadAtDepot depot exits) truck
+                                    == Just True
                         in
                         if fuelForSupplies then
                             offer (AtBuilding target Nothing)
@@ -2977,22 +3029,27 @@ finishUnloading units supplyCrates depots truck otherOrders selected =
                 }
 
         Just pending ->
-            -- Keep exits in the shared order list for reservations and
-            -- infantry follow-ups. Freight drops preclude refinery pickup.
-            if not (List.isEmpty (PlannedOrder.crateUnloads order)) then
-                saveUnitDeployment pending.deployment (order :: otherOrders)
+            let
+                -- Keep exits for reservations, cargo room, and infantry orders.
+                hasUnloads : Bool
+                hasUnloads =
+                    not (List.isEmpty (PlannedOrder.unloads order))
+                        || not (List.isEmpty (PlannedOrder.crateUnloads order))
 
-            else
-                let
-                    retained : List PlannedOrder
-                    retained =
-                        if List.isEmpty (PlannedOrder.unloads order) then
-                            otherOrders
+                retained : List PlannedOrder
+                retained =
+                    if hasUnloads then
+                        order :: otherOrders
 
-                        else
-                            order :: otherOrders
-                in
-                deploymentPickup supplyCrates depots pending.unit pending.deployment retained
+                    else
+                        otherOrders
+            in
+            deploymentPickup
+                supplyCrates
+                depots
+                pending.unit
+                pending.deployment
+                retained
 
 
 skipUnloading : Map -> List Unit -> List Supply.GroundCrate -> List Building -> Model -> InvariantCheck InvariantViolation Model

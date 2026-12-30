@@ -93,7 +93,7 @@ fn threatened(scenario: &Scenario, passenger: &Unit, position: Coordinate) -> bo
         })
 }
 
-fn safe_route_tiles(
+pub(super) fn safe_route_tiles(
     scenario: &Scenario,
     truck: &Unit,
     orders: &[UnitOrderInput],
@@ -494,7 +494,7 @@ pub(super) fn deployment(
 mod tests {
     use super::*;
     use crate::{
-        ai::easy,
+        ai::advancing_orders,
         map_definition::MapDefinition,
         player_number::PlayerNumber,
         scenario::Direction,
@@ -505,12 +505,12 @@ mod tests {
 
     fn fixture(kind: UnitKind, player: PlayerNumber) -> TestResult<Scenario> {
         let mut definition = MapDefinition::parse(r#"{
-            "width": 40, "height": 7, "theme": "GreenForest", "features": [],
-            "depots": [{"position": {"x": 32, "y": 3}, "kind": "Supply"}],
+            "width": 34, "height": 7, "theme": "GreenForest", "features": [],
+            "depots": [{"position": {"x": 22, "y": 3}, "kind": "Supply"}],
             "units": [
                 {"id": 1, "position": {"x": 2, "y": 3}, "playerNumber": "Player1", "kind": "Infantry", "direction": "East"},
                 {"id": 2, "position": {"x": 1, "y": 3}, "playerNumber": "Player1", "kind": "Truck"},
-                {"id": 3, "position": {"x": 39, "y": 6}, "playerNumber": "Player2", "kind": "Infantry", "direction": "West"}
+                {"id": 3, "position": {"x": 33, "y": 6}, "playerNumber": "Player2", "kind": "Infantry", "direction": "West"}
             ]
         }"#).fixture()?;
         definition.units.first_mut().fixture()?.kind = kind;
@@ -518,11 +518,11 @@ mod tests {
             for unit in &mut definition.units {
                 unit.player_number = unit.player_number.opponent();
                 unit.position =
-                    Coordinate::new(39 - unit.position.x() as u16, unit.position.y() as u16);
+                    Coordinate::new(33 - unit.position.x() as u16, unit.position.y() as u16);
             }
             for depot in &mut definition.buildings {
                 depot.position =
-                    Coordinate::new(39 - depot.position.x() as u16, depot.position.y() as u16);
+                    Coordinate::new(33 - depot.position.x() as u16, depot.position.y() as u16);
             }
         }
         definition.scenario().fixture()
@@ -558,9 +558,9 @@ mod tests {
             .set_supplies_for_test(90);
         let extra = MapDefinition::parse(
             r#"{
-            "width": 40, "height": 7, "theme": "GreenForest", "features": [], "depots": [],
+            "width": 34, "height": 7, "theme": "GreenForest", "features": [], "depots": [],
             "units": [
-                {"id": 4, "position": {"x": 39, "y": 3}, "playerNumber": "Player2", "kind": "Truck"},
+                {"id": 4, "position": {"x": 33, "y": 3}, "playerNumber": "Player2", "kind": "Truck"},
                 {"id": 5, "position": {"x": 0, "y": 0}, "playerNumber": "Player1", "kind": "Infantry", "direction": "East"}
             ]
         }"#,
@@ -592,8 +592,7 @@ mod tests {
                 let mut boarded = false;
                 let mut deployed = false;
                 for _ in 0..12 {
-                    let orders = easy::plan(&scenario, player, turns.number, turns.collision_seed)
-                        .fixture()?;
+                    let orders = advancing_orders(&scenario, player).fixture()?;
                     resolve(&mut scenario, &mut turns, player, orders)?;
                     let passenger = scenario
                         .units
@@ -604,7 +603,7 @@ mod tests {
                     if boarded && let Some(position) = passenger.board_position() {
                         let progress = match player {
                             PlayerNumber::Player1 => position.x(),
-                            PlayerNumber::Player2 => 39 - position.x(),
+                            PlayerNumber::Player2 => 33 - position.x(),
                         };
                         assert!(progress > 12, "{kind:?} unloaded too early at {position:?}");
                         deployed = true;
@@ -628,13 +627,7 @@ mod tests {
             .supply_cargo
             .push(CargoStock::new(ResourceKind::Fuel, 1024));
         let mut turns = Turns::default();
-        let orders = easy::plan(
-            &scenario,
-            PlayerNumber::Player1,
-            turns.number,
-            turns.collision_seed,
-        )
-        .fixture()?;
+        let orders = advancing_orders(&scenario, PlayerNumber::Player1).fixture()?;
         resolve(&mut scenario, &mut turns, PlayerNumber::Player1, orders)?;
         let passenger = scenario
             .units
@@ -668,13 +661,7 @@ mod tests {
             .fixture()?
             .board(carrier);
         let mut turns = Turns::default();
-        let orders = easy::plan(
-            &scenario,
-            PlayerNumber::Player1,
-            turns.number,
-            turns.collision_seed,
-        )
-        .fixture()?;
+        let orders = advancing_orders(&scenario, PlayerNumber::Player1).fixture()?;
         resolve(&mut scenario, &mut turns, PlayerNumber::Player1, orders)?;
         assert!(
             scenario
@@ -700,8 +687,7 @@ mod tests {
             passenger.board(truck.unit_id());
             enemy.move_to(Coordinate::new(2, 3));
             let mut turns = Turns::default();
-            let orders =
-                easy::plan(&scenario, player, turns.number, turns.collision_seed).fixture()?;
+            let orders = advancing_orders(&scenario, player).fixture()?;
             let order = orders
                 .iter()
                 .find(|order| order.unit_id == passenger_id)
@@ -741,13 +727,7 @@ mod tests {
             .fixture()?
             .move_to(Coordinate::new(28, 3));
         let mut turns = Turns::default();
-        let orders = easy::plan(
-            &scenario,
-            PlayerNumber::Player1,
-            turns.number,
-            turns.collision_seed,
-        )
-        .fixture()?;
+        let orders = advancing_orders(&scenario, PlayerNumber::Player1).fixture()?;
         assert!(
             orders
                 .iter()
@@ -766,13 +746,7 @@ mod tests {
                 .board_position()
                 .is_some()
         );
-        let mut orders = easy::plan(
-            &scenario,
-            PlayerNumber::Player1,
-            turns.number,
-            turns.collision_seed,
-        )
-        .fixture()?;
+        let mut orders = advancing_orders(&scenario, PlayerNumber::Player1).fixture()?;
         let gun = scenario
             .units
             .iter()
@@ -806,21 +780,15 @@ mod tests {
             .move_to(Coordinate::new(3, 2));
         // Author a second identity through the map definition, retaining normal resources.
         let extra = MapDefinition::parse(r#"{
-            "width": 40, "height": 7, "theme": "GreenForest", "features": [], "depots": [],
+            "width": 34, "height": 7, "theme": "GreenForest", "features": [], "depots": [],
             "units": [
                 {"id": 4, "position": {"x": 3, "y": 4}, "playerNumber": "Player1", "kind": "FieldGun", "direction": "East"},
-                {"id": 5, "position": {"x": 39, "y": 6}, "playerNumber": "Player2", "kind": "Infantry", "direction": "West"}
+                {"id": 5, "position": {"x": 33, "y": 6}, "playerNumber": "Player2", "kind": "Infantry", "direction": "West"}
             ]
         }"#).fixture()?.scenario().fixture()?;
         scenario.units.push(extra.units.first().fixture()?.clone());
         let mut turns = Turns::default();
-        let orders = easy::plan(
-            &scenario,
-            PlayerNumber::Player1,
-            turns.number,
-            turns.collision_seed,
-        )
-        .fixture()?;
+        let orders = advancing_orders(&scenario, PlayerNumber::Player1).fixture()?;
         let submitted = serde_json::to_string(&orders).fixture()?;
         resolve(&mut scenario, &mut turns, PlayerNumber::Player1, orders)?;
         let truck = scenario
@@ -830,13 +798,7 @@ mod tests {
             .fixture()?;
         assert_eq!(scenario.passenger_count(truck.unit_id()), 2, "{submitted}");
         for _ in 0..8 {
-            let orders = easy::plan(
-                &scenario,
-                PlayerNumber::Player1,
-                turns.number,
-                turns.collision_seed,
-            )
-            .fixture()?;
+            let orders = advancing_orders(&scenario, PlayerNumber::Player1).fixture()?;
             resolve(&mut scenario, &mut turns, PlayerNumber::Player1, orders)?;
             let first = scenario
                 .units
@@ -895,7 +857,7 @@ mod tests {
             .supply_cargo
             .push(CargoStock::new(ResourceKind::Fuel, 272));
         let mut board = scenario.clone();
-        let orders = easy::plan(&board, PlayerNumber::Player1, 1, 0).fixture()?;
+        let orders = advancing_orders(&board, PlayerNumber::Player1).fixture()?;
         let carrier_order = orders.iter().find(|order| order.unit_id == "3").fixture()?;
         let gun_exit = carrier_order
             .unloads
@@ -940,10 +902,10 @@ mod tests {
             .fixture()?
             .board(carrier);
         let extra = MapDefinition::parse(r#"{
-            "width": 40, "height": 7, "theme": "GreenForest", "features": [], "depots": [],
+            "width": 34, "height": 7, "theme": "GreenForest", "features": [], "depots": [],
             "units": [
                 {"id": 4, "position": {"x": 20, "y": 1}, "playerNumber": "Player1", "kind": "Truck"},
-                {"id": 5, "position": {"x": 39, "y": 6}, "playerNumber": "Player2", "kind": "Infantry", "direction": "West"}
+                {"id": 5, "position": {"x": 33, "y": 6}, "playerNumber": "Player2", "kind": "Infantry", "direction": "West"}
             ]
         }"#).fixture()?.scenario().fixture()?;
         let mut donor = extra.units.first().fixture()?.clone();
@@ -952,7 +914,7 @@ mod tests {
             .push(CargoStock::new(ResourceKind::Supply, 256));
         scenario.units.push(donor);
         let mut board = scenario.clone();
-        let orders = easy::plan(&board, PlayerNumber::Player1, 1, 0).fixture()?;
+        let orders = advancing_orders(&board, PlayerNumber::Player1).fixture()?;
         assert!(
             !orders
                 .iter()

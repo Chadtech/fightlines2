@@ -101,7 +101,7 @@ selection player context planning =
 
         OrderPlanning.ChoosingDeploymentCargo pickup ->
             let
-                -- Passengers can meet a new truck at the refinery.
+                -- Passengers can meet a new truck at the pickup square.
                 truck : Unit
                 truck =
                     Unit.setOnMap
@@ -124,9 +124,7 @@ selection player context planning =
                     , selected = pickup.choices
                     }
             in
-            freightSelection context.supplyRules
-                draft
-                (CargoPicker.Refinery pickup.stock)
+            buildingSelection player context pickup.orders draft pickup.target
                 |> includeGroundFreight pickup.ground
                 |> Just
 

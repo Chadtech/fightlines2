@@ -80,12 +80,7 @@ impl AcceptedUnitOrder {
     }
 
     fn crate_unloads(&self) -> &[CrateUnload] {
-        match self.order.supply() {
-            Some(SupplyOrder::UnloadCrates(unloads))
-            | Some(SupplyOrder::UnloadAndLoadFactory { unloads, .. })
-            | Some(SupplyOrder::UnloadFuelAndLoadSupplies { unloads, .. }) => unloads,
-            _ => &[],
-        }
+        self.order.crate_unloads()
     }
 
     fn load_crates(&self) -> i32 {

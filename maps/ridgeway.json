@@ -1,9 +1,9 @@
 {
-  "releaseStatus": "Released",
-  "matchMaking": true,
-  "description": "a single s-shaped valley winds between desert peaks, linking the northeast and southwest. a road runs the length of the valley, with neutral supply depots at the two bends.",
-  "width": 15,
-  "height": 13,
+  "description": "a winding road links the towns at either end of a desert valley. two refineries flank each factory, and neutral supply depots sit at the bends. move trucks along the exposed road while infantry climb the ridges to spot targets for field guns.",
+  "releaseStatus": "Draft",
+  "matchMaking": false,
+  "width": 19,
+  "height": 15,
   "theme": "Desert",
   "features": [
     {
@@ -53,18 +53,60 @@
         "x": 6,
         "y": 0
       },
-      "terrain": "Hills"
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 7,
+        "y": 0
+      },
+      "terrain": "Mountains"
     },
     {
       "position": {
         "x": 8,
         "y": 0
       },
-      "terrain": "Forest"
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 9,
+        "y": 0
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 10,
+        "y": 0
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 11,
+        "y": 0
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 12,
+        "y": 0
+      },
+      "terrain": "Hills"
     },
     {
       "position": {
         "x": 13,
+        "y": 0
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 17,
         "y": 0
       },
       "terrain": "Forest"
@@ -102,63 +144,56 @@
         "x": 4,
         "y": 1
       },
-      "terrain": "RoadSouthEast"
+      "terrain": "Mountains"
     },
     {
       "position": {
         "x": 5,
         "y": 1
       },
-      "terrain": "RoadEastWest"
+      "terrain": "Mountains"
     },
     {
       "position": {
         "x": 6,
         "y": 1
       },
-      "terrain": "RoadEastWest"
+      "terrain": "Mountains"
     },
     {
       "position": {
         "x": 7,
         "y": 1
       },
-      "terrain": "RoadEastWest"
+      "terrain": "Mountains"
     },
     {
       "position": {
         "x": 8,
         "y": 1
       },
-      "terrain": "RoadEastWest"
+      "terrain": "Mountains"
     },
     {
       "position": {
         "x": 9,
         "y": 1
       },
-      "terrain": "RoadEastWest"
+      "terrain": "Forest"
     },
     {
       "position": {
         "x": 10,
         "y": 1
       },
-      "terrain": "RoadEastWest"
-    },
-    {
-      "position": {
-        "x": 11,
-        "y": 1
-      },
-      "terrain": "RoadEastWest"
+      "terrain": "Hills"
     },
     {
       "position": {
         "x": 12,
         "y": 1
       },
-      "terrain": "RoadSouthWest"
+      "terrain": "Hills"
     },
     {
       "position": {
@@ -179,49 +214,77 @@
         "x": 2,
         "y": 2
       },
-      "terrain": "RoadSouthEast"
+      "terrain": "Mountains"
     },
     {
       "position": {
         "x": 3,
         "y": 2
       },
-      "terrain": "RoadEastWest"
+      "terrain": "Mountains"
     },
     {
       "position": {
         "x": 4,
         "y": 2
       },
-      "terrain": "RoadNorthWest"
+      "terrain": "RoadSouthEast"
     },
     {
       "position": {
         "x": 5,
         "y": 2
       },
-      "terrain": "Hills"
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 6,
+        "y": 2
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 7,
+        "y": 2
+      },
+      "terrain": "RoadEastWest"
     },
     {
       "position": {
         "x": 8,
         "y": 2
       },
-      "terrain": "Forest"
+      "terrain": "RoadEastWest"
     },
     {
       "position": {
         "x": 9,
         "y": 2
       },
-      "terrain": "Hills"
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 10,
+        "y": 2
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 11,
+        "y": 2
+      },
+      "terrain": "RoadEastWest"
     },
     {
       "position": {
         "x": 12,
         "y": 2
       },
-      "terrain": "RoadNorthEast"
+      "terrain": "RoadEastWest"
     },
     {
       "position": {
@@ -239,6 +302,27 @@
     },
     {
       "position": {
+        "x": 15,
+        "y": 2
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 16,
+        "y": 2
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 18,
+        "y": 2
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
         "x": 0,
         "y": 3
       },
@@ -249,66 +333,59 @@
         "x": 1,
         "y": 3
       },
-      "terrain": "Hills"
+      "terrain": "Mountains"
     },
     {
       "position": {
         "x": 2,
+        "y": 3
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 4,
         "y": 3
       },
       "terrain": "RoadNorthSouth"
     },
     {
       "position": {
-        "x": 5,
-        "y": 3
-      },
-      "terrain": "Mountains"
-    },
-    {
-      "position": {
-        "x": 6,
-        "y": 3
-      },
-      "terrain": "Mountains"
-    },
-    {
-      "position": {
         "x": 7,
         "y": 3
       },
-      "terrain": "Mountains"
-    },
-    {
-      "position": {
-        "x": 8,
-        "y": 3
-      },
-      "terrain": "Mountains"
+      "terrain": "Hills"
     },
     {
       "position": {
         "x": 9,
         "y": 3
       },
-      "terrain": "Mountains"
+      "terrain": "Hills"
     },
     {
       "position": {
-        "x": 10,
+        "x": 12,
         "y": 3
       },
-      "terrain": "Mountains"
+      "terrain": "Hills"
     },
     {
       "position": {
-        "x": 13,
+        "x": 15,
         "y": 3
       },
       "terrain": "Forest"
     },
     {
       "position": {
+        "x": 17,
+        "y": 3
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
         "x": 0,
         "y": 4
       },
@@ -317,58 +394,51 @@
     {
       "position": {
         "x": 1,
+        "y": 4
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 2,
         "y": 4
       },
       "terrain": "Forest"
     },
     {
       "position": {
-        "x": 2,
-        "y": 4
-      },
-      "terrain": "RoadNorthEast"
-    },
-    {
-      "position": {
         "x": 3,
         "y": 4
       },
-      "terrain": "RoadSouthWest"
+      "terrain": "RoadSouthEast"
     },
     {
       "position": {
         "x": 4,
         "y": 4
       },
-      "terrain": "Hills"
+      "terrain": "RoadNorthWest"
     },
     {
       "position": {
         "x": 5,
         "y": 4
       },
-      "terrain": "Mountains"
-    },
-    {
-      "position": {
-        "x": 6,
-        "y": 4
-      },
-      "terrain": "Mountains"
+      "terrain": "Hills"
     },
     {
       "position": {
         "x": 7,
         "y": 4
       },
-      "terrain": "Mountains"
+      "terrain": "Hills"
     },
     {
       "position": {
         "x": 8,
         "y": 4
       },
-      "terrain": "Mountains"
+      "terrain": "Hills"
     },
     {
       "position": {
@@ -403,14 +473,21 @@
         "x": 13,
         "y": 4
       },
-      "terrain": "Mountains"
+      "terrain": "Hills"
     },
     {
       "position": {
         "x": 14,
         "y": 4
       },
-      "terrain": "Mountains"
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 18,
+        "y": 4
+      },
+      "terrain": "Hills"
     },
     {
       "position": {
@@ -424,35 +501,28 @@
         "x": 1,
         "y": 5
       },
-      "terrain": "Mountains"
+      "terrain": "Hills"
     },
     {
       "position": {
         "x": 3,
         "y": 5
       },
-      "terrain": "RoadNorthEast"
-    },
-    {
-      "position": {
-        "x": 4,
-        "y": 5
-      },
-      "terrain": "RoadEastWest"
+      "terrain": "RoadNorthSouth"
     },
     {
       "position": {
         "x": 5,
         "y": 5
       },
-      "terrain": "RoadSouthWest"
+      "terrain": "Hills"
     },
     {
       "position": {
         "x": 7,
         "y": 5
       },
-      "terrain": "Hills"
+      "terrain": "Mountains"
     },
     {
       "position": {
@@ -499,6 +569,34 @@
     {
       "position": {
         "x": 14,
+        "y": 5
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 15,
+        "y": 5
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 16,
+        "y": 5
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 17,
+        "y": 5
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 18,
         "y": 5
       },
       "terrain": "Mountains"
@@ -522,14 +620,14 @@
         "x": 2,
         "y": 6
       },
-      "terrain": "Mountains"
+      "terrain": "Hills"
     },
     {
       "position": {
         "x": 3,
         "y": 6
       },
-      "terrain": "Mountains"
+      "terrain": "RoadNorthSouth"
     },
     {
       "position": {
@@ -540,38 +638,10 @@
     },
     {
       "position": {
-        "x": 5,
-        "y": 6
-      },
-      "terrain": "RoadNorthEast"
-    },
-    {
-      "position": {
-        "x": 6,
-        "y": 6
-      },
-      "terrain": "RoadEastWest"
-    },
-    {
-      "position": {
         "x": 7,
         "y": 6
       },
-      "terrain": "RoadEastWest"
-    },
-    {
-      "position": {
-        "x": 8,
-        "y": 6
-      },
-      "terrain": "RoadEastWest"
-    },
-    {
-      "position": {
-        "x": 9,
-        "y": 6
-      },
-      "terrain": "RoadSouthWest"
+      "terrain": "Hills"
     },
     {
       "position": {
@@ -582,28 +652,42 @@
     },
     {
       "position": {
-        "x": 11,
-        "y": 6
-      },
-      "terrain": "Mountains"
-    },
-    {
-      "position": {
         "x": 12,
         "y": 6
       },
-      "terrain": "Mountains"
-    },
-    {
-      "position": {
-        "x": 13,
-        "y": 6
-      },
-      "terrain": "Mountains"
+      "terrain": "Hills"
     },
     {
       "position": {
         "x": 14,
+        "y": 6
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 15,
+        "y": 6
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 16,
+        "y": 6
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 17,
+        "y": 6
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 18,
         "y": 6
       },
       "terrain": "Mountains"
@@ -627,49 +711,56 @@
         "x": 2,
         "y": 7
       },
-      "terrain": "Mountains"
+      "terrain": "Hills"
     },
     {
       "position": {
         "x": 3,
         "y": 7
       },
-      "terrain": "Mountains"
+      "terrain": "RoadNorthEast"
     },
     {
       "position": {
         "x": 4,
         "y": 7
       },
-      "terrain": "Mountains"
+      "terrain": "RoadEastWest"
     },
     {
       "position": {
         "x": 5,
         "y": 7
       },
-      "terrain": "Mountains"
+      "terrain": "RoadEastWest"
     },
     {
       "position": {
         "x": 6,
         "y": 7
       },
-      "terrain": "Mountains"
+      "terrain": "RoadEastWest"
     },
     {
       "position": {
         "x": 7,
         "y": 7
       },
-      "terrain": "Hills"
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 8,
+        "y": 7
+      },
+      "terrain": "RoadEastWest"
     },
     {
       "position": {
         "x": 9,
         "y": 7
       },
-      "terrain": "RoadNorthEast"
+      "terrain": "RoadEastWest"
     },
     {
       "position": {
@@ -683,18 +774,53 @@
         "x": 11,
         "y": 7
       },
-      "terrain": "RoadSouthWest"
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 12,
+        "y": 7
+      },
+      "terrain": "RoadEastWest"
     },
     {
       "position": {
         "x": 13,
         "y": 7
       },
-      "terrain": "Mountains"
+      "terrain": "RoadEastWest"
     },
     {
       "position": {
         "x": 14,
+        "y": 7
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 15,
+        "y": 7
+      },
+      "terrain": "RoadSouthWest"
+    },
+    {
+      "position": {
+        "x": 16,
+        "y": 7
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 17,
+        "y": 7
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 18,
         "y": 7
       },
       "terrain": "Mountains"
@@ -736,42 +862,14 @@
     },
     {
       "position": {
-        "x": 5,
-        "y": 8
-      },
-      "terrain": "Mountains"
-    },
-    {
-      "position": {
         "x": 6,
         "y": 8
       },
-      "terrain": "Mountains"
-    },
-    {
-      "position": {
-        "x": 7,
-        "y": 8
-      },
-      "terrain": "Mountains"
+      "terrain": "Hills"
     },
     {
       "position": {
         "x": 8,
-        "y": 8
-      },
-      "terrain": "Mountains"
-    },
-    {
-      "position": {
-        "x": 9,
-        "y": 8
-      },
-      "terrain": "Mountains"
-    },
-    {
-      "position": {
-        "x": 10,
         "y": 8
       },
       "terrain": "Hills"
@@ -781,26 +879,47 @@
         "x": 11,
         "y": 8
       },
-      "terrain": "RoadNorthEast"
-    },
-    {
-      "position": {
-        "x": 12,
-        "y": 8
-      },
-      "terrain": "RoadSouthWest"
-    },
-    {
-      "position": {
-        "x": 13,
-        "y": 8
-      },
-      "terrain": "Forest"
+      "terrain": "Hills"
     },
     {
       "position": {
         "x": 14,
         "y": 8
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 15,
+        "y": 8
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 16,
+        "y": 8
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 17,
+        "y": 8
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 18,
+        "y": 8
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 0,
+        "y": 9
       },
       "terrain": "Mountains"
     },
@@ -809,7 +928,21 @@
         "x": 1,
         "y": 9
       },
-      "terrain": "Forest"
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 2,
+        "y": 9
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 3,
+        "y": 9
+      },
+      "terrain": "Mountains"
     },
     {
       "position": {
@@ -855,21 +988,42 @@
     },
     {
       "position": {
-        "x": 12,
+        "x": 10,
+        "y": 9
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 11,
+        "y": 9
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 13,
+        "y": 9
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 15,
         "y": 9
       },
       "terrain": "RoadNorthSouth"
     },
     {
       "position": {
-        "x": 13,
+        "x": 17,
         "y": 9
       },
       "terrain": "Hills"
     },
     {
       "position": {
-        "x": 14,
+        "x": 18,
         "y": 9
       },
       "terrain": "Mountains"
@@ -879,21 +1033,14 @@
         "x": 0,
         "y": 10
       },
-      "terrain": "RoadEastWest"
+      "terrain": "Hills"
     },
     {
       "position": {
-        "x": 1,
+        "x": 4,
         "y": 10
       },
-      "terrain": "RoadEastWest"
-    },
-    {
-      "position": {
-        "x": 2,
-        "y": 10
-      },
-      "terrain": "RoadSouthWest"
+      "terrain": "Hills"
     },
     {
       "position": {
@@ -907,247 +1054,620 @@
         "x": 6,
         "y": 10
       },
-      "terrain": "Forest"
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 7,
+        "y": 10
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 8,
+        "y": 10
+      },
+      "terrain": "Mountains"
     },
     {
       "position": {
         "x": 9,
         "y": 10
       },
-      "terrain": "Hills"
+      "terrain": "Mountains"
     },
     {
       "position": {
         "x": 10,
+        "y": 10
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 11,
+        "y": 10
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 13,
+        "y": 10
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 14,
         "y": 10
       },
       "terrain": "RoadSouthEast"
     },
     {
       "position": {
-        "x": 11,
-        "y": 10
-      },
-      "terrain": "RoadEastWest"
-    },
-    {
-      "position": {
-        "x": 12,
+        "x": 15,
         "y": 10
       },
       "terrain": "RoadNorthWest"
     },
     {
       "position": {
-        "x": 13,
+        "x": 16,
+        "y": 10
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 17,
         "y": 10
       },
       "terrain": "Mountains"
     },
     {
       "position": {
-        "x": 14,
+        "x": 18,
         "y": 10
-      },
-      "terrain": "Mountains"
-    },
-    {
-      "position": {
-        "x": 2,
-        "y": 11
-      },
-      "terrain": "RoadNorthEast"
-    },
-    {
-      "position": {
-        "x": 3,
-        "y": 11
-      },
-      "terrain": "RoadEastWest"
-    },
-    {
-      "position": {
-        "x": 4,
-        "y": 11
-      },
-      "terrain": "RoadEastWest"
-    },
-    {
-      "position": {
-        "x": 5,
-        "y": 11
-      },
-      "terrain": "RoadEastWest"
-    },
-    {
-      "position": {
-        "x": 6,
-        "y": 11
-      },
-      "terrain": "RoadEastWest"
-    },
-    {
-      "position": {
-        "x": 7,
-        "y": 11
-      },
-      "terrain": "RoadEastWest"
-    },
-    {
-      "position": {
-        "x": 8,
-        "y": 11
-      },
-      "terrain": "RoadEastWest"
-    },
-    {
-      "position": {
-        "x": 9,
-        "y": 11
-      },
-      "terrain": "RoadEastWest"
-    },
-    {
-      "position": {
-        "x": 10,
-        "y": 11
-      },
-      "terrain": "RoadNorthWest"
-    },
-    {
-      "position": {
-        "x": 11,
-        "y": 11
-      },
-      "terrain": "Mountains"
-    },
-    {
-      "position": {
-        "x": 12,
-        "y": 11
-      },
-      "terrain": "Mountains"
-    },
-    {
-      "position": {
-        "x": 13,
-        "y": 11
-      },
-      "terrain": "Mountains"
-    },
-    {
-      "position": {
-        "x": 14,
-        "y": 11
       },
       "terrain": "Mountains"
     },
     {
       "position": {
         "x": 1,
-        "y": 12
+        "y": 11
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 3,
+        "y": 11
       },
       "terrain": "Forest"
     },
     {
       "position": {
         "x": 6,
-        "y": 12
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 8,
-        "y": 12
+        "y": 11
       },
       "terrain": "Hills"
     },
     {
       "position": {
         "x": 9,
-        "y": 12
+        "y": 11
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 11,
+        "y": 11
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 14,
+        "y": 11
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 16,
+        "y": 11
       },
       "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 17,
+        "y": 11
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 18,
+        "y": 11
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 0,
+        "y": 12
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 2,
+        "y": 12
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 3,
+        "y": 12
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 4,
+        "y": 12
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 5,
+        "y": 12
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 6,
+        "y": 12
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 7,
+        "y": 12
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 8,
+        "y": 12
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 9,
+        "y": 12
+      },
+      "terrain": "RoadEastWest"
     },
     {
       "position": {
         "x": 10,
         "y": 12
       },
-      "terrain": "Mountains"
+      "terrain": "RoadEastWest"
     },
     {
       "position": {
         "x": 11,
         "y": 12
       },
-      "terrain": "Mountains"
+      "terrain": "RoadEastWest"
     },
     {
       "position": {
         "x": 12,
         "y": 12
       },
-      "terrain": "Mountains"
+      "terrain": "RoadEastWest"
     },
     {
       "position": {
         "x": 13,
         "y": 12
       },
-      "terrain": "Mountains"
+      "terrain": "RoadEastWest"
     },
     {
       "position": {
         "x": 14,
         "y": 12
       },
+      "terrain": "RoadNorthWest"
+    },
+    {
+      "position": {
+        "x": 15,
+        "y": 12
+      },
       "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 16,
+        "y": 12
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 17,
+        "y": 12
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 18,
+        "y": 12
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 6,
+        "y": 13
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 8,
+        "y": 13
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 9,
+        "y": 13
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 10,
+        "y": 13
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 11,
+        "y": 13
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 12,
+        "y": 13
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 13,
+        "y": 13
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 14,
+        "y": 13
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 15,
+        "y": 13
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 16,
+        "y": 13
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 17,
+        "y": 13
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 18,
+        "y": 13
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 14
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 5,
+        "y": 14
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 6,
+        "y": 14
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 7,
+        "y": 14
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 8,
+        "y": 14
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 9,
+        "y": 14
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 10,
+        "y": 14
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 11,
+        "y": 14
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 12,
+        "y": 14
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 13,
+        "y": 14
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 14,
+        "y": 14
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 15,
+        "y": 14
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 16,
+        "y": 14
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 17,
+        "y": 14
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 18,
+        "y": 14
+      },
+      "terrain": "Mountains"
+    },
+    {
+      "position": {
+        "x": 12,
+        "y": 11
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 6,
+        "y": 3
+      },
+      "terrain": "Forest"
     }
   ],
   "depots": [
     {
       "position": {
-        "x": 1,
-        "y": 11
+        "x": 15,
+        "y": 0
       },
-      "kind": "Supply"
+      "kind": "City",
+      "owner": "Player2"
     },
     {
       "position": {
         "x": 13,
         "y": 1
       },
-      "kind": "Supply"
-    },
-    {
-      "position": {
-        "x": 0,
-        "y": 9
-      },
-      "kind": "Fuel"
+      "kind": "City",
+      "owner": "Player2"
     },
     {
       "position": {
         "x": 14,
+        "y": 1
+      },
+      "kind": "Refinery",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 15,
+        "y": 1
+      },
+      "kind": "Factory",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 16,
+        "y": 1
+      },
+      "kind": "Refinery",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 17,
+        "y": 1
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 17,
+        "y": 2
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 16,
         "y": 3
       },
-      "kind": "Fuel"
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 2,
+        "y": 5
+      },
+      "kind": "Supply"
+    },
+    {
+      "position": {
+        "x": 16,
+        "y": 9
+      },
+      "kind": "Supply"
+    },
+    {
+      "position": {
+        "x": 2,
+        "y": 11
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 12
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 13
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 2,
+        "y": 13
+      },
+      "kind": "Refinery",
+      "owner": "Player1"
     },
     {
       "position": {
         "x": 3,
-        "y": 3
+        "y": 13
       },
-      "kind": "Supply"
+      "kind": "Factory",
+      "owner": "Player1"
     },
     {
       "position": {
-        "x": 11,
-        "y": 9
+        "x": 4,
+        "y": 13
       },
-      "kind": "Supply"
+      "kind": "Refinery",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 5,
+        "y": 13
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 3,
+        "y": 14
+      },
+      "kind": "City",
+      "owner": "Player1"
     }
   ],
   "units": [
@@ -1155,7 +1675,7 @@
       "id": 1,
       "position": {
         "x": 4,
-        "y": 12
+        "y": 10
       },
       "playerNumber": "Player1",
       "kind": "Infantry",
@@ -1164,37 +1684,7 @@
     {
       "id": 2,
       "position": {
-        "x": 4,
-        "y": 10
-      },
-      "playerNumber": "Player1",
-      "kind": "Infantry",
-      "direction": "East"
-    },
-    {
-      "id": 3,
-      "position": {
-        "x": 0,
-        "y": 11
-      },
-      "playerNumber": "Player1",
-      "kind": "Infantry",
-      "direction": "East"
-    },
-    {
-      "id": 4,
-      "position": {
-        "x": 3,
-        "y": 11
-      },
-      "playerNumber": "Player1",
-      "kind": "Tank",
-      "direction": "East"
-    },
-    {
-      "id": 5,
-      "position": {
-        "x": 2,
+        "x": 5,
         "y": 12
       },
       "playerNumber": "Player1",
@@ -1202,93 +1692,43 @@
       "direction": "East"
     },
     {
-      "id": 6,
+      "id": 3,
       "position": {
-        "x": 1,
-        "y": 10
+        "x": 4,
+        "y": 12
       },
       "playerNumber": "Player1",
       "kind": "Truck",
-      "direction": null
+      "direction": "East"
     },
     {
-      "id": 7,
-      "position": {
-        "x": 10,
-        "y": 0
-      },
-      "playerNumber": "Player2",
-      "kind": "Infantry",
-      "direction": "West"
-    },
-    {
-      "id": 8,
-      "position": {
-        "x": 10,
-        "y": 2
-      },
-      "playerNumber": "Player2",
-      "kind": "Infantry",
-      "direction": "West"
-    },
-    {
-      "id": 9,
+      "id": 4,
       "position": {
         "x": 14,
-        "y": 1
+        "y": 4
       },
       "playerNumber": "Player2",
       "kind": "Infantry",
       "direction": "West"
     },
     {
-      "id": 10,
-      "position": {
-        "x": 11,
-        "y": 1
-      },
-      "playerNumber": "Player2",
-      "kind": "Tank",
-      "direction": "West"
-    },
-    {
-      "id": 11,
-      "position": {
-        "x": 12,
-        "y": 0
-      },
-      "playerNumber": "Player2",
-      "kind": "FieldGun",
-      "direction": "West"
-    },
-    {
-      "id": 12,
+      "id": 5,
       "position": {
         "x": 13,
         "y": 2
       },
       "playerNumber": "Player2",
-      "kind": "Truck",
-      "direction": null
-    },
-    {
-      "id": 13,
-      "position": {
-        "x": 2,
-        "y": 9
-      },
-      "playerNumber": "Player1",
       "kind": "FieldGun",
-      "direction": "East"
+      "direction": "West"
     },
     {
-      "id": 14,
+      "id": 6,
       "position": {
-        "x": 12,
-        "y": 3
+        "x": 14,
+        "y": 2
       },
       "playerNumber": "Player2",
-      "kind": "FieldGun",
+      "kind": "Truck",
       "direction": "West"
     }
   ]

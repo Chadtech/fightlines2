@@ -2,7 +2,7 @@
 use crate::{
     map::Coordinate,
     scenario::{Direction, UnitId},
-    supplies::SupplyOrder,
+    supplies::{CrateUnload, SupplyOrder},
 };
 use juniper::GraphQLEnum;
 
@@ -187,6 +187,20 @@ impl UnitOrder {
         match &self.action {
             OrderAction::Transport(plan) => &plan.unloads,
             _ => &[],
+        }
+    }
+
+    pub(crate) fn crate_unloads(&self) -> &[CrateUnload] {
+        match self.supply() {
+            Some(SupplyOrder::UnloadCrates(unloads))
+            | Some(SupplyOrder::UnloadAndLoadFactory { unloads, .. })
+            | Some(SupplyOrder::UnloadFuelAndLoadSupplies { unloads, .. }) => unloads,
+            Some(
+                SupplyOrder::None
+                | SupplyOrder::LoadBuilding { .. }
+                | SupplyOrder::PickUpGroundFreight { .. },
+            )
+            | None => &[],
         }
     }
 

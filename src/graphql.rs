@@ -49,27 +49,41 @@ pub struct Endpoint {
     mutation_limits: Arc<server_limits::Limits>,
 }
 
-pub fn endpoint(environment: Environment) -> Endpoint {
-    Endpoint {
-        environment,
-        admin: Arc::new(admin::Auth::default()),
-        admin_archives: None,
-        schema: schema(),
-        requests: Arc::new(limits::Requests::default()),
-        mutation_limits: Arc::new(server_limits::Limits::default()),
+impl Endpoint {
+    fn new(
+        environment: Environment,
+        auth: admin::Auth,
+        archives: Option<game_archive::Browser>,
+        mutation_limits: server_limits::Limits,
+    ) -> Self {
+        Self {
+            environment,
+            admin: Arc::new(auth),
+            admin_archives: archives.map(Arc::new),
+            schema: schema(),
+            requests: Arc::new(limits::Requests::default()),
+            mutation_limits: Arc::new(mutation_limits),
+        }
     }
+}
+
+#[cfg(test)]
+pub fn endpoint(environment: Environment) -> Endpoint {
+    Endpoint::new(
+        environment,
+        admin::Auth::default(),
+        None,
+        server_limits::Limits::default(),
+    )
 }
 
 pub fn endpoint_with_admin(
     environment: Environment,
     auth: admin::Auth,
     archives: game_archive::Browser,
+    mutation_limits: server_limits::Limits,
 ) -> Endpoint {
-    Endpoint {
-        admin: Arc::new(auth),
-        admin_archives: Some(Arc::new(archives)),
-        ..endpoint(environment)
-    }
+    Endpoint::new(environment, auth, Some(archives), mutation_limits)
 }
 
 //----------------------------------------------------------------
@@ -1971,36 +1985,14 @@ mod tests {
     }
 
     #[actix_web::test]
-    async fn ai_easy_lobby_authorization_and_turns_over_graphql() -> TestResult<()> {
-        assert_ai_lobby_authorization_and_turns("AI", "Ai").await
-    }
-
-    #[actix_web::test]
-    async fn ai_medium_lobby_authorization_and_turns_over_graphql() -> TestResult<()> {
-        assert_ai_lobby_authorization_and_turns("AI_MEDIUM", "ArtillerySpotters").await
-    }
-
-    #[actix_web::test]
-    async fn ai_hard_lobby_authorization_and_turns_over_graphql() -> TestResult<()> {
-        assert_ai_lobby_authorization_and_turns("AI_HARD", "Learned").await
-    }
-
-    #[actix_web::test]
-    async fn ai_checkpoint_05b_lobby_authorization_and_turns_over_graphql() -> TestResult<()> {
-        assert_ai_lobby_authorization_and_turns("AI_CHECKPOINT_05B", "Checkpoint05b").await
-    }
-
-    async fn assert_ai_lobby_authorization_and_turns(
-        controller: &str,
-        recorded_controller: &str,
-    ) -> TestResult<()> {
+    async fn ai_lobby_authorization_and_turns_over_graphql() -> TestResult<()> {
         use std::{
             fs,
             time::{SystemTime, UNIX_EPOCH},
         };
 
         let directory = std::env::temp_dir().join(format!(
-            "fightlines-ai-controller-{}-{controller}-{}",
+            "fightlines-ai-controller-{}-{}",
             std::process::id(),
             SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
         ));
@@ -2025,13 +2017,21 @@ mod tests {
                 (body, cookie)
             }};
         }
+        let (types, _) = execute!(
+            r#"{ __type(name: "Controller") { enumValues { name } } }"#,
+            None
+        );
+        assert_eq!(
+            types["data"]["__type"]["enumValues"],
+            json!([{ "name": "HUMAN" }, { "name": "AI" }])
+        );
         let (created, host) = execute!(
             "mutation { createLobby(name: \"Host\", lobbyName: \"AI match\") { id } }",
             None
         );
         let id = created["data"]["createLobby"]["id"].as_str().fixture()?;
         let ai = format!(
-            "mutation {{ setLobbyController(id: \"{id}\", controller: {controller}) {{ players {{ name isAi }} isMember }} }}"
+            "mutation {{ setLobbyController(id: \"{id}\", controller: AI) {{ players {{ name isAi }} isMember }} }}"
         );
         let (denied, _) = execute!(&ai, None);
         assert!(denied["errors"].is_array());
@@ -2043,7 +2043,7 @@ mod tests {
         );
         let (updated, _) = execute!(
             format!(
-                "mutation {{ setLobbyController(id: \"{id}\", controller: {controller}) {{ players {{ controller isAi }} }} }}"
+                "mutation {{ setLobbyController(id: \"{id}\", controller: AI) {{ players {{ controller isAi }} }} }}"
             ),
             host.clone()
         );
@@ -2054,7 +2054,7 @@ mod tests {
         );
         assert_eq!(
             updated["data"]["setLobbyController"]["players"][1]["controller"],
-            controller
+            "AI"
         );
         let (public, guest) = execute!(
             format!("{{ lobby(id: \"{id}\") {{ isMember isHost }} }}"),
@@ -2086,10 +2086,7 @@ mod tests {
         assert_eq!(paths.len(), 1);
         let path = paths.first().fixture()?.path().join("00000000.json");
         let initial: Value = serde_json::from_reader(fs::File::open(path)?)?;
-        assert_eq!(
-            initial["event"]["data"]["players"][1]["controller"],
-            recorded_controller
-        );
+        assert_eq!(initial["event"]["data"]["players"][1]["controller"], "Ai");
         let (late, _) = execute!(&human, host.clone());
         assert!(late["errors"].is_array());
         let game_query = format!(
@@ -2097,7 +2094,7 @@ mod tests {
         );
         let (game, _) = execute!(&game_query, host.clone());
         assert_eq!(game["data"]["game"]["players"][1]["isAi"], true);
-        assert_eq!(game["data"]["game"]["players"][1]["controller"], controller);
+        assert_eq!(game["data"]["game"]["players"][1]["controller"], "AI");
         assert_eq!(game["data"]["game"]["players"][1]["isYou"], false);
         for number in 1..=3 {
             let (game, _) = execute!(&game_query, host.clone());
@@ -2174,7 +2171,7 @@ mod tests {
         );
         assert!(joined.get("errors").is_none());
         let change = format!(
-            "mutation {{ setLobbyController(id: \"{other_id}\", controller: {controller}) {{ id }} }}"
+            "mutation {{ setLobbyController(id: \"{other_id}\", controller: AI) {{ id }} }}"
         );
         for cookie in [host, guest] {
             let (denied, _) = execute!(&change, cookie);

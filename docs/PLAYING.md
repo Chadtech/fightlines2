@@ -88,8 +88,9 @@ Indirect fire ignores both units' facing.
 Unready defenders take ×2 damage from every direction, with no additional flank
 bonus. Field guns and trucks always count as exposed defenders. Return fire can
 earn its own chip. Older recordings without this shot metadata omit the indicator.
-Sabotage opens a theater showing a demolition charge beside the structure over
-the tile’s terrain backdrop, then leaving the structure in wreckage. Supply-exhaustion
+Infantry sabotage shows a demolition charge beside the building. Tank sabotage
+shows the tanks firing on the left and the building exploding on the right.
+Both leave wreckage. Supply-exhaustion
 losses open a separate theater where skulls and crossbones pulse slowly three times
 over the formation before its figures vanish together, followed by the usual loss
 acknowledgment. Both scenes share the continue, see-map, and automatic-close controls.
@@ -103,7 +104,7 @@ has started since the server started, it shows how long ago. Matchmaking chat
 shows recent messages from earlier visitors and lets you post while you wait.
 
 After 30 seconds, **play vs. ai** and **text me** appear together. The AI
-option continues to **get ready** with a Medium AI opponent. The **text me**
+option continues to **get ready** against Frontier-3. The **text me**
 dialog lets you enter a cell phone number with its country code and choose
 **send verification code** when SMS delivery is available. Enter the six-digit code
 from the verification text within 10 minutes, then choose **confirm and set
@@ -128,36 +129,17 @@ the right card; the cards stack on narrow screens. Each player can choose
 **your side**: **player 1 (red)** or **player 2 (blue)**. Choosing the other side
 swaps assignments with the opponent, including an AI. Hosting permissions stay
 with the host, and sides lock when the game starts.
-For a solo game, select **ai easy**, **ai medium**, or **ai hard** in the other
-side’s dropdown, then choose **start game**. Medium uses Artillery Spotters.
-Hard uses the same planner with a trained position evaluator and also tests
-withdrawal orders for threatened enemy infantry and tanks.
-The AI controls the other side and responds automatically when you submit a turn.
-It evaluates candidate orders through the normal game engine, coordinating fire,
-considering flanking routes, defending supply points, and balancing advances with
-resupply. All three difficulties test plans against a stationary defense and an
-advancing response when enemies are visible.
-On Medium and Hard, infantry and tanks may attack move toward unseen ground
-before an enemy comes into view. Easy uses normal movement to scout until it
-spots an enemy.
-Planning uses visible enemies with assumed healthy resources because their actual
-gauges are private. The AI obeys fog of war and uses the same resources and rules as human
-players. Trucks compare fuel escorts, supply deliveries, and passenger transport
-by urgency, travel distance, and the time a ride would save. Supplies can go to
-infantry, field guns, tanks, or other trucks; fuel can go to either vehicle kind.
-Urgent shortages outrank preparing an escort for a healthy tank, and trucks avoid
-duplicating an assigned job. Trucks collect freight, return for more when empty,
-and replenish adjacent friendly units through the normal resource rules. They
-can carry infantry and field guns toward supply points or fights, share useful
-rides, mix passengers with freight, and choose separate legal unload squares.
-AI infantry hold at their unload squares. Field guns act on the following turn.
-Transports avoid known enemy firing ranges and can unload early when
-threatened or immobile.
-Vehicles reserve fuel to reach a fuel depot, a friendly refinery, drums on the
-ground, or a planned fuel-truck rendezvous. Low-fuel tanks seek the nearest
-reachable refill instead of always returning to base. This planning cannot
-guarantee arrival through enemy action or blocked routes. Deliberate freight
-unloading is not planned yet; trucks deliver by bringing carried stock into range.
+
+For a solo game, select **ai** in the other side’s dropdown, then choose
+**start game**. Frontier-3 controls that side and responds automatically
+when you submit each turn. It plans from its own view of the battlefield.
+It can remember previous sightings and aim artillery at unseen ground.
+Your submitted orders, supplies and fuel stay private.
+
+Frontier-3 weighs attacks and withdrawals against options such as moving
+field guns by truck and dropping supplies for nearby troops. On maps with
+factories it can spend its cash, deploy reinforcements and load trucks.
+
 Switching back to **human** reopens the second slot before starting; a joined
 human cannot be replaced through the controller selector. Before starting, the host
 can choose **kick** beside a joined guest to remove them and reopen the slot.
@@ -339,15 +321,16 @@ remain eligible.
 
 ## Fuel
 
-Tanks and trucks placed on the map start with 512/512 fuel. New vehicles
+Map trucks start with 256/256 fuel and tanks with 512/512. New vehicles
 draw fuel from friendly [refineries](#refineries) next to their factory
 as they deploy. From any exit, **move** is available immediately if the
 vehicle can reach a legal destination with its remaining fuel.
 A tank with enough supplies can still **attack move** in place, even at
 zero fuel. Choose a direction to fire from the deployment square.
 
-Each successfully entered non-road tile
-costs tanks 28 fuel; road tiles cost 20. Trucks spend 8 fuel plus 2 per occupied
+Tanks spend 21 fuel per off-road tile and 15 per road tile. A full tank can
+travel 24 tiles off road or 34 tiles on roads before refueling.
+Trucks spend 8 fuel plus 2 per occupied
 cargo slot (passenger, supply crate, or fuel drum) on non-road tiles, or 4 plus 1
 per occupied slot on roads. Each occupied slot adds 25% to empty-truck consumption,
 so a full truck uses 50% more fuel. Cargo is counted at departure. Fuel is separate from
@@ -402,6 +385,9 @@ After choosing cargo exits and finishing any freight-loading choice, **order unl
 infantry** shows who can move or attack after unloading. Select a portrait to open the infantry's
 orders at its unload square. Plan a move, attack move, stand ground,
 or hold. Saving an order advances directly to the next infantry on the map.
+Once you order an infantry unit to leave its unload square, another unloaded
+infantry unit can use **move** or **attack move** to finish there. Revoking
+the first move also revokes the move that depends on it.
 In the dialog, **hold remaining infantry** saves a hold at each unordered
 infantry's exit and keeps the truck plan.
 They receive a fresh movement allowance after dismounting, but pay both unloading
@@ -440,7 +426,7 @@ Your units and surviving cities, factories, and refineries share sight.
 Each factory and refinery sees only its own square, even on hills or mountains.
 Destroyed buildings grant no sight.
 
-Infantry, field guns, and cities see 3 tiles. Trucks and tanks see 1 tile.
+Infantry and field guns see 3 tiles. Cities, trucks, and tanks see 1 tile.
 Sight uses a circular radius measured between tile centers.
 A hill grants units and cities +1 sight and lets them see over
 intervening hills and forests. Mountains still block sight from hills. For
@@ -471,7 +457,7 @@ Hidden positions and route segments are withheld from responses.
 
 ## Supplies and replenishment
 
-Infantry start with 192/192 supplies, field guns with 196/196, tanks with
+Infantry start with 192/192 supplies, field guns with 512/512, tanks with
 128/128, and trucks with 96/96. Every unit spends 4 supplies per resolved turn,
 even when holding or stopped by an encounter.
 
@@ -527,8 +513,10 @@ or **load fuel drums** dialog with an illustrated card for each available load.
 Select cargo up to the number of free berths, then choose **load cargo**. Stock
 gauges show how much each selected load will carry, including a partial last
 load. Choose **proceed without loading** to keep the planned move and unloads.
-Holding on a depot also offers this choice. Trucks with no free cargo berths
-skip the loading dialog and keep their saved orders.
+Holding on a depot also offers this choice. On the turn you deploy a truck,
+you can drive it to a depot or deploy directly onto one and hold to load cargo.
+Trucks with no free cargo berths skip the loading dialog and keep their saved
+orders.
 
 Move or hold on visible freight away from a loading site to open **pick up
 supply crate** or **pick up fuel drums**. Select the freight and choose **load
@@ -715,7 +703,9 @@ animations. The two participants are spotlighted for 300ms while every other til
 darkens, then one ambush card pops open with enlarged sprites facing each other.
 Each participant stands on the backdrop matching its occupied terrain and the map's theme.
 Units in cities stand on an asphalt street below glass-fronted shops
-and apartments. On snow maps, snow collects on the sidewalks and balconies.
+and apartments. Once a city is destroyed, units fight on the same street
+beneath collapsed buildings. On snow maps, snow blankets the balconies
+or the frozen ruins.
 Depot tiles use a shared industrial loading-yard backdrop for supply and fuel
 depots, with a snowy variant on snow maps. Entrenched infantry retain their
 trench interior.
@@ -867,8 +857,10 @@ quantities outside sight and show low/empty warnings like supply depots.
 ## Refineries
 
 Each refinery starts with 256 fuel and stores up to 4,096. The blinking
-square in the lower-left corner shows the exact fuel stored there, even
-when a truck is parked on it. The digits are red below 256 fuel, yellow
+square in the lower-left corner shows available fuel, even when a truck
+is parked on it. The count and inspector gauge subtract fuel reserved
+for deployments and drum loads. Revoking an order frees its fuel.
+The digits are red below 256 fuel, yellow
 from 256 through 1,024, and green above 1,024.
 Select the square to inspect the refinery. It stays selectable between
 blinks and remains steady with reduced motion. During play, only the owner
@@ -880,8 +872,8 @@ the deployment square to the refinery, or **hold position** if you deploy
 directly onto it. **Proceed without loading** keeps the deployment and any
 planned route.
 The picker offers the fuel left after planned deployments. For example, if
-a new truck takes 512 fuel from a refinery holding 640, it can load the
-remaining 128 into a drum. Each drum holds up to 1,024 fuel. Saving a drum
+a new truck takes 256 fuel from a refinery holding 640, it can load the
+remaining 384 into a drum. Each drum holds up to 1,024 fuel. Saving a drum
 order reserves that amount for the truck. It must reach the intact refinery
 to collect the load.
 
@@ -927,7 +919,7 @@ no side or rear bonus. Readiness, relative health, terrain cover, trenches,
 friendly cities, and fortresses still affect damage.
 
 Depots, fortresses, cities, factories, and refineries can be destroyed by indirect
-fire or infantry sabotage. Fuel depots have 1 HP, refineries have 2 HP,
+fire or sabotage by infantry or tanks. Fuel depots have 1 HP, refineries have 2 HP,
 supply depots, cities, and factories have 3 HP, and fortresses have 8 HP.
 Each shell removes 1 HP. Building damage is independent of any damage to
 a unit on the same tile.
@@ -943,9 +935,12 @@ the map editor's **buildings** group; depots use that group too.
 
 Only cities generate cash. Each player starts with $1,024 per city they own.
 At the end of each resolved turn, every surviving city pays its owner $512.
-On maps with cities, the game header shows your cash in green.
-Open **menu** or hover over the cash total to see estimated
-income per turn. During playback, the header keeps the opening cash balance
+On maps with cities, the game header shows your available cash in green.
+Buying a unit or supply crate at any factory lowers this amount immediately.
+Revoking a unit purchase or refunding a crate restores the cash.
+Each factory shows your estimated income per turn next to **available cash**.
+You can also see the estimate in **menu** or by hovering over the cash total.
+During playback, the header keeps the opening cash balance
 and income estimate, then updates both when playback ends.
 The new-turn report shows how much you earned on the turn that just ended.
 
@@ -958,28 +953,36 @@ destroys it. It also [supplies friendly units on its square](#supplies-and-reple
 but provides no fuel.
 
 Factories also keep their starting owner, shown by their red or blue walls.
-Click a surviving friendly factory to open its purchase, production, and deploy
+Click a surviving friendly factory to open its purchase, production, and storage
 lists. If a unit is on the factory, click the unit and choose its portrait for
 orders or inspection, or **factory** to open the building. The factory choice
 shows how many units and crates you can deploy. Press Escape to go back.
 
+On narrow screens, these lists appear as tabs. The factory opens on
+**storage** when a unit or crate is ready to place and **purchase** otherwise.
+The **storage** count shows what you can place now. The **production** count
+shows occupied unit slots. Buying keeps you on **purchase**.
+
 Cash is shared across your factories. Each factory keeps its own units
 and supply crates.
-Infantry cost $1,072, trucks $2,072, field guns $4,145, and tanks $8,224.
+Infantry cost $1,072, trucks $2,072, field guns $4,224, and tanks $8,224.
 Each price includes the unit's full starting supplies at the same rate as a
 supply crate ($1 per 4 supplies). For example, infantry cost $1,024 plus $48
 for 192 supplies. Vehicles draw fuel separately from nearby refineries at
 deployment.
 
-Each factory can build four units at a time. Every purchase reserves cash
-immediately. Units also reserve one slot each at that factory. Supply crates
-use no slots. Revoke a purchase in the production list before submitting to
-free the cash and any reserved slot.
+Each factory can build four units at once. Buying a unit reserves cash and
+one slot in **production**. Each occupied slot shows how many turns remain.
+Units take two turns to build. A unit bought on turn 1 enters **storage**
+on turn 3 and frees its slot immediately. Before submitting, choose **revoke**
+on a new unit purchase to free its slot and recover the cash.
 
-Units and supply crates take two turns to build. A purchase on turn 1 shows
-one turn left in **production** on turn 2 and appears in **deploy** on turn 3.
-Finished units free their slots. You can stockpile ready units and crates
-without a storage limit.
+Supply crates go straight into **storage** without using a production slot.
+You can deploy them or load them onto a truck the same turn you buy them.
+Before submitting, choose **refund** in storage to undo a crate purchase.
+You can refund only as many new crates as you have left unassigned at that
+factory. If all crates are assigned, revoke a placement or truck order first.
+Finished units and crates can stay in storage without limit.
 
 During planning, a helmeted silhouette on a green square blinks in the upper-right
 corner of your factory when you can deploy a unit or supply crate. It disappears
@@ -994,7 +997,7 @@ that square. Infantry and tanks can **attack move** in place or along a
 route. Vehicles need enough fuel to travel. Saving the order leaves you
 on the battlefield. Click the factory again to open its dialog. Before
 submitting, you can revoke the deployment there or select the unit on the map
-and choose **revoke order**. The unit returns to its factory's deploy list,
+and choose **revoke order**. The unit returns to its factory's **storage**,
 ready to deploy again.
 
 For a ready truck, **deploy** sends it out empty. Choose **load** to fill
@@ -1068,7 +1071,7 @@ destroys its remaining stock.
 
 **Available fuel** shows how much stored fuel the factory can still draw
 from friendly refineries on the eight squares around it, including diagonals.
-New tanks and trucks draw up to 512 fuel each in the order you save their
+New tanks draw up to 512 fuel and trucks up to 256, in the order you save their
 deployments. A refinery west of the factory can fuel a tank deploying to
 the east before it moves or faces an ambush. If several refineries can
 supply the factory, it draws from west to east, then north to south within
@@ -1081,13 +1084,13 @@ depots, and drums. Infantry and field guns use no fuel.
 
 Place factories with the **factory** brush in the map editor's **buildings** group.
 
-Infantry already standing on a surviving building can choose **sabotage**, spending
+Infantry and tanks already on a surviving building can choose **sabotage**, spending
 the whole turn and normal supply upkeep without moving or firing. If they survive
 combat, they destroy the building and any stock before loading or replenishment.
-Sabotaging a city of either side also refills that infantry unit's supplies to
+Sabotaging a city of either side also refills the saboteur's supplies to
 capacity before normal upkeep.
-Infantry cannot sabotage during a dismount. Destruction has no blast damage;
-tanks cannot sabotage. Destroyed buildings remain passable and inspectable.
+Infantry cannot sabotage during a dismount. Destruction has no blast damage.
+Destroyed buildings remain passable and inspectable.
 You can see the current condition of your cities, factories, and refineries even
 after destruction.
 Other buildings in fog show their last observed condition.
@@ -1108,8 +1111,11 @@ the factory still has 2 HP. If several guns deal damage, each one is revealed.
 When the gun is concealed, a faded field gun and question mark appear beside
 the landing.
 
-This uses the existing supply-based ammunition model: normal upkeep plus 8
-readiness supplies and 16 firing supplies, including misses. Damage uses normal
+Each indirect attack costs 108 supplies, even on a miss. The gun spends 8 for
+readiness, 96 for the shell, and 4 for upkeep. A fully supplied gun can fire
+four turns in a row and have 80 supplies left.
+
+Damage uses normal
 field-gun power, health, matchup, defender readiness/facing, and target cover;
 the gun's initial facing does not reduce aim. Surviving guns fire simultaneously.
 Saved targets remain marked and can be revoked. Target tiles support Tab and

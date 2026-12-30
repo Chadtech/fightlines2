@@ -116,7 +116,7 @@ description order =
             "a devastating attack from a remote location. keep a field gun stationary and select any tile within its indirect range, including fog. this attack hits whoever occupies that tile, including allies. any damage to an enemy unit or building reveals the gun's position."
 
         Sabotage ->
-            "infantry already standing on an intact building spend the whole turn sabotaging it. if they survive combat, the building is destroyed. destroying an enemy building reveals the infantry. sabotaging a city refills their supplies before normal upkeep. sabotage does not damage units or freight. moving, firing, and sabotage cannot be combined."
+            "infantry and tanks already standing on an intact building spend the whole turn sabotaging it. if they survive combat, the building is destroyed. destroying an enemy building reveals the unit. sabotaging a city refills their supplies before normal upkeep. sabotage does not damage units or freight. moving, firing, and sabotage cannot be combined."
 
         DigIn ->
             "infantry spend their whole turn and supplies digging into trenches. protection begins at turn end and greatly reduces damage from infantry and field guns. tank damage is reduced by 25%. roads, buildings, and building wreckage prevent digging."

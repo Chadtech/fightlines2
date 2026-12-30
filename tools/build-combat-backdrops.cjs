@@ -13,6 +13,7 @@ const names = [
   'depot', 'snowy-depot',
   'refinery', 'snowy-refinery',
   'city', 'snowy-city',
+  'ruined-city', 'snowy-ruined-city',
 ];
 
 async function main() {

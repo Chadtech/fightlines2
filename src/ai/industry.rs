@@ -1,6 +1,7 @@
-//! Industrial decisions for 05b. The learned planner supplies
+//! Factory orders for the initial 05d plan. The learned planner supplies
 //! the starting orders. Every change is checked against the projected board.
-mod checkpoint_05b;
+mod assault;
+mod dispatch;
 mod production;
 #[cfg(test)]
 mod tests;
@@ -24,9 +25,6 @@ use crate::{
 use rand::{RngExt, SeedableRng, rngs::StdRng};
 use std::collections::{BTreeMap, BTreeSet};
 
-// Percentage of the original tactical and purchasing variation.
-pub(super) const VARIATION_PERCENT: i32 = 88;
-
 /// The same decision seed governs tactics and production.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Profile {
@@ -46,6 +44,9 @@ impl Profile {
     }
 }
 
+// The pressure profile scales production jitter and tactical exploration.
+pub(super) const VARIATION: i32 = 71;
+
 struct Policy {
     infantry: i32,
     reserve: i32,
@@ -59,13 +60,16 @@ impl Policy {
     // The personality is stable while the independent turn RNG advances.
     fn for_turn(profile: Profile, turn: i32) -> Self {
         let mut rng = StdRng::seed_from_u64(profile.seed);
-        let mut change = |base: i32| base + rng.random_range(-7..=7) * VARIATION_PERCENT / 100;
+        // The opening plan uses the 05d pressure policy with the same
+        // draw order as the tournament. Other plans can outscore it.
+        let [infantry, reserve, armor, aggression] = [63, 131, 140, 144];
+        let mut change = |base: i32| base + rng.random_range(-7..=7) * VARIATION / 100;
         let turn_seed = profile.seed ^ (turn as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
         Self {
-            infantry: change(106),
-            reserve: change(118),
-            armor: change(124),
-            aggression: change(119),
+            infantry: change(infantry),
+            reserve: change(reserve),
+            armor: change(armor),
+            aggression: change(aggression),
             rng: StdRng::seed_from_u64(turn_seed),
         }
     }
@@ -79,9 +83,12 @@ struct Bombardment {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Memory {
+    /// A rolling assignment. Each turn revalidates both units and reranks
+    /// the proposed route before renewing the commitment.
+    pub(super) assignment: Option<(UnitId, UnitId)>,
     // Orders in fog can miss. Replace estimates with observed damage on sight.
     targets: BTreeMap<Coordinate, Bombardment>,
-    progress: Option<checkpoint_05b::Progress>,
+    progress: Option<assault::Progress>,
 }
 
 impl Memory {
@@ -167,7 +174,7 @@ struct Planner<'a> {
 
 impl Planner<'_> {
     fn jitter(&mut self, width: i32) -> i32 {
-        self.policy.rng.random_range(-width..=width) * VARIATION_PERCENT / 100
+        self.policy.rng.random_range(-width..=width) * VARIATION / 100
     }
 
     fn enemy_factory(&self, origin: Coordinate) -> Option<Coordinate> {
@@ -264,19 +271,13 @@ impl Planner<'_> {
         let mut order = hold(unit, origin);
         let kind = unit.kind();
         let supply = unit.supplies().current() - unit.supplies().upkeep_per_turn();
-        if kind == UnitKind::Infantry
-            && supply >= 0
-            && self.board.buildings.iter().any(|b| {
-                b.position == origin && b.owner == Some(self.player.opponent()) && !b.is_destroyed()
-            })
-        {
+        if super::can_sabotage(self.board, unit, origin) {
             order.sabotage = Some(true);
             return Ok(Some(order));
         }
         let rule = combat::rules(kind);
         let ready = supply >= rule.readiness_cost + rule.shot_cost;
-        if kind == UnitKind::FieldGun
-            && ready
+        if combat::can_afford_indirect_fire(unit)
             && let Some(target) = self.target(unit, origin, orders)
         {
             order.indirect_fire = Some(coordinate_input(target));
@@ -340,7 +341,7 @@ impl Planner<'_> {
                 return Ok(None);
             }
         } else if self.assault_wave().is_none() {
-            // Retain Hard's tactical search at contact, except for close raids.
+            // Retain the tactical search at contact, except for close raids.
             if (enemy_near && distance_to_factory > 3)
                 || (distance_to_factory > 2 && self.policy.aggression + self.jitter(12) < 90)
                 || (distance_to_factory > 2 && supply < unit.supplies().maximum() / 4)
@@ -442,8 +443,8 @@ pub(crate) fn plan(
     planner.expeditions(orders)?;
     let mut output = FactoryOrdersInput::default();
     planner.deploy(orders, &mut output)?;
-    planner.drop_supplies(orders, &mut output);
     planner.buy(&mut output);
+    planner.drop_supplies(orders, &mut output);
     // Preserve purchase order if a long game exhausts this seat's unit IDs.
     let mut available = scenario.available_factory_unit_ids(factory::factory_id_seat(player))?;
     output
@@ -451,4 +452,97 @@ pub(crate) fn plan(
         .retain(|p| p.product.unit_kind().is_none() || available.next().is_some());
     AcceptedTurnPlan::validate(scenario, player, orders.to_vec(), output.clone())?;
     Ok(output)
+}
+
+/// Candidate generation can inspect this game's progress, but only the
+/// winner is allowed to change our estimate of unseen building damage.
+pub(super) struct Proposals<'a>(Planner<'a>);
+
+// Preserve this order when shortlisting deployments after the seeded shuffle.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum DeploymentPriority {
+    Single,
+    Wave,
+    Transport,
+    Other,
+}
+
+type FactoryChoice = (DeploymentPriority, FactoryOrdersInput);
+
+impl<'a> Proposals<'a> {
+    pub(super) fn new(
+        board: &'a Scenario,
+        player: PlayerNumber,
+        profile: Profile,
+        turn: i32,
+        memory: &'a mut Memory,
+        observation: &PlayerObservation,
+        visible: &BTreeSet<Coordinate>,
+    ) -> Self {
+        memory.reconcile_targets(player, visible, observation);
+        let mut planner = Planner {
+            board,
+            player,
+            turn,
+            policy: Policy::for_turn(profile, turn),
+            memory,
+        };
+        planner.observe_progress();
+        Self(planner)
+    }
+
+    pub(super) fn recommend(
+        &mut self,
+        unit: &Unit,
+        orders: &[UnitOrderInput],
+        current: &UnitOrderInput,
+    ) -> Result<Option<UnitOrderInput>, &'static str> {
+        self.0.redirect(unit, orders, current)
+    }
+
+    pub(super) fn transport(&self, orders: &mut [UnitOrderInput]) -> Result<(), &'static str> {
+        self.0.expeditions(orders)
+    }
+}
+
+impl Memory {
+    fn record_targets(
+        &mut self,
+        board: &Scenario,
+        player: PlayerNumber,
+        turn: i32,
+        orders: &[UnitOrderInput],
+    ) {
+        for target in orders
+            .iter()
+            .filter_map(|o| o.indirect_fire.as_ref().map(coordinate))
+        {
+            if board
+                .buildings
+                .iter()
+                .any(|b| b.position == target && b.owner == Some(player.opponent()))
+            {
+                let record = self.targets.entry(target).or_default();
+                record.shots += 1;
+                record.last_turn = turn;
+            }
+        }
+    }
+
+    /// Keep progress from the initial forecast, but remember only the
+    /// shots in the final submission.
+    pub(super) fn retarget(
+        &mut self,
+        before: &Self,
+        projected: &Scenario,
+        player: PlayerNumber,
+        turn: i32,
+        observation: &PlayerObservation,
+        orders: &[UnitOrderInput],
+    ) {
+        self.targets.clone_from(&before.targets);
+        let visible = visibility::visible_tiles(projected, player);
+        self.reconcile_targets(player, &visible, observation);
+        self.record_targets(projected, player, turn, orders);
+    }
 }

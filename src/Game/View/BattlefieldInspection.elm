@@ -4,7 +4,6 @@ module Game.View.BattlefieldInspection exposing
     , unloadingFreight
     )
 
-import Api.Enum.PlayerNumber exposing (PlayerNumber)
 import Css
 import Game.Building as Building exposing (Building)
 import Game.Coordinate as Coordinate exposing (Coordinate)
@@ -44,7 +43,6 @@ type alias Contents msg =
 
 type alias CargoArgs msg =
     { units : List Unit
-    , ownPlayer : PlayerNumber
     , onSelectPassenger : UnitId -> Maybe msg
     , onHelp : InspectionHelp.Help -> msg
     }
@@ -199,29 +197,26 @@ terrainView layout model coordinate =
 
 cargo : CargoArgs msg -> Unit -> Html msg
 cargo args unit =
-    let
-        passengers : List Unit
-        passengers =
-            List.filter (\passenger -> Unit.carrierId passenger == Just unit.id) args.units
+    case unit.resources of
+        Nothing ->
+            H.text ""
 
-        freight : List Supply.CargoStock
-        freight =
-            unit.resources
-                |> Maybe.map .supplyCargo
-                |> Maybe.withDefault []
+        Just resources ->
+            if unit.cargoCapacity > 0 then
+                let
+                    passengers : List Unit
+                    passengers =
+                        List.filter
+                            (\passenger -> Unit.carrierId passenger == Just unit.id)
+                            args.units
+                in
+                CargoView.toHtml
+                    { capacity = unit.cargoCapacity
+                    , passengers = passengers
+                    , freight = resources.supplyCargo
+                    , onSelectPassenger = args.onSelectPassenger
+                    , onHelp = args.onHelp
+                    }
 
-        canInspectCargo : Bool
-        canInspectCargo =
-            (unit.playerNumber == args.ownPlayer) && unit.cargoCapacity > 0
-    in
-    if canInspectCargo then
-        CargoView.toHtml
-            { capacity = unit.cargoCapacity
-            , passengers = passengers
-            , freight = freight
-            , onSelectPassenger = args.onSelectPassenger
-            , onHelp = args.onHelp
-            }
-
-    else
-        H.text ""
+            else
+                H.text ""

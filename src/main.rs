@@ -136,6 +136,7 @@ fn matchmaking_data_directory(setting: impl Fn(&'static str) -> Option<OsString>
 async fn run(frontend: PathBuf, log_directory: PathBuf) -> io::Result<()> {
     let environment = Environment::load()?;
     environment.validate_arguments(env::args().skip(1))?;
+    let playwright = env::args().any(|argument| argument == "--playwright-server");
     let admin_auth = admin::Auth::load()?;
     let sms = matchmaking_sms::Alerts::load()?.map(web::Data::new);
     let player_alerts = matchmaking_sms::PlayerAlerts::load()?;
@@ -176,9 +177,21 @@ async fn run(frontend: PathBuf, log_directory: PathBuf) -> io::Result<()> {
         web::Data::new(planning_error::Directory::open(&log_directory, &frontend)?);
     let analytics = web::Data::new(analytics::Recorder::open(&log_directory)?);
     let listener = TcpListener::bind(&address)?;
+    let local_address = listener.local_addr()?;
+    let mutation_limits = if playwright {
+        if !local_address.ip().is_loopback() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "--playwright-server requires a loopback address",
+            ));
+        }
+        server_limits::Limits::for_playwright()
+    } else {
+        server_limits::Limits::default()
+    };
     let server_start = logs.record_server_start(seed)?;
     tracing::info!(record = %server_start.display(), "private server-start record saved");
-    tracing::info!(address = %listener.local_addr()?, version = app_version::current(), "FightLines listening");
+    tracing::info!(address = %local_address, version = app_version::current(), "FightLines listening");
 
     let store = if env::args().any(|argument| argument == "--dev-game") {
         tracing::info!("development game enabled at /game/00000000000000000000000000000000");
@@ -212,6 +225,7 @@ async fn run(frontend: PathBuf, log_directory: PathBuf) -> io::Result<()> {
         game_archive::Browser {
             directory: archives.directory.clone(),
         },
+        mutation_limits,
     ));
     let cleanup_store = store.clone();
     let alerts_store = store.clone();

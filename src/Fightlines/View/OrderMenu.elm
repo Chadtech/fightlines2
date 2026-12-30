@@ -349,7 +349,7 @@ orderButton layout unit { order, availability } =
                 "out of fuel"
 
             else if order == Order.Sabotage then
-                "requires infantry already on an operational depot and enough supplies for upkeep"
+                "requires infantry or a tank already on an intact building and enough supplies for upkeep"
 
             else if order == Order.DigIn then
                 "requires stationary, unentrenched infantry away from roads, depots, fortresses, and building wreckage, with "

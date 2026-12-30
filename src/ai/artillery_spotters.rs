@@ -1,4 +1,4 @@
-//! Artillery Spotters, the tournament winner s20261120-g14-c08.
+//! Tactical order candidates and forecasts shared by Frontier-3's search and its teacher.
 use super::{
     ForecastTurn, RouteSearch, StrategicGoal, advancing_orders, affordable_path,
     board::{self, BoardOrderFacts},
@@ -21,9 +21,9 @@ use std::collections::{BTreeMap, BTreeSet};
 mod bombardment_tests;
 mod coordination;
 mod resupply;
-mod withdrawal;
+pub(super) mod withdrawal;
 
-const CONTACT_POLICY: ContactPolicy = ContactPolicy {
+pub(super) const CONTACT_POLICY: ContactPolicy = ContactPolicy {
     horizon: 5,
     weight: 64,
     preference: contact_preference,
@@ -153,7 +153,10 @@ fn board_preference(f: &BoardOrderFacts, memory: &EnemyMemory, turn: i32) -> i64
     bonus
 }
 
-fn strategic_goal(scenario: &Scenario, unit: &Unit) -> Result<StrategicGoal, &'static str> {
+pub(super) fn strategic_goal(
+    scenario: &Scenario,
+    unit: &Unit,
+) -> Result<StrategicGoal, &'static str> {
     let origin = unit
         .board_position()
         .ok_or("the AI mover is not on the map.")?;
@@ -187,49 +190,12 @@ fn strategic_goal(scenario: &Scenario, unit: &Unit) -> Result<StrategicGoal, &'s
     StrategicGoal::new(scenario, unit, target, desired_distance)
 }
 
-pub(crate) fn plan(
-    scenario: &Scenario,
-    player: PlayerNumber,
-    enemy: &EnemyMemory,
-    turn: i32,
-    collision_seed: u64,
-) -> Result<Vec<UnitOrderInput>, &'static str> {
-    plan_with_forecast_score(
-        scenario,
-        player,
-        enemy,
-        turn,
-        collision_seed,
-        PlanningMode::ArtillerySpotters,
-        |_, _, _| 0,
-    )
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum PlanningMode {
-    ArtillerySpotters,
-    Learned,
-    Industry(industry::Profile),
-}
-
-impl PlanningMode {
-    fn uses_learned_replies(self) -> bool {
-        match self {
-            Self::ArtillerySpotters => false,
-            Self::Learned | Self::Industry(_) => true,
-        }
-    }
-
-    // Reproduce 05b's stream per unit. Replanning the same turn
-    // yields identical decisions even when an earlier submission failed.
-    fn variation(self, turn: i32, index: usize) -> Option<StdRng> {
-        let Self::Industry(profile) = self else {
-            return None;
-        };
-        let mut rng =
-            StdRng::seed_from_u64(profile.seed ^ (turn as u64).rotate_left(31) ^ index as u64);
-        (rng.random_range(0..1000) < industry::VARIATION_PERCENT).then_some(rng)
-    }
+// Reproduce the tournament's independent stream per unit so replanning a
+// failed submission produces the same orders without advancing collision RNG.
+fn unit_variation(profile: industry::Profile, turn: i32, index: usize) -> Option<StdRng> {
+    let mut rng =
+        StdRng::seed_from_u64(profile.seed ^ (turn as u64).rotate_left(31) ^ index as u64);
+    (rng.random_range(0..1000) < industry::VARIATION).then_some(rng)
 }
 
 #[derive(Clone, Copy)]
@@ -246,7 +212,7 @@ pub(super) fn plan_with_forecast_score(
     enemy: &EnemyMemory,
     turn: i32,
     collision_seed: u64,
-    mode: PlanningMode,
+    profile: industry::Profile,
     score_forecast: impl Fn(&Scenario, usize, ForecastPurpose) -> i64,
 ) -> Result<Vec<UnitOrderInput>, &'static str> {
     let forecast_turn = ForecastTurn {
@@ -288,11 +254,9 @@ pub(super) fn plan_with_forecast_score(
         // Model opponent movement from the fog-limited board.
         // This board has already discarded hidden units and private resources.
         responses.push(advancing_orders(&observed, player.opponent())?);
-        if mode.uses_learned_replies() {
-            let defense = responses.first().ok_or("the AI has no defensive reply.")?;
-            if let Some(reply) = withdrawal::reply(&observed, player, defense)? {
-                responses.push(reply);
-            }
+        let defense = responses.first().ok_or("the AI has no defensive reply.")?;
+        if let Some(reply) = withdrawal::reply(&observed, player, defense)? {
+            responses.push(reply);
         }
     }
     let predicted_destinations = responses
@@ -405,7 +369,7 @@ pub(super) fn plan_with_forecast_score(
         let baseline = evaluate(&orders, ForecastPurpose::Orders)?;
         let mut best_score =
             forecast_score(&baseline) + fog_readiness(&best) + tactical_preference(&best);
-        let mut variation = mode.variation(turn, index);
+        let mut variation = unit_variation(profile, turn, index);
         for candidate in candidates {
             let readiness = fog_readiness(&candidate);
             if !counterplay && candidate.attack_move == Some(true) && readiness == 0 {
@@ -497,11 +461,7 @@ pub(super) fn plan_with_forecast_score(
     };
     // Keep the dedicated last-chance route and leave contact tactics to the
     // ordinary search. The rendezvous compares already finalized orders.
-    if mode.uses_learned_replies()
-        && !counterplay
-        && contacts.is_empty()
-        && !kept_last_chance_refill
-    {
+    if !counterplay && contacts.is_empty() && !kept_last_chance_refill {
         return coordination::prefer_resupply(&observed, player, orders, |orders| {
             Ok(forecast_score(&evaluate(
                 orders,
@@ -543,11 +503,7 @@ fn artillery_spotting(
     let batteries: Vec<_> = scenario
         .units
         .iter()
-        .filter(|ally| ally.kind() == UnitKind::FieldGun && ally.player_number() == player)
-        .filter(|ally| {
-            let stock = ally.supplies();
-            stock.current() >= stock.upkeep_per_turn() + rules.readiness_cost + rules.shot_cost
-        })
+        .filter(|ally| ally.player_number() == player && combat::can_afford_indirect_fire(ally))
         .filter_map(Unit::board_position)
         .collect();
     if batteries.is_empty() {
@@ -565,7 +521,7 @@ fn artillery_spotting(
     shared_sight as i64 * 14
 }
 
-fn candidates(
+pub(super) fn candidates(
     scenario: &Scenario,
     unit: &Unit,
     reserved: &BTreeSet<Coordinate>,
@@ -652,7 +608,7 @@ fn candidates(
                 .is_some_and(|terrain| terrain != Terrain::Water)
         }));
     }
-    if unit.kind() == UnitKind::FieldGun && ready {
+    if combat::can_afford_indirect_fire(unit) {
         let in_range = |tile| combat::within_indirect_range(origin, tile, rules.indirect_range);
         let mut fire_at = |target| {
             let mut order = hold(unit, origin);

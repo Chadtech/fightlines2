@@ -137,10 +137,10 @@ check rules fixture =
                         { range = 1
                         , indirectRange = 0
                         , shape = AmbushShape.Line
-                        , damage = 4
                         , readinessCost = 2
                         , digInCost = 64
                         , shotCost = 2
+                        , indirectShotCost = 0
                         }
                     , cargoCapacity = 0
                     , id = id
@@ -312,10 +312,10 @@ traceChecks rules =
                         { range = 1
                         , indirectRange = 0
                         , shape = AmbushShape.Line
-                        , damage = 4
                         , readinessCost = 2
                         , digInCost = 64
                         , shotCost = 2
+                        , indirectShotCost = 0
                         }
                     , cargoCapacity = 0
                     , id = id
@@ -704,10 +704,10 @@ reservationChecks rules =
                         { range = 1
                         , indirectRange = 0
                         , shape = AmbushShape.Line
-                        , damage = 4
                         , readinessCost = 2
                         , digInCost = 64
                         , shotCost = 2
+                        , indirectShotCost = 0
                         }
                     , cargoCapacity = 0
                     , id = id
@@ -793,8 +793,8 @@ fuelChecks rules =
 
         Ok id ->
             let
-                unit : Unit.Unit
-                unit =
+                tank : Int -> Unit.Unit
+                tank fuel =
                     { destroyed = False
                     , combatFacing = Nothing
                     , combatState = Nothing
@@ -802,10 +802,10 @@ fuelChecks rules =
                         { range = 1
                         , indirectRange = 0
                         , shape = AmbushShape.Line
-                        , damage = 4
                         , readinessCost = 2
                         , digInCost = 64
                         , shotCost = 2
+                        , indirectShotCost = 0
                         }
                     , cargoCapacity = 0
                     , id = id
@@ -836,13 +836,17 @@ fuelChecks rules =
                                 }
                             , fuel =
                                 Just
-                                    { current = 56
+                                    { current = fuel
                                     , maximum = 512
-                                    , movementPerTile = 28
+                                    , movementPerTile = 21
                                     , movementPerCargoSlot = 0
                                     }
                             }
                     }
+
+                unit : Unit.Unit
+                unit =
+                    tank 42
 
                 map : Map
                 map =
@@ -858,15 +862,7 @@ fuelChecks rules =
 
                 emptyUnit : Unit.Unit
                 emptyUnit =
-                    unit
-                        |> Unit.setResources
-                            (Maybe.map
-                                (\resources ->
-                                    resources
-                                        |> UnitResources.setFuel (Just { current = 0, maximum = 512, movementPerTile = 28, movementPerCargoSlot = 0 })
-                                )
-                                unit.resources
-                            )
+                    tank 0
 
                 traced : Maybe Movement.Option
                 traced =
@@ -882,7 +878,7 @@ fuelChecks rules =
                             (Maybe.map
                                 (\resources ->
                                     resources
-                                        |> UnitResources.setFuel (Just { current = 48, maximum = 512, movementPerTile = 8, movementPerCargoSlot = 2 })
+                                        |> UnitResources.setFuel (Just { current = 48, maximum = 256, movementPerTile = 8, movementPerCargoSlot = 2 })
                                 )
                                 unit.resources
                             )
@@ -921,7 +917,7 @@ fuelChecks rules =
                             (Maybe.map
                                 (\resources ->
                                     resources
-                                        |> UnitResources.setFuel (Just { current = 24, maximum = 512, movementPerTile = 8, movementPerCargoSlot = 2 })
+                                        |> UnitResources.setFuel (Just { current = 24, maximum = 256, movementPerTile = 8, movementPerCargoSlot = 2 })
                                 )
                                 truck.resources
                             )
@@ -1004,20 +1000,7 @@ fuelChecks rules =
                 , test "fuel-limited previews reroute to an affordable path"
                     (traced |> Maybe.andThen (\path -> Movement.preview rules map units unit path { x = 1, y = 0 }) |> Maybe.map (\path -> List.length path.path == 2) |> Maybe.withDefault False)
                 , test "full fuel does not override the movement budget"
-                    (Movement.options []
-                        rules
-                        map
-                        units
-                        (unit
-                            |> Unit.setResources
-                                (Maybe.map
-                                    (\resources ->
-                                        resources
-                                            |> UnitResources.setFuel (Just { current = 512, maximum = 512, movementPerTile = 28, movementPerCargoSlot = 0 })
-                                    )
-                                    unit.resources
-                                )
-                        )
+                    (Movement.options [] rules map units (tank 512)
                         |> List.all (\option -> option.cost <= 12)
                     )
                 ]
@@ -1044,10 +1027,10 @@ supplyChecks rules =
                         { range = 1
                         , indirectRange = 0
                         , shape = AmbushShape.Line
-                        , damage = 4
                         , readinessCost = 2
                         , digInCost = 64
                         , shotCost = 2
+                        , indirectShotCost = 0
                         }
                     , cargoCapacity = 0
                     , id = id
@@ -1113,7 +1096,7 @@ supplyChecks rules =
                                         |> UnitResources.setSupplies
                                             (supplies
                                                 |> Supplies.setCurrent 27
-                                                |> setSuppliesMaximum 196
+                                                |> setSuppliesMaximum 512
                                                 |> setSuppliesUpkeepPerTurn 4
                                                 |> setSuppliesMovementPerTile 24
                                             )
@@ -1131,7 +1114,7 @@ supplyChecks rules =
                                         |> UnitResources.setSupplies
                                             (supplies
                                                 |> Supplies.setCurrent 28
-                                                |> setSuppliesMaximum 196
+                                                |> setSuppliesMaximum 512
                                                 |> setSuppliesUpkeepPerTurn 4
                                                 |> setSuppliesMovementPerTile 24
                                             )
@@ -1374,10 +1357,10 @@ transportChecks rules =
                         { range = 1
                         , indirectRange = 0
                         , shape = AmbushShape.Line
-                        , damage = 4
                         , readinessCost = 2
                         , digInCost = 64
                         , shotCost = 2
+                        , indirectShotCost = 0
                         }
                     , cargoCapacity = 0
                     , location =
@@ -1414,10 +1397,10 @@ transportChecks rules =
                             { range = 1
                             , indirectRange = 0
                             , shape = AmbushShape.Line
-                            , damage = 4
                             , readinessCost = 2
                             , digInCost = 64
                             , shotCost = 2
+                            , indirectShotCost = 0
                             }
                         |> Unit.setCargoCapacity 2
                         |> Unit.setDirection Nothing

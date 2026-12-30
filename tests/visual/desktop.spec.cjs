@@ -1,5 +1,22 @@
 const { test, expect, openGame, createGame, graphql, snapshot } = require('./helpers.cjs');
-const { checkUnloadedInfantry } = require('./unloaded-infantry.cjs');
+const { checkUnloadedInfantry, startWithLoadedTruck } = require('./unloaded-infantry.cjs');
+
+test('surrender reveals enemy truck passengers for inspection', async ({ page, browser, baseURL }) => {
+  const host = await browser.newContext({ baseURL });
+  try {
+    const { id } = await startWithLoadedTruck(host, page);
+    await graphql(page, `mutation { resignGame(id: ${JSON.stringify(id)}) { id } }`);
+    await page.goto(`/game/${id}`);
+    await page.getByRole('button', { name: 'return to battlefield' }).click();
+    await page.getByRole('button', { name: /truck 4, cargo: 2/ }).click();
+    const cargo = page.getByRole('list', { name: 'carried cargo' });
+    await expect(cargo.getByRole('button')).toHaveCount(2);
+    await cargo.getByRole('button', { name: /infantry 1$/ }).click();
+    await expect(page.getByRole('region', { name: /infantry 1$/ })).toBeVisible();
+  } finally {
+    await host.close();
+  }
+});
 
 test('home, about, and create-lobby form', async ({ page }) => {
   await page.goto('/');
@@ -98,33 +115,27 @@ test('create a real lobby, choose a map, and start a game', async ({ page, reque
   await snapshot(page, 'map-picker');
   await page.getByRole('button', { name: 'use this map', exact: true }).click();
   const opponent = page.getByLabel('player 2');
-  const standardChoices = ['human', 'ai easy', 'ai medium', 'ai hard'];
-  await expect(opponent.locator('option')).toHaveText(standardChoices);
-  await test.step('checkpoint 05b is opt-in and retained while selected', async () => {
-    const panel = page.getByRole('dialog', { name: 'dev panel', exact: true });
-    const flag = panel.getByRole('checkbox', { name: 'ai checkpoint 05b', exact: true });
-    await page.keyboard.press('Backquote');
-    await panel.getByRole('tab', { name: 'features', exact: true }).click();
-    await expect(panel.getByRole('checkbox', { name: /^ai checkpoint / })).toHaveCount(1);
-    await expect(flag).not.toBeChecked();
-    await flag.check();
-    await page.keyboard.press('Escape');
-    await page.reload();
-    await expect(opponent.locator('option')).toHaveText([...standardChoices, 'ai 05b']);
-    await opponent.selectOption({ label: 'ai 05b' });
+  await test.step('the single ai choice survives a lobby reload', async () => {
+    await expect(opponent.locator('option')).toHaveText(['human', 'ai']);
+    await opponent.selectOption({ label: 'ai' });
     await expect(page.getByRole('button', { name: 'start game', exact: true })).toBeEnabled();
-    await page.keyboard.press('Backquote');
-    await panel.getByRole('tab', { name: 'features', exact: true }).click();
-    await flag.uncheck();
-    await page.keyboard.press('Escape');
-    await expect(opponent.locator('option:checked')).toHaveText('ai 05b');
-    await opponent.selectOption({ label: 'ai hard' });
-    await expect(opponent.locator('option')).toHaveText(standardChoices);
+    await page.reload();
+    await expect(opponent.locator('option:checked')).toHaveText('ai');
   });
   await page.getByRole('button', { name: 'start game', exact: true }).click();
   await expect(page).toHaveURL(/\/game\/[0-9a-f]+$/);
   await expect(page.getByRole('group', { name: 'battlefield', exact: true })).toBeVisible();
   await snapshot(page, 'started-game');
+  await test.step('the ai responds to the first submitted turn', async () => {
+    const id = JSON.stringify(page.url().split('/').pop());
+    await page.getByRole('button', { name: 'submit turn', exact: true }).click();
+    const warning = page.getByRole('dialog', { name: 'units without orders', exact: true });
+    await warning.getByRole('button', { name: 'submit anyway', exact: true }).click();
+    await expect.poll(async () => {
+      const { game } = await graphql(page, `{ game(id: ${id}) { turnNumber } }`);
+      return game.turnNumber;
+    }).toBe(2);
+  });
 });
 
 test('battlefield, selected tank, orders, and settings', async ({ page }) => {
@@ -180,6 +191,7 @@ test('dev panel keeps its size when switching tabs', async ({ page }) => {
 
   await devPanel.getByRole('tab', { name: 'features', exact: true }).click();
   await expect(devPanel.getByRole('tabpanel', { name: 'features' })).toBeVisible();
+  await expect(devPanel.getByRole('checkbox', { name: /^ai checkpoint / })).toHaveCount(0);
   await expect(devPanel.getByRole('checkbox', { name: /^(board tilt|crt battlefield|combat facing)$/ })).toHaveCount(0);
   expect(await devPanel.boundingBox()).toEqual(bounds);
 });
@@ -386,7 +398,9 @@ test('matchmaking room opens by default and preserves the queue on reload', asyn
   await page.clock.fastForward(31_000);
   await expect.poll(() => traffic.heartbeats).toBeGreaterThan(0);
   await expect(stillWaiting).toBeVisible();
-  await expect(page.getByRole('button', { name: 'play vs. ai', exact: true })).toBeEnabled();
+  const playAi = page.getByRole('button', { name: 'play vs. ai', exact: true });
+  await expect(playAi).toBeEnabled();
+  await expect(playAi).toHaveAccessibleDescription('start a match against an ai opponent.');
   await textMe.click();
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole('status')).toHaveText('text alerts are currently unavailable.');
@@ -637,3 +651,90 @@ test('wheel zoom and orders follow the tilted battlefield with combat facing', a
 });
 
 test('order unloaded infantry, hold, and cancel the truck order', checkUnloadedInfantry);
+
+test('period brings an off-screen unit into view and leaves visible units in place', async ({ page }) => {
+  await openGame(page);
+  const first = page.getByRole('button', { name: /infantry 1$/ });
+  const second = page.getByRole('button', { name: /infantry 2$/ });
+  const orders = page.getByRole('region', { name: 'unit orders', exact: true });
+  const panel = page.getByRole('complementary', { name: 'game panel' });
+  const { width, height } = page.viewportSize();
+  await page.mouse.move(width * 0.8, height / 2);
+  await page.mouse.down();
+  await page.mouse.move(20, height / 2, { steps: 10 });
+  await page.mouse.up();
+  await expect(first).not.toBeInViewport();
+
+  await page.keyboard.press('.');
+  await expect(panel.getByRole('region', { name: /infantry 1$/ })).toBeVisible();
+  await expect(first).toBeInViewport({ ratio: 1 });
+  await expect(orders).toBeInViewport({ ratio: 1 });
+  await expect(orders.getByRole('button', { name: /^move \(m\)$/ })).toBeInViewport();
+
+  await expect(second).toBeInViewport({ ratio: 1 });
+  const before = await second.boundingBox();
+  await page.keyboard.press('.');
+  await expect(panel.getByRole('region', { name: /infantry 2$/ })).toBeVisible();
+  await second.click({ trial: true });
+  expect(await second.boundingBox()).toEqual(before);
+});
+
+test('period pans a unit out from under the desktop header', async ({ page }) => {
+  await openGame(page);
+  const battlefield = page.getByRole('group', { name: 'battlefield', exact: true });
+  const first = battlefield.getByRole('button', { name: /infantry 1$/ });
+  const second = battlefield.getByRole('button', { name: /infantry 2$/ });
+  const header = page.getByRole('region', { name: 'game header', exact: true });
+  const panel = page.getByRole('complementary', { name: 'game panel' });
+
+  async function panUnitTo(unit, target) {
+    const box = await unit.boundingBox();
+    const { width, height } = page.viewportSize();
+    // Start on the map to the left of the open order menu.
+    const start = { x: width * 0.35, y: height * 0.85 };
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(
+      start.x + target.x - (box.x + box.width / 2),
+      start.y + target.y - (box.y + box.height / 2),
+      { steps: 10 },
+    );
+    await page.mouse.up();
+  }
+
+  const hitTarget = unit => unit.evaluate(element => {
+    const box = element.getBoundingClientRect();
+    const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+    if (hit?.closest('[aria-label="game header"]')) return 'header';
+    return element.contains(hit) ? 'unit' : 'other';
+  });
+
+  const initial = await first.boundingBox();
+  // Zoom out until a whole tile fits under the header.
+  for (let press = 0; press < 8; press++) await page.keyboard.press('-');
+  await expect.poll(async () => (await first.boundingBox()).height).toBeLessThan(initial.height / 2);
+  const headerBox = await header.boundingBox();
+  const headerCenterY = headerBox.y + headerBox.height / 2;
+  await panUnitTo(first, { x: headerBox.x + headerBox.width / 2, y: headerCenterY });
+  await expect(first).toBeInViewport({ ratio: 1 });
+  await expect.poll(() => hitTarget(first)).toBe('header');
+  const covered = await first.boundingBox();
+  expect(covered.y).toBeGreaterThanOrEqual(headerBox.y);
+  expect(covered.y + covered.height).toBeLessThanOrEqual(headerBox.y + headerBox.height);
+
+  await page.keyboard.press('.');
+  await expect(panel.getByRole('region', { name: /infantry 1$/ })).toBeVisible();
+  await expect.poll(() => hitTarget(first)).toBe('unit');
+
+  // At the same height, a unit beside the header should stay in place.
+  await panUnitTo(second, { x: headerBox.x / 2, y: headerCenterY });
+  await expect(second).toBeInViewport({ ratio: 1 });
+  await expect.poll(() => hitTarget(second)).toBe('unit');
+  const exposed = await second.boundingBox();
+  expect(exposed.y + exposed.height).toBeLessThanOrEqual(headerBox.y + headerBox.height);
+
+  await page.keyboard.press('.');
+  await expect(panel.getByRole('region', { name: /infantry 2$/ })).toBeVisible();
+  await second.click({ trial: true });
+  expect(await second.boundingBox()).toEqual(exposed);
+});

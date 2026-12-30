@@ -1,5 +1,6 @@
 module Game.Camera exposing
-    ( Camera
+    ( Bounds
+    , Camera
     , EdgePan
     , Projection(..)
     , Viewport
@@ -13,6 +14,7 @@ module Game.Camera exposing
     , frame
     , keepVisible
     , setOffset
+    , tileOverlaps
     , zoomAt
     )
 
@@ -486,6 +488,33 @@ centerOn projection viewport map position camera =
         , y = -tile.y * tilePixels - viewport.bottomInset / 2
         }
         camera
+
+
+{-| Test the projected tile against an overlay in pixels relative to the
+navigation surface's center.
+-}
+tileOverlaps :
+    Projection
+    -> Point
+    -> Map
+    -> Camera
+    -> Point
+    -> Bounds
+    -> Bool
+tileOverlaps projection size map camera tile overlay =
+    let
+        bounds : Bounds
+        bounds =
+            projectBounds projection map (boundsAt tile)
+
+        tilePixels : Float
+        tilePixels =
+            boardPixels projection map size * camera.zoom / toFloat map.width
+    in
+    (bounds.left * tilePixels + camera.offset.x < overlay.right)
+        && (bounds.right * tilePixels + camera.offset.x > overlay.left)
+        && (bounds.top * tilePixels + camera.offset.y < overlay.bottom)
+        && (bounds.bottom * tilePixels + camera.offset.y > overlay.top)
 
 
 {-| Keep the view unless a subject tile is clipped. Reframe with one tile of

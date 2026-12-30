@@ -23,6 +23,7 @@ module Game.Factory exposing
     , deploymentTargets
     , destinationReservationAt
     , exitReservations
+    , isOwnedBy
     , loadCrate
     , owns
     , parkedTruck
@@ -41,9 +42,9 @@ import Api.Enum.BuildingKind as BuildingKind
 import Api.Enum.Direction as Facing
 import Api.Enum.Entrenchment as Entrenchment
 import Api.Enum.PlayerNumber as PlayerNumber exposing (PlayerNumber)
-import Api.Enum.ResourceKind as ResourceKind
+import Api.Enum.ResourceKind as ResourceKind exposing (ResourceKind)
 import Api.Enum.SpriteFacing as SpriteFacing
-import Api.Enum.UnitKind as UnitKind
+import Api.Enum.UnitKind as UnitKind exposing (UnitKind)
 import Api.Object
 import Api.Object.FactoryCrateStock as CrateApi
 import Api.Object.FactorySnapshot as FactoryApi
@@ -85,13 +86,12 @@ type alias Snapshot =
 type alias CrateStock =
     { factory : Coordinate
     , count : Int
-    , turnsLeft : List Int
     }
 
 
 type alias Crates =
-    { building : List Int
-    , available : Int
+    { available : Int
+    , refundable : List Int
     , loading : Int
     , deployments : List Plan.CrateDeployment
     }
@@ -123,7 +123,7 @@ type DeploymentAction
 type alias Production =
     { building : List QueuedUnit
     , ready : List QueuedUnit
-    , purchases : List ( Int, Plan.Purchase )
+    , purchases : List ( Int, UnitKind )
     , slots : ProductionSlots
     }
 
@@ -203,7 +203,6 @@ selection =
             SS.succeed CrateStock
                 |> SS.with (CrateApi.factory Coordinate.selection)
                 |> SS.with CrateApi.count
-                |> SS.with CrateApi.turnsLeft
 
         stock : SelectionSet Snapshot Api.Object.FactorySnapshot
         stock =
@@ -223,17 +222,28 @@ selection =
 owns : PlayerNumber -> List Building -> Coordinate -> Bool
 owns player buildings position =
     List.any
-        (\building ->
-            (building.kind == BuildingKind.Factory)
-                && (building.position == position)
-                && (building.owner == Just player)
-                && not (Building.isDestroyed building)
-        )
+        (\building -> (building.position == position) && isOwnedBy player building)
         buildings
 
 
-{-| Trucks and deployments draw from the same ready stock.
-Crates still in production are never available to either.
+isOwnedBy : PlayerNumber -> Building -> Bool
+isOwnedBy player building =
+    (building.kind == BuildingKind.Factory)
+        && (building.owner == Just player)
+        && not (Building.isDestroyed building)
+
+
+{-| Keep the original indices for revocation across all products and factories.
+-}
+purchasesAt : Coordinate -> Plan -> List ( Int, Plan.Purchase )
+purchasesAt factory plan =
+    Plan.purchases plan
+        |> List.indexedMap Tuple.pair
+        |> List.filter (\( _, purchase ) -> purchase.factory == factory)
+
+
+{-| Stored and newly purchased crates are interchangeable. A purchase
+can be refunded only while enough stock remains for every assignment.
 -}
 cratesAt :
     Coordinate
@@ -252,6 +262,12 @@ cratesAt factory snapshot plan orders =
         ready : Int
         ready =
             Maybe.map .count stock |> Maybe.withDefault 0
+
+        purchased : List Int
+        purchased =
+            purchasesAt factory plan
+                |> List.filter (\( _, purchase ) -> purchase.product == Plan.SupplyCrate)
+                |> List.map Tuple.first
 
         deployments : List Plan.CrateDeployment
         deployments =
@@ -279,9 +295,13 @@ cratesAt factory snapshot plan orders =
                 |> List.filterMap PlannedOrder.factoryCargo
                 |> List.map .crates
                 |> List.sum
+
+        available : Int
+        available =
+            ready + List.length purchased - loading - List.length deployments
     in
-    { building = Maybe.map .turnsLeft stock |> Maybe.withDefault []
-    , available = ready - loading - List.length deployments
+    { available = available
+    , refundable = List.take available purchased
     , loading = loading
     , deployments = deployments
     }
@@ -298,37 +318,28 @@ productionAt position stock plan =
                 |> List.filter (QueuedUnit.atFactory position)
                 |> List.partition QueuedUnit.isReady
 
-        -- Revocation uses the index in the full purchase list.
-        purchases : List ( Int, Plan.Purchase )
-        purchases =
-            Plan.purchases plan
-                |> List.indexedMap Tuple.pair
-                |> List.filter (\( _, purchase ) -> purchase.factory == position)
+        unitPurchase : ( Int, Plan.Purchase ) -> Maybe ( Int, UnitKind )
+        unitPurchase ( index, purchase ) =
+            case purchase.product of
+                Plan.UnitProduct kind ->
+                    Just ( index, kind )
 
-        reserved : Int
-        reserved =
-            purchases
-                |> List.filter (Tuple.second >> .product >> usesSlot)
-                |> List.length
+                Plan.SupplyCrate ->
+                    Nothing
+
+        purchases : List ( Int, UnitKind )
+        purchases =
+            purchasesAt position plan
+                |> List.filterMap unitPurchase
     in
     { building = building
     , ready = ready
     , purchases = purchases
     , slots =
-        { used = List.length building + reserved
+        { used = List.length building + List.length purchases
         , total = stock.productionSlots
         }
     }
-
-
-usesSlot : Plan.Product -> Bool
-usesSlot product =
-    case product of
-        Plan.UnitProduct _ ->
-            True
-
-        Plan.SupplyCrate ->
-            False
 
 
 slotAvailability :
@@ -336,7 +347,7 @@ slotAvailability :
     -> Plan.Product
     -> SlotAvailability
 slotAvailability slots product =
-    if not (usesSlot product) then
+    if product == Plan.SupplyCrate then
         Available
 
     else if slots.used >= slots.total then
@@ -782,32 +793,42 @@ transport reinforcements units orders =
                             , handling = handling
                             }
                         )
+
+                loadAtBuilding : PlannedOrder.BuildingLoad -> Maybe ResourceKind -> Transport
+                loadAtBuilding load ground =
+                    let
+                        exits : List PlannedOrder.CrateUnload
+                        exits =
+                            unloading
+                                |> Maybe.map PlannedOrder.crateUnloads
+                                |> Maybe.withDefault []
+                    in
+                    PlannedOrder.supplyHandling ground exits (Just load)
+                        |> Maybe.map pickup
+                        |> Maybe.withDefault keepUnloads
+
+                keepUnloads : Transport
+                keepUnloads =
+                    unloading
+                        |> Maybe.map .action
+                        |> Maybe.withDefault (PlannedOrder.Hold destination)
+                        |> place
             in
             case deployment.order of
                 Plan.AttackMove _ _ ->
                     { projected | reserved = destination :: reserved }
 
-                Plan.LoadDrums _ load ground ->
-                    let
-                        drums : PlannedOrder.BuildingLoad
-                        drums =
-                            PlannedOrder.LoadingRefineryFuel load
-                    in
-                    case ground of
-                        Just kind ->
-                            pickup (PlannedOrder.PickingUpGroundFreight kind (Just drums))
+                Plan.LoadDepot _ count ground ->
+                    loadAtBuilding (PlannedOrder.LoadingCrates count) ground
 
-                        Nothing ->
-                            pickup (PlannedOrder.Loading drums)
+                Plan.LoadDrums _ load ground ->
+                    loadAtBuilding (PlannedOrder.LoadingRefineryFuel load) ground
 
                 Plan.PickUpGroundFreight _ kind ->
                     pickup (PlannedOrder.PickingUpGroundFreight kind Nothing)
 
                 _ ->
-                    unloading
-                        |> Maybe.map .action
-                        |> Maybe.withDefault (PlannedOrder.Hold destination)
-                        |> place
+                    keepUnloads
     in
     List.foldr include
         { units = units, orders = orders, reserved = [] }

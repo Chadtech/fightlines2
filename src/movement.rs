@@ -52,7 +52,7 @@ impl MovementRule {
 /// Road entry consumes whole fuel quantities, including cargo at departure.
 pub fn road_fuel_cost(kind: UnitKind, occupied_slots: usize) -> i32 {
     match kind {
-        UnitKind::Tank => 20,
+        UnitKind::Tank => 15,
         UnitKind::Truck => 4 + occupied_slots as i32,
         UnitKind::Infantry | UnitKind::FieldGun => 0,
     }

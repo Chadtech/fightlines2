@@ -157,10 +157,10 @@ The released catalog includes **supply point**, **el alamein**, **blood gulch**,
 **sidewinder**, **black forest**, **ridgeway**,
 **three crossings**, **lake of pennsylvania**, **convoy country**, **bastion pass**,
 **frostbend**, **tobruk**, **crescent bay**, **long meadows**, **cedar clearing**,
-**the millstone**, **the seam**, **stillevatn**, and **t island**. Arabian Flats,
-Black Forest Industry, Locktown, Ridgewater, and Winter Front are drafts for
-local playtesting. Each map has its own starting force, with full starting
-resources.
+**the millstone**, **the seam**, **stillevatn**, and **t island**. Drafts for
+local playtesting include Arabian Flats, Black Forest Industry, El Alamein
+Industry, Kurbobruk, Locktown, Ridgewater, and Winter Front. Each map has its
+own starting force, with full starting resources.
 Each `maps/*.json` definition includes a `description` shown with its preview in
 the map library. The editor API preserves this text when saving battlefield edits.
 The catalog below reflects the current map files. Counts are per player;
@@ -189,6 +189,8 @@ asymmetric forces use **red / blue**. All layouts remain editable.
 | T Island | 23 × 21 | 3 | 1 | 2 | 2 | 8 |
 | Arabian Flats (draft) | 27 × 21 | 1 | 0 | 0 | 1 | 2 |
 | Black Forest Industry (draft) | 47 × 31 | 4 | 1 | 1 | 2 | 8 |
+| El Alamein Industry (draft) | 43 × 29 | 4 | 8 | 2 | 6 | 20 |
+| Kurbobruk (draft) | 39 × 29 | 3 | 0 | 2 | 1 | 6 |
 | Locktown (draft) | 21 × 15 | 2 | 1 | 1 | 1 | 5 |
 | Ridgewater (draft) | 17 × 23 | 3 | 1 | 2 | 1 | 7 |
 | Winter Front (draft) | 64 × 64 | 64 | 24 | 16 | 24 | 128 |
@@ -215,8 +217,31 @@ gun and trucks near the base. Depot squares stay clear.
   at the bends and narrows to one in the middle. From the first bend outside
   red's clearing, a truck can follow the road to the opposite bend in three
   turns or head due east through the woods to reach blue's clearing in 17.
-  A tank taking that forest route spends 504 of its 512 fuel. Infantry need
+  A tank taking that forest route spends 378 of its 512 fuel. Infantry need
   fresh supplies along the way.
+- **El Alamein Industry** mirrors two armies across a roadless desert ringed
+  by mountains. The outer ranges leave three tiles open around each end of
+  the central ridge. The ridge is at most five tiles wide. Both armies can
+  truck field guns forward and shell the opposite side on turn three. Tanks
+  cross in single file through either pass. A side channel off the north
+  pass leads to a supply depot. Each tip has a fuel depot and a supply depot.
+  An empty fortress stands between each base and the ridge. Each base has
+  two factories, eight cities, and two supply depots. Four refineries sit
+  diagonally around each factory, leaving all five deployment squares open.
+  The eight refineries at each base produce 512 fuel per turn. Every starting
+  tank can reach the nearer ridge-tip fuel depot. From there, a clear 23-tile
+  route to the nearer enemy factory costs 483 of a full tank's 512 fuel.
+- **Kurbobruk** gives both sides Tobruk's defensive role on a desert island.
+  The two fronts are offset across open sand and broken mountain ridges.
+  Each side starts with infantry in three forward forts, field guns in two
+  rear forts and one truck at the home base. The artillery line protects
+  twelve cities, four factories and two groups of four refineries. Together
+  they provide $6,144 and 512 fuel per turn. Two more factories sit between
+  the lines, one behind each end of the infantry line. At the factory near
+  the coastal road, deploy vehicles on the factory or its adjacent fuel
+  depot to refuel at turn end. The factory near the center road needs
+  fuel deliveries for vehicles. Both can send infantry and guns straight
+  to the front.
 - **Locktown** has two causeways and eight cities along each riverbank.
   Two cities flank each crossing and four line the road between them.
   Each side earns $4,096 per turn while all eight cities stand. The starting
@@ -287,9 +312,9 @@ gun and trucks near the base. Depot squares stay clear.
   Two trucks per side allow fuel deliveries, supply runs, passenger transport,
   and escorts.
   Between the northern loop's two corner junctions, the 14 road steps cost a tank
-  280 fuel, an empty truck 56, and a full truck 84. Detouring two tiles north,
+  210 fuel, an empty truck 56, and a full truck 84. Detouring two tiles north,
   across the forest belt, and back south takes 18 steps. The 17 non-road entries
-  and one road entry cost a tank 496 fuel, an empty truck 140, and a full truck
+  and one road entry cost a tank 372 fuel, an empty truck 140, and a full truck
   210. These totals span several turns and exclude replenishment. Forest also
   slows vehicles.
 - **Lake of Pennsylvania**: an irregular lakeside battlefield with uneven

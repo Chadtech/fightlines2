@@ -168,9 +168,9 @@ fn new_tanks_share_opening_stock_and_keep_enough_to_return() -> TestResult {
     let path = first.path.as_ref().fixture()?;
     assert_eq!(coordinate(path.first().fixture()?), exit);
     let end = coordinate(path.last().fixture()?);
-    // Three steps leave enough for the five-step return. A fourth
-    // would require 280 fuel for the round trip.
-    assert_eq!(end, Coordinate::new(5, 1));
+    // Five steps leave enough for the seven-step return. A sixth
+    // would require 294 fuel for the round trip.
+    assert_eq!(end, Coordinate::new(7, 1));
     assert!(second.path.is_none());
     let waiting = coordinate(&second.destination);
     assert!(supplies::adjacent(source, waiting));
@@ -186,7 +186,7 @@ fn new_tanks_share_opening_stock_and_keep_enough_to_return() -> TestResult {
             .fixture()?;
         Ok(tank.fuel().fixture()?.current)
     };
-    assert_eq!(fuel_at(end)?, 172);
+    assert_eq!(fuel_at(end)?, 151);
     assert_eq!(fuel_at(waiting)?, FUEL_PER_REFINERY_PER_TURN);
     assert_eq!(supplies::refinery_fuel_at(&board, source, RED), Some(0));
     Ok(())
@@ -218,7 +218,7 @@ fn only_a_friendly_refinery_can_supply_a_factory_across_blocked_exits() -> TestR
 }
 
 #[test]
-fn checkpoint_05b_advances_new_infantry_on_deployment() -> TestResult {
+fn planner_advances_new_infantry_on_deployment() -> TestResult {
     let mut board = board()?;
     board.factory_units.push(FactoryUnit {
         id: UnitId::parse("1").fixture()?,
@@ -239,7 +239,7 @@ fn checkpoint_05b_advances_new_infantry_on_deployment() -> TestResult {
 }
 
 #[test]
-fn checkpoint_05b_supplies_depleted_units_only_from_finished_crates() -> TestResult {
+fn planner_supplies_depleted_units_only_from_finished_crates() -> TestResult {
     let mut board = board()?;
     let mut soldier = Unit::starting(
         UnitId::parse("1").fixture()?,
@@ -267,7 +267,39 @@ fn checkpoint_05b_supplies_depleted_units_only_from_finished_crates() -> TestRes
 }
 
 #[test]
-fn checkpoint_05b_restarts_assault_clock_after_factory_damage() -> TestResult {
+fn planner_can_replenish_from_a_same_turn_crate_purchase() -> TestResult {
+    let mut board = board()?;
+    let mut soldier = Unit::starting(
+        UnitId::parse("1").fixture()?,
+        RED,
+        UnitKind::Infantry,
+        HOME,
+        None,
+    );
+    soldier.spend_supplies(80);
+    let mut orders = [hold(&soldier, HOME)];
+    board.units.push(soldier);
+    // A full factory with a truck in production orders supplies only.
+    for id in ["2", "3", "4", "5"] {
+        board.factory_units.push(FactoryUnit {
+            id: UnitId::parse(id).fixture()?,
+            factory: HOME,
+            kind: UnitKind::Truck,
+            turns_left: 1,
+        });
+    }
+    let result = decide(&board, 1, &mut orders, &mut Memory::default())?;
+    assert_eq!(result.purchases.len(), 1);
+    assert_eq!(
+        result.purchases.first().fixture()?.product,
+        FactoryProduct::SupplyCrate
+    );
+    assert_eq!(result.crate_deployments.as_ref().fixture()?.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn planner_restarts_assault_clock_after_factory_damage() -> TestResult {
     let mut board = board()?;
     let mut memory = Memory::default();
     let mut wave = |board: &Scenario, turn| {

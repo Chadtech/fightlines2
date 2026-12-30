@@ -685,10 +685,10 @@ fixtureUnit id =
         { range = 1
         , indirectRange = 0
         , shape = AmbushShape.Line
-        , damage = 4
         , readinessCost = 8
         , digInCost = 64
         , shotCost = 12
+        , indirectShotCost = 0
         }
     , entrenchment = Entrenchment.Exposed
     , location = Location.OnMap { x = 1, y = 1 }

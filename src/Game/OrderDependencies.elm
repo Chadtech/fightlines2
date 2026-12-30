@@ -238,12 +238,28 @@ revokeValidated units revokedIds drafts =
                 (\plan -> not (List.member plan.unitId revokedIds))
                 drafts
 
+        -- A canceled follow-up leaves its passenger on the exit.
+        -- The unload itself still stands.
+        occupiedExits : List Coordinate
+        occupiedExits =
+            retained
+                |> List.concatMap PlannedOrder.unloads
+                |> List.filter (\exit -> List.member exit.unitId revokedIds)
+                |> List.map .destination
+
+        blockedDestinations : List Coordinate
+        blockedDestinations =
+            occupiedAgain ++ occupiedExits
+
         dependsOnDeparture : PlannedOrder -> Bool
         dependsOnDeparture plan =
             let
                 needsDestination : Bool
                 needsDestination =
-                    PlannedOrder.isMoving plan && List.member (PlannedOrder.destination plan) occupiedAgain
+                    PlannedOrder.isMoving plan
+                        && List.member
+                            (PlannedOrder.destination plan)
+                            blockedDestinations
 
                 -- Passengers need a free square. Freight can share one with an ally.
                 needsPassengerExit : Bool

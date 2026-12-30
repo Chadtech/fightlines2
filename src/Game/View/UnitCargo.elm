@@ -1,33 +1,18 @@
 module Game.View.UnitCargo exposing
     ( freightExitGlyph
     , freightToSvg
-    , styles
     , toSvg
     )
 
 import Api.Enum.ResourceKind as Kind exposing (ResourceKind)
 import Game.Supply as Supply
 import Game.View.BattlefieldBadge as BattlefieldBadge
-import Html.Styled as H exposing (Html)
 import Html.Styled.Attributes as A
 import Html.Styled.Lazy as Lazy
 import Style as S
 import Svg.Styled as Svg exposing (Svg)
 import Svg.Styled.Attributes as SA
 import View.Aria as Aria
-
-
-styles : Html msg
-styles =
-    H.node "style"
-        []
-        [ H.text """
-            @keyframes fightlines-unit-cargo-pulse {
-                0%, 20%, 100% { opacity: 1; }
-                50%, 70% { opacity: 0.65; }
-            }
-        """
-        ]
 
 
 type CargoKind
@@ -137,13 +122,7 @@ badgeView slot kind count =
                     ++ ")"
                 )
             , SA.fill S.nightwood3Str
-            , SA.css
-                [ S.animation "fightlines-unit-cargo-pulse 2s ease-in-out infinite"
-                , S.reducedMotion
-                    [ S.animationNone
-                    , S.opaque
-                    ]
-                ]
+            , SA.opacity BattlefieldBadge.blinkOpacity
             , SA.pointerEvents "none"
             , Aria.hidden True
             ]

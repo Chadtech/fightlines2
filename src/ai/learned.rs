@@ -6,36 +6,17 @@ mod resupply_tests;
 
 use super::{
     EnemyMemory,
-    artillery_spotters::{self, ForecastPurpose, PlanningMode},
+    artillery_spotters::{self, ForecastPurpose},
     industry,
 };
 use crate::{player_number::PlayerNumber, scenario::Scenario, turns::UnitOrderInput, visibility};
-use features::Territory;
 use serde::Deserialize;
 use std::sync::OnceLock;
 
 const SCORE_SCALE: f64 = 1400.0;
 
-struct Checkpoint {
-    json: &'static str,
-    feature_names: &'static [&'static str],
-    model: OnceLock<Result<NeuralModel, &'static str>>,
-}
-
-// Checkpoint r049-fit-01, paired with the withdrawal reply in the November 24
-// tournament follow-up.
-static HARD: Checkpoint = Checkpoint {
-    json: include_str!("learned/coordinated-resupply.json"),
-    feature_names: features::NAMES,
-    model: OnceLock::new(),
-};
-
-// Industry League II's 05b retained 04e's network.
-static CHECKPOINT_05B: Checkpoint = Checkpoint {
-    json: include_str!("learned/checkpoint-05b.json"),
-    feature_names: industry_features::NAMES,
-    model: OnceLock::new(),
-};
+// Frontier-3 uses 05d to propose a full turn before ranking alternatives.
+static MODEL: OnceLock<Result<NeuralModel, &'static str>> = OnceLock::new();
 
 #[derive(Deserialize)]
 struct NeuralModel {
@@ -52,10 +33,10 @@ struct HiddenLayer {
 }
 
 impl NeuralModel {
-    fn load(checkpoint: &Checkpoint) -> Result<Self, &'static str> {
-        let model: Self = serde_json::from_str(checkpoint.json)
+    fn load() -> Result<Self, &'static str> {
+        let model: Self = serde_json::from_str(include_str!("learned/05d.json"))
             .map_err(|_| "the embedded learned AI model is invalid")?;
-        if model.feature_names != checkpoint.feature_names {
+        if model.feature_names != industry_features::NAMES {
             return Err("the learned AI model feature layout is incompatible");
         }
 
@@ -67,7 +48,7 @@ impl NeuralModel {
                 .hidden
                 .weights
                 .iter()
-                .any(|weights| weights.len() != checkpoint.feature_names.len())
+                .any(|weights| weights.len() != industry_features::NAMES.len())
         {
             return Err("the learned AI model layer dimensions are incompatible");
         }
@@ -112,82 +93,26 @@ pub(crate) fn plan(
     turn: i32,
     collision_seed: u64,
 ) -> Result<Vec<UnitOrderInput>, &'static str> {
-    HARD.plan(
+    let profile = industry::Profile::for_game(player, collision_seed);
+    let model = MODEL
+        .get_or_init(NeuralModel::load)
+        .as_ref()
+        .map_err(|error| *error)?;
+    let forecast_turn = turn.saturating_add(1);
+    let score_forecast = |board: &Scenario, contacts, purpose| {
+        let visible = visibility::visible_tiles(board, player);
+        let tactical = features::values(board, player, &visible, contacts, forecast_turn, purpose);
+        model.score(industry_features::extend(tactical, board, player, &visible))
+    };
+    artillery_spotters::plan_with_forecast_score(
         scenario,
         player,
         enemy,
         turn,
         collision_seed,
-        PlanningMode::Learned,
+        profile,
+        score_forecast,
     )
-}
-
-pub(crate) fn plan_industry(
-    scenario: &Scenario,
-    player: PlayerNumber,
-    enemy: &EnemyMemory,
-    turn: i32,
-    collision_seed: u64,
-    profile: industry::Profile,
-) -> Result<Vec<UnitOrderInput>, &'static str> {
-    CHECKPOINT_05B.plan(
-        scenario,
-        player,
-        enemy,
-        turn,
-        collision_seed,
-        PlanningMode::Industry(profile),
-    )
-}
-
-impl Checkpoint {
-    fn plan(
-        &self,
-        scenario: &Scenario,
-        player: PlayerNumber,
-        enemy: &EnemyMemory,
-        turn: i32,
-        collision_seed: u64,
-        mode: PlanningMode,
-    ) -> Result<Vec<UnitOrderInput>, &'static str> {
-        let model = self
-            .model
-            .get_or_init(|| NeuralModel::load(self))
-            .as_ref()
-            .map_err(|error| *error)?;
-        let forecast_turn = turn.saturating_add(1);
-        let territory = match mode {
-            PlanningMode::ArtillerySpotters | PlanningMode::Learned => Territory::MapHalf,
-            PlanningMode::Industry(_) => Territory::NearestFactory,
-        };
-        let score_forecast = |board: &Scenario, contacts, purpose| {
-            let visible = visibility::visible_tiles(board, player);
-            let tactical = features::values(
-                board,
-                player,
-                &visible,
-                contacts,
-                forecast_turn,
-                purpose,
-                territory,
-            );
-            match mode {
-                PlanningMode::ArtillerySpotters | PlanningMode::Learned => model.score(tactical),
-                PlanningMode::Industry(_) => {
-                    model.score(industry_features::extend(tactical, board, player, &visible))
-                }
-            }
-        };
-        artillery_spotters::plan_with_forecast_score(
-            scenario,
-            player,
-            enemy,
-            turn,
-            collision_seed,
-            mode,
-            score_forecast,
-        )
-    }
 }
 
 #[cfg(test)]
@@ -200,31 +125,16 @@ mod tests {
     };
 
     #[test]
-    fn checkpoint_matches_reference_scores() -> TestResult {
-        let model = NeuralModel::load(&HARD)?;
-        // Reference scores from the tournament checkpoint.
-        assert_eq!(model.score([0.0; features::COUNT]), -1322);
-        let mut input = [0.0; features::COUNT];
-        let (base, resupply) = input.split_last_chunk_mut::<5>().fixture()?;
-        for (index, feature) in base.iter_mut().enumerate() {
-            *feature = index as f64 / 100.0;
-        }
-        *resupply = [1.0, 0.0, 1.0, 0.0, 1.0 / 192.0];
-        assert_eq!(model.score(input), -1309);
-        Ok(())
-    }
-
-    #[test]
-    fn checkpoint_05b_matches_the_55_input_league_evaluator() -> TestResult {
-        let model = NeuralModel::load(&CHECKPOINT_05B)?;
+    fn checkpoint_05d_matches_the_55_input_league_evaluator() -> TestResult {
+        let model = NeuralModel::load()?;
         let mut input = [0.0; industry_features::COUNT];
-        assert_eq!(model.score(input), -532);
+        assert_eq!(model.score(input), -599);
         for (index, value) in input.iter_mut().enumerate() {
             *value = index as f64 / 100.0;
         }
-        assert_eq!(model.score(input), -887);
+        assert_eq!(model.score(input), -948);
         input.get_mut(features::COUNT..).fixture()?.fill(0.0);
-        assert_eq!(model.score(input), -832);
+        assert_eq!(model.score(input), -764);
         Ok(())
     }
 
@@ -258,15 +168,7 @@ mod tests {
         let extract = |board: &Scenario| {
             let player = PlayerNumber::Player1;
             let visible = visibility::visible_tiles(board, player);
-            features::values(
-                board,
-                player,
-                &visible,
-                0,
-                1,
-                ForecastPurpose::Resupply,
-                Territory::MapHalf,
-            )
+            features::values(board, player, &visible, 0, 1, ForecastPurpose::Resupply)
         };
         let before = extract(&board);
         let visible_enemy = board.units.get_mut(1).fixture()?;

@@ -846,7 +846,7 @@ update msg page =
                             Ok (Just flags) ->
                                 let
                                     ( model, eff ) =
-                                        GamePage.init shared origin flags
+                                        GamePage.init id shared origin flags
                                 in
                                 ( Game id model
                                 , E.map (GameMsg id) eff

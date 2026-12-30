@@ -396,6 +396,11 @@ buildings, then made the winter version. The local prompts are
 `city-modern-prompt.txt`, `city-modern-framing-prompt.txt` and
 `snowy-city-modern-prompt.txt` alongside the masters.
 
+`ruined-city.png` and `snowy-ruined-city.png` show the same street after
+the city reaches zero HP. Both retain the original road height and formation
+settings. ImageGen used `city.png` for the ruins and the ruins for the snow
+variant. The matching `-prompt.txt` files sit alongside the local masters.
+
 `Game.View.CombatTheater` selects scenery using each participant's occupied building
 or terrain and the map theme. Local masters and generation/edit prompts are under
 `artwork/combat/backdrops/anime-v1/`. Export them with

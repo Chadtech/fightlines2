@@ -166,7 +166,10 @@ combatStats stats =
             indirect : List Stat
             indirect =
                 if stats.combat.indirectRange > 0 then
-                    [ { label = "indirect fire range"
+                    [ { label = "supplies / indirect shot"
+                      , value = String.fromInt stats.combat.indirectShotCost
+                      }
+                    , { label = "indirect fire range"
                       , value = String.fromInt stats.combat.indirectRange ++ " tiles (radius)"
                       }
                     ]
@@ -176,7 +179,7 @@ combatStats stats =
 
             armed : List Stat
             armed =
-                [ { label = "supplies / attack"
+                [ { label = "supplies / direct shot"
                   , value = String.fromInt stats.combat.shotCost
                   }
                 , { label = "supplies / readiness"

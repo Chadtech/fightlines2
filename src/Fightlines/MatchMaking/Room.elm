@@ -839,8 +839,7 @@ dialog mobile ticket model =
                 if activeAlert model then
                     [ H.p [ A.css [ S.m0 ], Aria.role Aria.Status ]
                         [ H.text "alert set. you can close this tab. we’ll send one text if someone joins matchmaking within 24 hours of confirmation." ]
-                    , H.div
-                        [ A.css [ S.row, S.g2, S.flexWrap ] ]
+                    , Dialog.footer
                         [ cancelAlertButton "turn off alert" model
                         , close
                         ]
@@ -928,8 +927,7 @@ alertForm model close =
             ]
         , H.p [ A.css [ S.m0, S.textGray4 ] ]
             [ H.text "enter your cell phone number with + and your country code. we’ll send a verification text via textbelt. confirming the code opts you in to one additional text if someone joins matchmaking in the following 24 hours." ]
-        , H.div
-            [ A.css [ S.row, S.g2, S.flexWrap ] ]
+        , Dialog.footer
             [ Button.toHtml submit
             , close
             ]
@@ -964,8 +962,7 @@ verificationForm model close =
             ]
         , H.p [ A.css [ S.m0, S.textGray4 ] ]
             [ H.text "enter the code from your text within 10 minutes to agree to one matchmaking text. if it doesn’t arrive, cancel verification to try again." ]
-        , H.div
-            [ A.css [ S.row, S.g2, S.flexWrap ] ]
+        , Dialog.footer
             [ Button.toHtml submit
             , cancelAlertButton "cancel verification" model
             , close

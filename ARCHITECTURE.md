@@ -10,7 +10,7 @@ orders against the authoritative board. The prior prototype lives in `old/`.
 | Session identity, lobby setup, and matchmaking | [`store.rs`](src/store.rs), [`lobby.rs`](src/lobby.rs), [`match_making.rs`](src/match_making.rs) |
 | Turn submission, inactivity, and results | [`game.rs`](src/game.rs), [`game_activity.rs`](src/game_activity.rs), [`turns.rs`](src/turns.rs) |
 | Rules and resolution | [`unit_order.rs`](src/unit_order.rs), [`movement.rs`](src/movement.rs), [`movement_resolution.rs`](src/movement_resolution.rs), [`combat.rs`](src/combat.rs), [`supplies.rs`](src/supplies.rs) |
-| AI planning and logistics | [Easy](src/ai/easy.rs), [Medium](src/ai/artillery_spotters.rs), [Hard](src/ai/learned.rs), [`ai.rs`](src/ai.rs), [logistics](src/ai/logistics.rs), [transport](src/ai/transport.rs) |
+| AI planning and logistics | [Frontier-3 search](src/ai/search.rs), [spatial scoring](src/ai/spatial.rs), [position evaluation](src/ai/learned.rs), [tactics](src/ai/artillery_spotters.rs), [factories](src/ai/industry.rs), [logistics](src/ai/search/operations.rs) |
 | Editable orders and live turn phases | [`GamePage`](src/Fightlines/Page/GamePage.elm), [`CurrentTurn`](src/Game/CurrentTurn.elm), [`TurnLifecycle`](src/Game/TurnLifecycle.elm), [`OrderPlanning`](src/Game/OrderPlanning.elm) |
 | Fog, replay, and presentation | [`visibility.rs`](src/visibility.rs), [`game_archive.rs`](src/game_archive.rs), [`TurnPlayback`](src/Game/TurnPlayback.elm), [`PlaybackPresentation`](src/Game/PlaybackPresentation.elm), [`Replay`](src/Game/Replay.elm) |
 | Runtime maps and authoring | [`map_id.rs`](src/map_id.rs), [`map_definition.rs`](src/map_definition.rs), [`map_editor.rs`](src/map_editor.rs), [`MapEditor`](src/DevTools/Page/MapEditor.elm) |
@@ -70,6 +70,12 @@ for UI decisions, the [map guide](docs/MAPS.md) for map authoring, and the
   ambush shots. Attack movers can answer later frontal collisions in either
   phase while they can afford another shot and upkeep. Indirect fire follows
   that phase. Replenishment precedes upkeep and exhaustion.
+- [Factory orders](src/factory.rs) reserve crate placements, truck preloads
+  and destination pickups against one balance per factory, including that
+  turn's purchases. [Elm](src/Game/Factory.elm) projects the same stock and
+  limits refunds to unassigned purchases. Resolution credits purchases before
+  deployments. Only units occupy production slots. Offline verification keeps
+  the old two-turn crate countdown for format 5 game logs.
 - Each refinery owns its fuel in `Building.stock`. [Factory fuel](src/factory/fuel.rs)
   reserves destination drum pickups against opening stock, then allocates fuel
   in deployment order. Fill each vehicle's tank before its preloaded drums.
@@ -85,8 +91,9 @@ for UI decisions, the [map guide](docs/MAPS.md) for map authoring, and the
   orders starting at their exits. Attach those follow-ups to the validated
   deployment so a contested spawn skips them too. Return the transport and
   follow-ups in the owner's accepted orders for the waiting view.
-  A deploying truck can also order a separate drum pickup.
-  Reserve those drums at the end of its route
+  A deploying truck can load at a supply or fuel depot under the same stock
+  and berth rules as an existing truck. Only a friendly refinery pickup
+  reserves a specific fuel amount. Reserve it at the end of the route
   or at the deployment square if the truck holds. Only successful
   deployments join ordinary transport orders. Load the reserved amount after
   combat only if the truck reaches the intact friendly refinery. Each surviving
@@ -105,10 +112,12 @@ for UI decisions, the [map guide](docs/MAPS.md) for map authoring, and the
   Failed writes preserve the prior state. Retrying a locked submission
   preserves the accepted orders. Resignation and inactivity record terminal
   outcomes without resolving pending orders.
-- AI candidates run through the ordinary engine using the pre-turn observation,
-  assumed enemy resources, and a bounded set of responses. The AI receives
-  neither hidden units nor the submitted human plan. Human and AI orders commit
-  together. A server-wide permit covers AI planning through publication.
+- Lobby and matchmaking games use the same AI controller. Frontier-3 scores
+  legal plans using its pre-turn view, previous sightings, its own inventory
+  and assumed enemy resources. Keep hidden units and submitted human orders
+  out of the search. Only the selected plan updates AI memory. Commit that
+  memory together with the resolved turn after successful archive publication.
+  A server-wide permit covers AI planning through publication.
 - [`game_log.rs`](src/game_log.rs) owns versioned archives. Preserve readers for
   earlier records when extending the format. Browser replay shows captured
   boards and frames. Replay inspection reconstructs orders for successful

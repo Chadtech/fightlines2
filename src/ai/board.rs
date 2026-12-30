@@ -87,17 +87,13 @@ impl OrderSight<'_> {
     }
 
     fn ready_gun_positions(&self) -> impl Iterator<Item = Coordinate> + '_ {
-        let rules = combat::rules(UnitKind::FieldGun);
         self.observed.units.iter().filter_map(move |ally| {
-            let supplies = ally.supplies();
             (ally.unit_id() != self.unit
                 && ally.player_number() == self.player
-                && ally.kind() == UnitKind::FieldGun
                 && ally.is_alive()
-                && supplies.current()
-                    >= supplies.upkeep_per_turn() + rules.readiness_cost + rules.shot_cost)
-                .then(|| ally.board_position())
-                .flatten()
+                && combat::can_afford_indirect_fire(ally))
+            .then(|| ally.board_position())
+            .flatten()
         })
     }
 

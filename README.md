@@ -77,14 +77,13 @@ responses. Playback and camera framing use those filtered observations.
 
 ### Tactical AI that uses the game engine
 
-Easy uses a simpler planner, Medium uses Artillery Spotters, and Hard uses a
-trained model to score positions in the Artillery Spotters search. All three
-use the shared turn validator and resolver to compare stationary and advancing
-responses when they see an enemy. Planning uses observed enemies and assumed
-resources, while truck coordination weighs transport, supply, and fuel needs.
+Frontier-3 plays the AI side in lobbies and matchmaking. It uses the game
+engine to forecast combat, then ranks complete turns, tactical changes and
+logistics options. It can buy and deploy reinforcements on factory maps.
+Its plans use its own view of the battlefield and previous sightings.
 
-[Easy](src/ai/easy.rs) · [Medium](src/ai/artillery_spotters.rs) ·
-[Hard](src/ai/learned.rs) · [Logistics](src/ai/logistics.rs)
+[Turn search](src/ai/search.rs) · [Tactics](src/ai/artillery_spotters.rs) ·
+[Factories](src/ai/industry.rs) · [Logistics](src/ai/search/operations.rs)
 
 ### Recorded games as a debugging tool
 

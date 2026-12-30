@@ -4,6 +4,7 @@ module Fightlines.View.GameMenu exposing
     , closeButtonHtmlId
     , dialog
     , dialogHtmlId
+    , headerHtmlId
     , panel
     , resignationCancelButtonHtmlId
     , resignationDialog
@@ -68,6 +69,11 @@ type alias Panel =
 buttonHtmlId : String
 buttonHtmlId =
     "game-menu-button"
+
+
+headerHtmlId : String
+headerHtmlId =
+    "game-header"
 
 
 chatButtonHtmlId : String
@@ -220,7 +226,8 @@ panel config =
                 ]
     in
     H.section
-        [ Aria.label "game header"
+        [ A.id headerHtmlId
+        , Aria.label "game header"
         , A.css
             [ S.grid
             , S.itemsCenter
@@ -532,11 +539,11 @@ resignationDialog config =
         [ H.p
             []
             [ H.text explanation ]
-        , Button.primary "keep fighting" ResignationCanceled
-            |> Button.fullWidth
-            |> Button.withHtmlId resignationCancelButtonHtmlId
-            |> Button.toHtml
-        , Button.danger confirmLabel ResignationConfirmed
-            |> Button.fullWidth
-            |> Button.toHtml
+        , Dialog.footer
+            [ Button.primary "keep fighting" ResignationCanceled
+                |> Button.withHtmlId resignationCancelButtonHtmlId
+                |> Button.toHtml
+            , Button.danger confirmLabel ResignationConfirmed
+                |> Button.toHtml
+            ]
         ]

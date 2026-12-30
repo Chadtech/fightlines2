@@ -28,7 +28,7 @@ impl Environment {
         if self == Self::Production {
             for argument in arguments {
                 match argument.as_str() {
-                    "--dev-game" | "--map-editor" | "--game-logs" => {
+                    "--dev-game" | "--map-editor" | "--game-logs" | "--playwright-server" => {
                         return Err(io::Error::new(
                             io::ErrorKind::InvalidInput,
                             format!("{argument} is unavailable when FIGHTLINES_ENV=production"),
@@ -66,7 +66,12 @@ mod tests {
 
     #[test]
     fn production_rejects_each_development_server_flag() -> TestResult<()> {
-        for argument in ["--dev-game", "--map-editor", "--game-logs"] {
+        for argument in [
+            "--dev-game",
+            "--map-editor",
+            "--game-logs",
+            "--playwright-server",
+        ] {
             Environment::Development.validate_arguments([argument.into()])?;
             assert!(
                 Environment::Production

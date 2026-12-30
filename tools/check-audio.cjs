@@ -168,8 +168,12 @@ async function main() {
   assert.equal(movementBus.gain.value, 0.3);
   assert.equal(ambienceBus.gain.value, 0.2);
   assert.equal(mixer.voices[4].destination.destination, combatBus, 'infantry fire uses combat volume');
-  await mixer.audio.handleEvent({ play: 'movementCollision' });
-  assert.equal(mixer.voices.at(-1).destination, movementBus, 'collisions use movement volume');
+  for (const play of ['movementCollision', 'truckLoad', 'truckUnload']) {
+    const count = mixer.voices.length;
+    await mixer.audio.handleEvent({ play });
+    assert.equal(mixer.voices.length, count + 1);
+    assert.equal(mixer.voices.at(-1).destination, movementBus, play + ' uses movement volume');
+  }
   await mixer.audio.handleEvent({ play: 'combatSpotlight' });
   assert.equal(mixer.voices.at(-1).destination, combatBus, 'combat spotlight uses combat volume');
   await mixer.audio.handleEvent({ volumes: { ...mix, combat: 0, movement: 55 } });
@@ -287,6 +291,8 @@ async function main() {
     'audio/combat/impact-04.ogg',
     'audio/combat/impact-05.ogg',
     'audio/movement/collision-thud-v1.ogg',
+    'audio/movement/truck-in-v1.ogg',
+    'audio/movement/truck-out-v1.ogg',
     'audio/movement/truck-volvo-6s.ogg',
     'audio/movement/tank-monosfera-6s.ogg',
     'audio/movement/infantry-stib-2x.ogg',

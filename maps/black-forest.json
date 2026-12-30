@@ -1,8 +1,9 @@
 {
+  "description": "each clearing holds sixteen cities, four factories and eight refineries. the pass narrows to a single lane between bends. slip through the trees to flank the road, but bring supplies for the long way around.",
   "releaseStatus": "Released",
-  "description": "large infantry and artillery forces occupy clearings separated by dense woodland. narrow open passages lead toward a central fuel depot, while slow forest routes offer concealed flanks and access to supply glades.",
-  "width": 33,
-  "height": 25,
+  "matchMaking": true,
+  "width": 47,
+  "height": 31,
   "theme": "GreenForest",
   "features": [
     {
@@ -238,6 +239,104 @@
     },
     {
       "position": {
+        "x": 33,
+        "y": 0
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 34,
+        "y": 0
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 35,
+        "y": 0
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 36,
+        "y": 0
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 37,
+        "y": 0
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 38,
+        "y": 0
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 39,
+        "y": 0
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 40,
+        "y": 0
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 41,
+        "y": 0
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 42,
+        "y": 0
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 43,
+        "y": 0
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 44,
+        "y": 0
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 45,
+        "y": 0
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 46,
+        "y": 0
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
         "x": 0,
         "y": 1
       },
@@ -469,6 +568,104 @@
     },
     {
       "position": {
+        "x": 33,
+        "y": 1
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 34,
+        "y": 1
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 35,
+        "y": 1
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 36,
+        "y": 1
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 37,
+        "y": 1
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 38,
+        "y": 1
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 39,
+        "y": 1
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 40,
+        "y": 1
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 41,
+        "y": 1
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 42,
+        "y": 1
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 43,
+        "y": 1
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 44,
+        "y": 1
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 45,
+        "y": 1
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 46,
+        "y": 1
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
         "x": 0,
         "y": 2
       },
@@ -504,7 +701,14 @@
     },
     {
       "position": {
-        "x": 8,
+        "x": 5,
+        "y": 2
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 6,
         "y": 2
       },
       "terrain": "Forest"
@@ -519,20 +723,6 @@
     {
       "position": {
         "x": 10,
-        "y": 2
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 11,
-        "y": 2
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 12,
         "y": 2
       },
       "terrain": "Forest"
@@ -623,6 +813,27 @@
     },
     {
       "position": {
+        "x": 25,
+        "y": 2
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 26,
+        "y": 2
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 27,
+        "y": 2
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
         "x": 28,
         "y": 2
       },
@@ -658,6 +869,104 @@
     },
     {
       "position": {
+        "x": 33,
+        "y": 2
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 34,
+        "y": 2
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 35,
+        "y": 2
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 36,
+        "y": 2
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 37,
+        "y": 2
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 38,
+        "y": 2
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 39,
+        "y": 2
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 40,
+        "y": 2
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 41,
+        "y": 2
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 42,
+        "y": 2
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 43,
+        "y": 2
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 44,
+        "y": 2
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 45,
+        "y": 2
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 46,
+        "y": 2
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
         "x": 0,
         "y": 3
       },
@@ -679,35 +988,14 @@
     },
     {
       "position": {
-        "x": 9,
+        "x": 3,
         "y": 3
       },
       "terrain": "Forest"
     },
     {
       "position": {
-        "x": 10,
-        "y": 3
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 11,
-        "y": 3
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 12,
-        "y": 3
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 13,
+        "x": 4,
         "y": 3
       },
       "terrain": "Forest"
@@ -784,6 +1072,48 @@
     },
     {
       "position": {
+        "x": 24,
+        "y": 3
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 25,
+        "y": 3
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 26,
+        "y": 3
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 27,
+        "y": 3
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 28,
+        "y": 3
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 29,
+        "y": 3
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
         "x": 30,
         "y": 3
       },
@@ -799,6 +1129,104 @@
     {
       "position": {
         "x": 32,
+        "y": 3
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 33,
+        "y": 3
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 34,
+        "y": 3
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 35,
+        "y": 3
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 36,
+        "y": 3
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 37,
+        "y": 3
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 38,
+        "y": 3
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 39,
+        "y": 3
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 40,
+        "y": 3
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 41,
+        "y": 3
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 42,
+        "y": 3
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 43,
+        "y": 3
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 44,
+        "y": 3
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 45,
+        "y": 3
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 46,
         "y": 3
       },
       "terrain": "Forest"
@@ -834,41 +1262,6 @@
     {
       "position": {
         "x": 4,
-        "y": 4
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 10,
-        "y": 4
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 11,
-        "y": 4
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 12,
-        "y": 4
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 13,
-        "y": 4
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 14,
         "y": 4
       },
       "terrain": "Forest"
@@ -931,6 +1324,41 @@
     },
     {
       "position": {
+        "x": 23,
+        "y": 4
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 24,
+        "y": 4
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 25,
+        "y": 4
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 26,
+        "y": 4
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 27,
+        "y": 4
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
         "x": 28,
         "y": 4
       },
@@ -966,6 +1394,104 @@
     },
     {
       "position": {
+        "x": 33,
+        "y": 4
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 34,
+        "y": 4
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 35,
+        "y": 4
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 36,
+        "y": 4
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 37,
+        "y": 4
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 38,
+        "y": 4
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 39,
+        "y": 4
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 40,
+        "y": 4
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 41,
+        "y": 4
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 42,
+        "y": 4
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 43,
+        "y": 4
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 44,
+        "y": 4
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 45,
+        "y": 4
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 46,
+        "y": 4
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
         "x": 0,
         "y": 5
       },
@@ -987,73 +1513,31 @@
     },
     {
       "position": {
-        "x": 3,
-        "y": 5
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 4,
-        "y": 5
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 7,
-        "y": 5
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
         "x": 8,
         "y": 5
       },
-      "terrain": "Forest"
+      "terrain": "RoadSouthEast"
     },
     {
       "position": {
         "x": 9,
         "y": 5
       },
-      "terrain": "Forest"
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 10,
+        "y": 5
+      },
+      "terrain": "RoadEastWest"
     },
     {
       "position": {
         "x": 11,
         "y": 5
       },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 12,
-        "y": 5
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 13,
-        "y": 5
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 14,
-        "y": 5
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 15,
-        "y": 5
-      },
-      "terrain": "Forest"
+      "terrain": "RoadSouthWest"
     },
     {
       "position": {
@@ -1093,6 +1577,13 @@
     {
       "position": {
         "x": 21,
+        "y": 5
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 22,
         "y": 5
       },
       "terrain": "Forest"
@@ -1120,6 +1611,20 @@
     },
     {
       "position": {
+        "x": 26,
+        "y": 5
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 27,
+        "y": 5
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
         "x": 28,
         "y": 5
       },
@@ -1151,6 +1656,104 @@
         "x": 32,
         "y": 5
       },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 33,
+        "y": 5
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 34,
+        "y": 5
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 35,
+        "y": 5
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 36,
+        "y": 5
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 37,
+        "y": 5
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 38,
+        "y": 5
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 39,
+        "y": 5
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 40,
+        "y": 5
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 41,
+        "y": 5
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 42,
+        "y": 5
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 43,
+        "y": 5
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 44,
+        "y": 5
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 45,
+        "y": 5
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 46,
+        "y": 5
+      },
       "terrain": "Forest"
     },
     {
@@ -1169,73 +1772,17 @@
     },
     {
       "position": {
-        "x": 2,
-        "y": 6
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 3,
-        "y": 6
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 4,
-        "y": 6
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 7,
-        "y": 6
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
         "x": 8,
         "y": 6
       },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 9,
-        "y": 6
-      },
-      "terrain": "Forest"
+      "terrain": "RoadNorthSouth"
     },
     {
       "position": {
         "x": 11,
         "y": 6
       },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 13,
-        "y": 6
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 14,
-        "y": 6
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 15,
-        "y": 6
-      },
-      "terrain": "Forest"
+      "terrain": "RoadNorthSouth"
     },
     {
       "position": {
@@ -1267,7 +1814,21 @@
     },
     {
       "position": {
+        "x": 20,
+        "y": 6
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
         "x": 21,
+        "y": 6
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 22,
         "y": 6
       },
       "terrain": "Forest"
@@ -1295,6 +1856,20 @@
     },
     {
       "position": {
+        "x": 26,
+        "y": 6
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 27,
+        "y": 6
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
         "x": 28,
         "y": 6
       },
@@ -1326,6 +1901,97 @@
         "x": 32,
         "y": 6
       },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 33,
+        "y": 6
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 34,
+        "y": 6
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 35,
+        "y": 6
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 36,
+        "y": 6
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 37,
+        "y": 6
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 39,
+        "y": 6
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 40,
+        "y": 6
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 41,
+        "y": 6
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 42,
+        "y": 6
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 43,
+        "y": 6
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 44,
+        "y": 6
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 45,
+        "y": 6
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 46,
+        "y": 6
+      },
       "terrain": "Forest"
     },
     {
@@ -1351,17 +2017,38 @@
     },
     {
       "position": {
-        "x": 11,
+        "x": 5,
         "y": 7
       },
-      "terrain": "Forest"
+      "terrain": "RoadSouthEast"
     },
     {
       "position": {
-        "x": 14,
+        "x": 6,
         "y": 7
       },
-      "terrain": "Forest"
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 7,
+        "y": 7
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 8,
+        "y": 7
+      },
+      "terrain": "RoadNorthWest"
+    },
+    {
+      "position": {
+        "x": 11,
+        "y": 7
+      },
+      "terrain": "RoadNorthSouth"
     },
     {
       "position": {
@@ -1393,7 +2080,77 @@
     },
     {
       "position": {
+        "x": 19,
+        "y": 7
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 20,
+        "y": 7
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
         "x": 21,
+        "y": 7
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 22,
+        "y": 7
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 7
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 24,
+        "y": 7
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 25,
+        "y": 7
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 26,
+        "y": 7
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 27,
+        "y": 7
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 28,
+        "y": 7
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 29,
         "y": 7
       },
       "terrain": "Forest"
@@ -1410,11 +2167,88 @@
         "x": 31,
         "y": 7
       },
-      "terrain": "Forest"
+      "terrain": "Hills"
     },
     {
       "position": {
         "x": 32,
+        "y": 7
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 33,
+        "y": 7
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 34,
+        "y": 7
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 35,
+        "y": 7
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 36,
+        "y": 7
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 40,
+        "y": 7
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 41,
+        "y": 7
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 42,
+        "y": 7
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 43,
+        "y": 7
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 44,
+        "y": 7
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 45,
+        "y": 7
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 46,
         "y": 7
       },
       "terrain": "Forest"
@@ -1428,31 +2262,38 @@
     },
     {
       "position": {
-        "x": 11,
+        "x": 1,
         "y": 8
       },
       "terrain": "Forest"
     },
     {
       "position": {
-        "x": 12,
+        "x": 5,
         "y": 8
       },
-      "terrain": "Forest"
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 11,
+        "y": 8
+      },
+      "terrain": "RoadNorthSouth"
     },
     {
       "position": {
         "x": 13,
         "y": 8
       },
-      "terrain": "Forest"
+      "terrain": "Hills"
     },
     {
       "position": {
         "x": 14,
         "y": 8
       },
-      "terrain": "Forest"
+      "terrain": "Hills"
     },
     {
       "position": {
@@ -1505,7 +2346,168 @@
     },
     {
       "position": {
+        "x": 22,
+        "y": 8
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 8
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 24,
+        "y": 8
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 25,
+        "y": 8
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 26,
+        "y": 8
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 27,
+        "y": 8
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 28,
+        "y": 8
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 29,
+        "y": 8
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 30,
+        "y": 8
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 31,
+        "y": 8
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
         "x": 32,
+        "y": 8
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 33,
+        "y": 8
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 34,
+        "y": 8
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 35,
+        "y": 8
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 37,
+        "y": 8
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 38,
+        "y": 8
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 39,
+        "y": 8
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 40,
+        "y": 8
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 41,
+        "y": 8
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 42,
+        "y": 8
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 43,
+        "y": 8
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 44,
+        "y": 8
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 45,
+        "y": 8
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 46,
         "y": 8
       },
       "terrain": "Forest"
@@ -1526,17 +2528,24 @@
     },
     {
       "position": {
-        "x": 3,
+        "x": 5,
         "y": 9
       },
-      "terrain": "Forest"
+      "terrain": "RoadNorthSouth"
     },
     {
       "position": {
-        "x": 15,
+        "x": 11,
         "y": 9
       },
-      "terrain": "Forest"
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 14,
+        "y": 9
+      },
+      "terrain": "Hills"
     },
     {
       "position": {
@@ -1548,6 +2557,83 @@
     {
       "position": {
         "x": 17,
+        "y": 9
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 18,
+        "y": 9
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 19,
+        "y": 9
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 20,
+        "y": 9
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 21,
+        "y": 9
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 22,
+        "y": 9
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 9
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 24,
+        "y": 9
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 25,
+        "y": 9
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 26,
+        "y": 9
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 27,
+        "y": 9
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 28,
         "y": 9
       },
       "terrain": "Forest"
@@ -1561,6 +2647,13 @@
     },
     {
       "position": {
+        "x": 30,
+        "y": 9
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
         "x": 31,
         "y": 9
       },
@@ -1575,7 +2668,112 @@
     },
     {
       "position": {
+        "x": 33,
+        "y": 9
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 34,
+        "y": 9
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 35,
+        "y": 9
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 36,
+        "y": 9
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 37,
+        "y": 9
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 38,
+        "y": 9
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 39,
+        "y": 9
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 40,
+        "y": 9
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 41,
+        "y": 9
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 42,
+        "y": 9
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 43,
+        "y": 9
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 44,
+        "y": 9
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 45,
+        "y": 9
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 46,
+        "y": 9
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
         "x": 0,
+        "y": 10
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 1,
         "y": 10
       },
       "terrain": "Forest"
@@ -1589,651 +2787,1806 @@
     },
     {
       "position": {
-        "x": 12,
+        "x": 5,
         "y": 10
       },
-      "terrain": "Forest"
+      "terrain": "RoadNorthSouth"
     },
     {
       "position": {
-        "x": 13,
+        "x": 11,
         "y": 10
       },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 15,
-        "y": 10
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 16,
-        "y": 10
-      },
-      "terrain": "Forest"
+      "terrain": "RoadNorthSouth"
     },
     {
       "position": {
         "x": 17,
         "y": 10
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 19,
-        "y": 10
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 20,
-        "y": 10
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 30,
-        "y": 10
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 32,
-        "y": 10
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 1,
-        "y": 11
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 2,
-        "y": 11
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 11,
-        "y": 11
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 12,
-        "y": 11
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 13,
-        "y": 11
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 19,
-        "y": 11
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 20,
-        "y": 11
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 21,
-        "y": 11
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 30,
-        "y": 11
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 31,
-        "y": 11
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 0,
-        "y": 12
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 11,
-        "y": 12
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 12,
-        "y": 12
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 13,
-        "y": 12
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 19,
-        "y": 12
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 20,
-        "y": 12
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 21,
-        "y": 12
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 32,
-        "y": 12
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 1,
-        "y": 13
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 14,
-        "y": 13
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 15,
-        "y": 13
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 16,
-        "y": 13
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 17,
-        "y": 13
       },
       "terrain": "Forest"
     },
     {
       "position": {
         "x": 18,
-        "y": 13
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 31,
-        "y": 13
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 0,
-        "y": 14
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 1,
-        "y": 14
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 3,
-        "y": 14
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 12,
-        "y": 14
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 13,
-        "y": 14
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 14,
-        "y": 14
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 15,
-        "y": 14
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 16,
-        "y": 14
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 17,
-        "y": 14
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 18,
-        "y": 14
+        "y": 10
       },
       "terrain": "Forest"
     },
     {
       "position": {
         "x": 19,
-        "y": 14
+        "y": 10
       },
       "terrain": "Forest"
     },
     {
       "position": {
         "x": 20,
-        "y": 14
+        "y": 10
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 21,
+        "y": 10
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 22,
+        "y": 10
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 10
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 24,
+        "y": 10
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 25,
+        "y": 10
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 26,
+        "y": 10
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 27,
+        "y": 10
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 28,
+        "y": 10
       },
       "terrain": "Forest"
     },
     {
       "position": {
         "x": 29,
-        "y": 14
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 31,
-        "y": 14
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 32,
-        "y": 14
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 0,
-        "y": 15
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 2,
-        "y": 15
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 11,
-        "y": 15
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 12,
-        "y": 15
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 14,
-        "y": 15
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 15,
-        "y": 15
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 16,
-        "y": 15
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 17,
-        "y": 15
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 18,
-        "y": 15
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 20,
-        "y": 15
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 21,
-        "y": 15
+        "y": 10
       },
       "terrain": "Forest"
     },
     {
       "position": {
         "x": 30,
-        "y": 15
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 32,
-        "y": 15
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 0,
-        "y": 16
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 1,
-        "y": 16
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 12,
-        "y": 16
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 13,
-        "y": 16
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 14,
-        "y": 16
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 15,
-        "y": 16
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 16,
-        "y": 16
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 17,
-        "y": 16
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 18,
-        "y": 16
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 19,
-        "y": 16
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 20,
-        "y": 16
+        "y": 10
       },
       "terrain": "Forest"
     },
     {
       "position": {
         "x": 31,
-        "y": 16
+        "y": 10
       },
       "terrain": "Forest"
     },
     {
       "position": {
         "x": 32,
-        "y": 16
+        "y": 10
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 33,
+        "y": 10
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 34,
+        "y": 10
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 35,
+        "y": 10
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 36,
+        "y": 10
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 37,
+        "y": 10
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 38,
+        "y": 10
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 39,
+        "y": 10
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 40,
+        "y": 10
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 41,
+        "y": 10
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 42,
+        "y": 10
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 43,
+        "y": 10
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 44,
+        "y": 10
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 45,
+        "y": 10
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 46,
+        "y": 10
       },
       "terrain": "Forest"
     },
     {
       "position": {
         "x": 0,
-        "y": 17
+        "y": 11
       },
       "terrain": "Forest"
     },
     {
       "position": {
         "x": 1,
-        "y": 17
+        "y": 11
       },
       "terrain": "Forest"
     },
     {
       "position": {
-        "x": 3,
-        "y": 17
+        "x": 5,
+        "y": 11
       },
-      "terrain": "Forest"
+      "terrain": "RoadNorthEast"
     },
     {
       "position": {
-        "x": 11,
-        "y": 17
+        "x": 6,
+        "y": 11
       },
-      "terrain": "Forest"
+      "terrain": "RoadEastWest"
     },
     {
       "position": {
-        "x": 13,
-        "y": 17
+        "x": 7,
+        "y": 11
       },
-      "terrain": "Forest"
+      "terrain": "RoadEastSouthWest"
     },
     {
       "position": {
-        "x": 14,
-        "y": 17
+        "x": 8,
+        "y": 11
       },
-      "terrain": "Forest"
+      "terrain": "RoadEastWest"
     },
     {
       "position": {
-        "x": 15,
-        "y": 17
+        "x": 9,
+        "y": 11
       },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 16,
-        "y": 17
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 17,
-        "y": 17
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 18,
-        "y": 17
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 19,
-        "y": 17
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 21,
-        "y": 17
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 29,
-        "y": 17
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 31,
-        "y": 17
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 32,
-        "y": 17
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 0,
-        "y": 18
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 1,
-        "y": 18
-      },
-      "terrain": "Forest"
+      "terrain": "RoadEastWest"
     },
     {
       "position": {
         "x": 10,
+        "y": 11
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 11,
+        "y": 11
+      },
+      "terrain": "RoadNorthEastWest"
+    },
+    {
+      "position": {
+        "x": 12,
+        "y": 11
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 13,
+        "y": 11
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 14,
+        "y": 11
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 15,
+        "y": 11
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 16,
+        "y": 11
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 17,
+        "y": 11
+      },
+      "terrain": "RoadSouthWest"
+    },
+    {
+      "position": {
+        "x": 18,
+        "y": 11
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 19,
+        "y": 11
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 20,
+        "y": 11
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 21,
+        "y": 11
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 22,
+        "y": 11
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 11
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 24,
+        "y": 11
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 25,
+        "y": 11
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 26,
+        "y": 11
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 27,
+        "y": 11
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 28,
+        "y": 11
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 29,
+        "y": 11
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 30,
+        "y": 11
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 31,
+        "y": 11
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 32,
+        "y": 11
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 33,
+        "y": 11
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 34,
+        "y": 11
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 37,
+        "y": 11
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 38,
+        "y": 11
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 39,
+        "y": 11
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 40,
+        "y": 11
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 41,
+        "y": 11
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 42,
+        "y": 11
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 43,
+        "y": 11
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 44,
+        "y": 11
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 45,
+        "y": 11
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 46,
+        "y": 11
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 0,
+        "y": 12
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 12
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 2,
+        "y": 12
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 7,
+        "y": 12
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 14,
+        "y": 12
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 17,
+        "y": 12
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 18,
+        "y": 12
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 19,
+        "y": 12
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 20,
+        "y": 12
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 21,
+        "y": 12
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 22,
+        "y": 12
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 12
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 24,
+        "y": 12
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 25,
+        "y": 12
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 26,
+        "y": 12
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 27,
+        "y": 12
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 28,
+        "y": 12
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 29,
+        "y": 12
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 30,
+        "y": 12
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 31,
+        "y": 12
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 32,
+        "y": 12
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 33,
+        "y": 12
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 38,
+        "y": 12
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 39,
+        "y": 12
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 41,
+        "y": 12
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 42,
+        "y": 12
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 43,
+        "y": 12
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 44,
+        "y": 12
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 45,
+        "y": 12
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 46,
+        "y": 12
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 0,
+        "y": 13
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 13
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 2,
+        "y": 13
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 7,
+        "y": 13
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 11,
+        "y": 13
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 15,
+        "y": 13
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 17,
+        "y": 13
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 18,
+        "y": 13
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 19,
+        "y": 13
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 20,
+        "y": 13
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 21,
+        "y": 13
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 22,
+        "y": 13
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 13
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 24,
+        "y": 13
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 25,
+        "y": 13
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 26,
+        "y": 13
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 27,
+        "y": 13
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 28,
+        "y": 13
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 29,
+        "y": 13
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 30,
+        "y": 13
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 31,
+        "y": 13
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 38,
+        "y": 13
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 42,
+        "y": 13
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 43,
+        "y": 13
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 44,
+        "y": 13
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 45,
+        "y": 13
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 46,
+        "y": 13
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 0,
+        "y": 14
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 14
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 7,
+        "y": 14
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 11,
+        "y": 14
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 13,
+        "y": 14
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 15,
+        "y": 14
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 16,
+        "y": 14
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 17,
+        "y": 14
+      },
+      "terrain": "RoadNorthEast"
+    },
+    {
+      "position": {
+        "x": 18,
+        "y": 14
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 19,
+        "y": 14
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 20,
+        "y": 14
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 21,
+        "y": 14
+      },
+      "terrain": "RoadSouthWest"
+    },
+    {
+      "position": {
+        "x": 22,
+        "y": 14
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 14
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 24,
+        "y": 14
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 25,
+        "y": 14
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 26,
+        "y": 14
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 27,
+        "y": 14
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 28,
+        "y": 14
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 29,
+        "y": 14
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 30,
+        "y": 14
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 31,
+        "y": 14
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 42,
+        "y": 14
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 43,
+        "y": 14
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 44,
+        "y": 14
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 45,
+        "y": 14
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 46,
+        "y": 14
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 0,
+        "y": 15
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 15
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 2,
+        "y": 15
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 4,
+        "y": 15
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 5,
+        "y": 15
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 6,
+        "y": 15
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 7,
+        "y": 15
+      },
+      "terrain": "RoadNorthEastWest"
+    },
+    {
+      "position": {
+        "x": 8,
+        "y": 15
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 9,
+        "y": 15
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 10,
+        "y": 15
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 11,
+        "y": 15
+      },
+      "terrain": "RoadNorthWest"
+    },
+    {
+      "position": {
+        "x": 14,
+        "y": 15
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 15,
+        "y": 15
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 16,
+        "y": 15
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 17,
+        "y": 15
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 18,
+        "y": 15
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 21,
+        "y": 15
+      },
+      "terrain": "RoadNorthEast"
+    },
+    {
+      "position": {
+        "x": 22,
+        "y": 15
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 15
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 24,
+        "y": 15
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 25,
+        "y": 15
+      },
+      "terrain": "RoadSouthWest"
+    },
+    {
+      "position": {
+        "x": 28,
+        "y": 15
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 29,
+        "y": 15
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 30,
+        "y": 15
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 31,
+        "y": 15
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 32,
+        "y": 15
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 35,
+        "y": 15
+      },
+      "terrain": "RoadSouthEast"
+    },
+    {
+      "position": {
+        "x": 36,
+        "y": 15
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 37,
+        "y": 15
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 38,
+        "y": 15
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 39,
+        "y": 15
+      },
+      "terrain": "RoadEastSouthWest"
+    },
+    {
+      "position": {
+        "x": 40,
+        "y": 15
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 41,
+        "y": 15
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 42,
+        "y": 15
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 44,
+        "y": 15
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 45,
+        "y": 15
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 46,
+        "y": 15
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 0,
+        "y": 16
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 16
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 2,
+        "y": 16
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 3,
+        "y": 16
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 4,
+        "y": 16
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 15,
+        "y": 16
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 16,
+        "y": 16
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 17,
+        "y": 16
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 18,
+        "y": 16
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 19,
+        "y": 16
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 20,
+        "y": 16
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 21,
+        "y": 16
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 22,
+        "y": 16
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 16
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 24,
+        "y": 16
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 25,
+        "y": 16
+      },
+      "terrain": "RoadNorthEast"
+    },
+    {
+      "position": {
+        "x": 26,
+        "y": 16
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 27,
+        "y": 16
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 28,
+        "y": 16
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 29,
+        "y": 16
+      },
+      "terrain": "RoadSouthWest"
+    },
+    {
+      "position": {
+        "x": 30,
+        "y": 16
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 31,
+        "y": 16
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 33,
+        "y": 16
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 35,
+        "y": 16
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 39,
+        "y": 16
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 45,
+        "y": 16
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 46,
+        "y": 16
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 0,
+        "y": 17
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 17
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 2,
+        "y": 17
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 3,
+        "y": 17
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 4,
+        "y": 17
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 8,
+        "y": 17
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 15,
+        "y": 17
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 16,
+        "y": 17
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 17,
+        "y": 17
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 18,
+        "y": 17
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 19,
+        "y": 17
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 20,
+        "y": 17
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 21,
+        "y": 17
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 22,
+        "y": 17
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 17
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 24,
+        "y": 17
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 25,
+        "y": 17
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 26,
+        "y": 17
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 27,
+        "y": 17
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 28,
+        "y": 17
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 29,
+        "y": 17
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 31,
+        "y": 17
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 35,
+        "y": 17
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 39,
+        "y": 17
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 44,
+        "y": 17
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 45,
+        "y": 17
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 46,
+        "y": 17
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 0,
+        "y": 18
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 18
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 2,
+        "y": 18
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 3,
+        "y": 18
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 4,
+        "y": 18
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 5,
+        "y": 18
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 7,
+        "y": 18
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 8,
+        "y": 18
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 13,
         "y": 18
       },
       "terrain": "Forest"
@@ -2269,6 +4622,27 @@
     {
       "position": {
         "x": 18,
+        "y": 18
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 19,
+        "y": 18
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 20,
+        "y": 18
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 21,
         "y": 18
       },
       "terrain": "Forest"
@@ -2282,14 +4656,84 @@
     },
     {
       "position": {
-        "x": 31,
+        "x": 23,
         "y": 18
       },
       "terrain": "Forest"
     },
     {
       "position": {
+        "x": 24,
+        "y": 18
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 25,
+        "y": 18
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 26,
+        "y": 18
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 27,
+        "y": 18
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 28,
+        "y": 18
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 29,
+        "y": 18
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
         "x": 32,
+        "y": 18
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 39,
+        "y": 18
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 44,
+        "y": 18
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 45,
+        "y": 18
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 46,
         "y": 18
       },
       "terrain": "Forest"
@@ -2311,6 +4755,20 @@
     {
       "position": {
         "x": 2,
+        "y": 19
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 3,
+        "y": 19
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 4,
         "y": 19
       },
       "terrain": "Forest"
@@ -2324,7 +4782,28 @@
     },
     {
       "position": {
-        "x": 11,
+        "x": 6,
+        "y": 19
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 7,
+        "y": 19
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 8,
+        "y": 19
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 9,
         "y": 19
       },
       "terrain": "Forest"
@@ -2401,6 +4880,41 @@
     },
     {
       "position": {
+        "x": 22,
+        "y": 19
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 19
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 24,
+        "y": 19
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 25,
+        "y": 19
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 26,
+        "y": 19
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
         "x": 27,
         "y": 19
       },
@@ -2408,21 +4922,112 @@
     },
     {
       "position": {
-        "x": 30,
+        "x": 28,
         "y": 19
       },
       "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 29,
+        "y": 19
+      },
+      "terrain": "RoadNorthEast"
+    },
+    {
+      "position": {
+        "x": 30,
+        "y": 19
+      },
+      "terrain": "RoadEastWest"
     },
     {
       "position": {
         "x": 31,
         "y": 19
       },
-      "terrain": "Forest"
+      "terrain": "RoadEastWest"
     },
     {
       "position": {
         "x": 32,
+        "y": 19
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 33,
+        "y": 19
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 34,
+        "y": 19
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 35,
+        "y": 19
+      },
+      "terrain": "RoadEastSouthWest"
+    },
+    {
+      "position": {
+        "x": 36,
+        "y": 19
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 37,
+        "y": 19
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 38,
+        "y": 19
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 39,
+        "y": 19
+      },
+      "terrain": "RoadNorthEastWest"
+    },
+    {
+      "position": {
+        "x": 40,
+        "y": 19
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 41,
+        "y": 19
+      },
+      "terrain": "RoadSouthWest"
+    },
+    {
+      "position": {
+        "x": 45,
+        "y": 19
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 46,
         "y": 19
       },
       "terrain": "Forest"
@@ -2457,6 +5062,27 @@
     },
     {
       "position": {
+        "x": 4,
+        "y": 20
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 5,
+        "y": 20
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 6,
+        "y": 20
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
         "x": 7,
         "y": 20
       },
@@ -2464,7 +5090,28 @@
     },
     {
       "position": {
+        "x": 8,
+        "y": 20
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 9,
+        "y": 20
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
         "x": 10,
+        "y": 20
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 11,
         "y": 20
       },
       "terrain": "Forest"
@@ -2534,7 +5181,28 @@
     },
     {
       "position": {
+        "x": 21,
+        "y": 20
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
         "x": 22,
+        "y": 20
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 20
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 24,
         "y": 20
       },
       "terrain": "Forest"
@@ -2548,6 +5216,27 @@
     },
     {
       "position": {
+        "x": 26,
+        "y": 20
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 27,
+        "y": 20
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 28,
+        "y": 20
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
         "x": 29,
         "y": 20
       },
@@ -2555,21 +5244,35 @@
     },
     {
       "position": {
-        "x": 30,
+        "x": 35,
+        "y": 20
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 41,
+        "y": 20
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 44,
         "y": 20
       },
       "terrain": "Forest"
     },
     {
       "position": {
-        "x": 31,
+        "x": 45,
         "y": 20
       },
       "terrain": "Forest"
     },
     {
       "position": {
-        "x": 32,
+        "x": 46,
         "y": 20
       },
       "terrain": "Forest"
@@ -2611,7 +5314,42 @@
     },
     {
       "position": {
+        "x": 5,
+        "y": 21
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 6,
+        "y": 21
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 7,
+        "y": 21
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 8,
+        "y": 21
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
         "x": 9,
+        "y": 21
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 10,
         "y": 21
       },
       "terrain": "Forest"
@@ -2695,7 +5433,42 @@
     },
     {
       "position": {
+        "x": 22,
+        "y": 21
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
         "x": 23,
+        "y": 21
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 24,
+        "y": 21
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 25,
+        "y": 21
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 26,
+        "y": 21
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 27,
         "y": 21
       },
       "terrain": "Forest"
@@ -2723,14 +5496,35 @@
     },
     {
       "position": {
-        "x": 31,
+        "x": 32,
+        "y": 21
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 35,
+        "y": 21
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 41,
+        "y": 21
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 45,
         "y": 21
       },
       "terrain": "Forest"
     },
     {
       "position": {
-        "x": 32,
+        "x": 46,
         "y": 21
       },
       "terrain": "Forest"
@@ -2793,17 +5587,17 @@
     },
     {
       "position": {
-        "x": 9,
+        "x": 8,
         "y": 22
       },
-      "terrain": "Forest"
+      "terrain": "Hills"
     },
     {
       "position": {
-        "x": 10,
+        "x": 9,
         "y": 22
       },
-      "terrain": "Forest"
+      "terrain": "Hills"
     },
     {
       "position": {
@@ -2898,6 +5692,13 @@
     },
     {
       "position": {
+        "x": 24,
+        "y": 22
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
         "x": 25,
         "y": 22
       },
@@ -2948,6 +5749,41 @@
     {
       "position": {
         "x": 32,
+        "y": 22
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 33,
+        "y": 22
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 35,
+        "y": 22
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 41,
+        "y": 22
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 45,
+        "y": 22
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 46,
         "y": 22
       },
       "terrain": "Forest"
@@ -3003,27 +5839,6 @@
     },
     {
       "position": {
-        "x": 7,
-        "y": 23
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 8,
-        "y": 23
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
-        "x": 9,
-        "y": 23
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
         "x": 10,
         "y": 23
       },
@@ -3055,14 +5870,14 @@
         "x": 14,
         "y": 23
       },
-      "terrain": "Forest"
+      "terrain": "Hills"
     },
     {
       "position": {
         "x": 15,
         "y": 23
       },
-      "terrain": "Forest"
+      "terrain": "Hills"
     },
     {
       "position": {
@@ -3178,7 +5993,56 @@
     },
     {
       "position": {
-        "x": 32,
+        "x": 35,
+        "y": 23
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 38,
+        "y": 23
+      },
+      "terrain": "RoadSouthEast"
+    },
+    {
+      "position": {
+        "x": 39,
+        "y": 23
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 40,
+        "y": 23
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 41,
+        "y": 23
+      },
+      "terrain": "RoadNorthWest"
+    },
+    {
+      "position": {
+        "x": 44,
+        "y": 23
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 45,
+        "y": 23
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 46,
         "y": 23
       },
       "terrain": "Forest"
@@ -3241,13 +6105,6 @@
     },
     {
       "position": {
-        "x": 8,
-        "y": 24
-      },
-      "terrain": "Forest"
-    },
-    {
-      "position": {
         "x": 9,
         "y": 24
       },
@@ -3286,7 +6143,7 @@
         "x": 14,
         "y": 24
       },
-      "terrain": "Forest"
+      "terrain": "Hills"
     },
     {
       "position": {
@@ -3402,15 +6259,1779 @@
     },
     {
       "position": {
-        "x": 31,
+        "x": 35,
+        "y": 24
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 38,
+        "y": 24
+      },
+      "terrain": "RoadNorthSouth"
+    },
+    {
+      "position": {
+        "x": 45,
         "y": 24
       },
       "terrain": "Forest"
     },
     {
       "position": {
-        "x": 32,
+        "x": 46,
         "y": 24
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 0,
+        "y": 25
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 25
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 2,
+        "y": 25
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 3,
+        "y": 25
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 4,
+        "y": 25
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 5,
+        "y": 25
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 6,
+        "y": 25
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 7,
+        "y": 25
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 8,
+        "y": 25
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 9,
+        "y": 25
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 10,
+        "y": 25
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 11,
+        "y": 25
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 12,
+        "y": 25
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 13,
+        "y": 25
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 14,
+        "y": 25
+      },
+      "terrain": "Hills"
+    },
+    {
+      "position": {
+        "x": 15,
+        "y": 25
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 16,
+        "y": 25
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 17,
+        "y": 25
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 18,
+        "y": 25
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 19,
+        "y": 25
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 20,
+        "y": 25
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 21,
+        "y": 25
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 22,
+        "y": 25
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 25
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 24,
+        "y": 25
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 25,
+        "y": 25
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 26,
+        "y": 25
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 27,
+        "y": 25
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 28,
+        "y": 25
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 29,
+        "y": 25
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 30,
+        "y": 25
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 35,
+        "y": 25
+      },
+      "terrain": "RoadNorthEast"
+    },
+    {
+      "position": {
+        "x": 36,
+        "y": 25
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 37,
+        "y": 25
+      },
+      "terrain": "RoadEastWest"
+    },
+    {
+      "position": {
+        "x": 38,
+        "y": 25
+      },
+      "terrain": "RoadNorthWest"
+    },
+    {
+      "position": {
+        "x": 44,
+        "y": 25
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 45,
+        "y": 25
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 46,
+        "y": 25
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 0,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 2,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 3,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 4,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 5,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 6,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 7,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 8,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 9,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 10,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 11,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 12,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 13,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 14,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 15,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 16,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 17,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 18,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 19,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 20,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 21,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 22,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 24,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 25,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 26,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 27,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 28,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 29,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 30,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 31,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 42,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 43,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 44,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 45,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 46,
+        "y": 26
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 0,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 2,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 3,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 4,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 5,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 6,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 7,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 8,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 9,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 10,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 11,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 12,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 13,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 14,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 15,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 16,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 17,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 18,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 19,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 20,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 21,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 22,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 24,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 25,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 26,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 27,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 28,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 29,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 30,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 31,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 32,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 42,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 43,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 44,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 45,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 46,
+        "y": 27
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 0,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 2,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 3,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 4,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 5,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 6,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 7,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 8,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 9,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 10,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 11,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 12,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 13,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 14,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 15,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 16,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 17,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 18,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 19,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 20,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 21,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 22,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 24,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 25,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 26,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 27,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 28,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 29,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 30,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 31,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 32,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 33,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 36,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 37,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 40,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 41,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 42,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 43,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 44,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 45,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 46,
+        "y": 28
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 0,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 2,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 3,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 4,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 5,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 6,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 7,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 8,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 9,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 10,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 11,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 12,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 13,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 14,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 15,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 16,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 17,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 18,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 19,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 20,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 21,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 22,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 24,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 25,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 26,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 27,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 28,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 29,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 30,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 31,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 32,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 33,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 34,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 35,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 36,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 37,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 38,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 39,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 40,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 41,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 42,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 43,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 44,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 45,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 46,
+        "y": 29
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 0,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 1,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 2,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 3,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 4,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 5,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 6,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 7,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 8,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 9,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 10,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 11,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 12,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 13,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 14,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 15,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 16,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 17,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 18,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 19,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 20,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 21,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 22,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 23,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 24,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 25,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 26,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 27,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 28,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 29,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 30,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 31,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 32,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 33,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 34,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 35,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 36,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 37,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 38,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 39,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 40,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 41,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 42,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 43,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 44,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 45,
+        "y": 30
+      },
+      "terrain": "Forest"
+    },
+    {
+      "position": {
+        "x": 46,
+        "y": 30
       },
       "terrain": "Forest"
     }
@@ -3418,78 +8039,477 @@
   "depots": [
     {
       "position": {
-        "x": 16,
-        "y": 12
+        "x": 6,
+        "y": 8
       },
-      "kind": "Fuel"
+      "kind": "Factory",
+      "owner": "Player1"
     },
     {
       "position": {
-        "x": 24,
-        "y": 14
+        "x": 10,
+        "y": 8
       },
-      "kind": "Supply"
-    },
-    {
-      "position": {
-        "x": 8,
-        "y": 14
-      },
-      "kind": "Supply"
+      "kind": "Factory",
+      "owner": "Player1"
     },
     {
       "position": {
         "x": 6,
-        "y": 3
+        "y": 12
       },
-      "kind": "Supply"
-    },
-    {
-      "position": {
-        "x": 4,
-        "y": 10
-      },
-      "kind": "Supply"
-    },
-    {
-      "position": {
-        "x": 4,
-        "y": 16
-      },
-      "kind": "Supply"
+      "kind": "Factory",
+      "owner": "Player1"
     },
     {
       "position": {
         "x": 10,
         "y": 12
       },
-      "kind": "Supply"
+      "kind": "Factory",
+      "owner": "Player1"
     },
     {
       "position": {
-        "x": 26,
-        "y": 3
+        "x": 6,
+        "y": 4
       },
-      "kind": "Supply"
+      "kind": "City",
+      "owner": "Player1"
     },
     {
       "position": {
-        "x": 28,
+        "x": 7,
+        "y": 5
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 12,
+        "y": 6
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 3,
+        "y": 8
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 4,
+        "y": 10
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 10,
+        "y": 9
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 8,
+        "y": 13
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 11,
+        "y": 16
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 5,
+        "y": 6
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 12,
+        "y": 8
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 5,
+        "y": 12
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 10,
+        "y": 14
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 9,
+        "y": 6
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 6,
+        "y": 10
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 3,
+        "y": 15
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 6,
+        "y": 16
+      },
+      "kind": "City",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 7,
+        "y": 8
+      },
+      "kind": "Refinery",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 7,
+        "y": 9
+      },
+      "kind": "Refinery",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 9,
+        "y": 8
+      },
+      "kind": "Refinery",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 9,
+        "y": 9
+      },
+      "kind": "Refinery",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 5,
+        "y": 13
+      },
+      "kind": "Refinery",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 6,
+        "y": 13
+      },
+      "kind": "Refinery",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 9,
+        "y": 12
+      },
+      "kind": "Refinery",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 9,
+        "y": 13
+      },
+      "kind": "Refinery",
+      "owner": "Player1"
+    },
+    {
+      "position": {
+        "x": 8,
         "y": 10
       },
       "kind": "Supply"
     },
     {
       "position": {
-        "x": 28,
-        "y": 16
+        "x": 16,
+        "y": 12
       },
       "kind": "Supply"
     },
     {
       "position": {
-        "x": 22,
-        "y": 12
+        "x": 40,
+        "y": 22
+      },
+      "kind": "Factory",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 36,
+        "y": 22
+      },
+      "kind": "Factory",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 40,
+        "y": 18
+      },
+      "kind": "Factory",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 36,
+        "y": 18
+      },
+      "kind": "Factory",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 40,
+        "y": 26
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 39,
+        "y": 25
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 34,
+        "y": 24
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 43,
+        "y": 22
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 42,
+        "y": 20
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 36,
+        "y": 21
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 38,
+        "y": 17
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 35,
+        "y": 14
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 41,
+        "y": 24
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 34,
+        "y": 22
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 41,
+        "y": 18
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 36,
+        "y": 16
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 37,
+        "y": 24
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 40,
+        "y": 20
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 43,
+        "y": 15
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 40,
+        "y": 14
+      },
+      "kind": "City",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 39,
+        "y": 22
+      },
+      "kind": "Refinery",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 39,
+        "y": 21
+      },
+      "kind": "Refinery",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 37,
+        "y": 22
+      },
+      "kind": "Refinery",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 37,
+        "y": 21
+      },
+      "kind": "Refinery",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 41,
+        "y": 17
+      },
+      "kind": "Refinery",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 40,
+        "y": 17
+      },
+      "kind": "Refinery",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 37,
+        "y": 18
+      },
+      "kind": "Refinery",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 37,
+        "y": 17
+      },
+      "kind": "Refinery",
+      "owner": "Player2"
+    },
+    {
+      "position": {
+        "x": 38,
+        "y": 20
+      },
+      "kind": "Supply"
+    },
+    {
+      "position": {
+        "x": 30,
+        "y": 18
       },
       "kind": "Supply"
     }
@@ -3498,8 +8518,8 @@
     {
       "id": 1,
       "position": {
-        "x": 9,
-        "y": 7
+        "x": 14,
+        "y": 10
       },
       "playerNumber": "Player1",
       "kind": "Infantry",
@@ -3508,8 +8528,8 @@
     {
       "id": 2,
       "position": {
-        "x": 9,
-        "y": 9
+        "x": 15,
+        "y": 12
       },
       "playerNumber": "Player1",
       "kind": "Infantry",
@@ -3518,8 +8538,8 @@
     {
       "id": 3,
       "position": {
-        "x": 9,
-        "y": 11
+        "x": 17,
+        "y": 13
       },
       "playerNumber": "Player1",
       "kind": "Infantry",
@@ -3528,8 +8548,8 @@
     {
       "id": 4,
       "position": {
-        "x": 9,
-        "y": 13
+        "x": 13,
+        "y": 14
       },
       "playerNumber": "Player1",
       "kind": "Infantry",
@@ -3538,247 +8558,77 @@
     {
       "id": 5,
       "position": {
-        "x": 9,
-        "y": 15
+        "x": 14,
+        "y": 11
       },
       "playerNumber": "Player1",
-      "kind": "Infantry",
+      "kind": "Tank",
       "direction": "East"
     },
     {
       "id": 6,
       "position": {
-        "x": 9,
-        "y": 17
+        "x": 12,
+        "y": 10
       },
       "playerNumber": "Player1",
-      "kind": "Infantry",
+      "kind": "FieldGun",
       "direction": "East"
     },
     {
       "id": 7,
       "position": {
-        "x": 10,
+        "x": 11,
         "y": 10
       },
       "playerNumber": "Player1",
-      "kind": "Infantry",
+      "kind": "Truck",
       "direction": "East"
     },
     {
       "id": 8,
       "position": {
-        "x": 10,
-        "y": 14
+        "x": 8,
+        "y": 15
       },
       "playerNumber": "Player1",
-      "kind": "Infantry",
+      "kind": "Truck",
       "direction": "East"
     },
     {
       "id": 9,
       "position": {
-        "x": 8,
-        "y": 8
+        "x": 32,
+        "y": 20
       },
-      "playerNumber": "Player1",
+      "playerNumber": "Player2",
       "kind": "Infantry",
-      "direction": "East"
+      "direction": "West"
     },
     {
       "id": 10,
       "position": {
-        "x": 8,
-        "y": 16
+        "x": 31,
+        "y": 18
       },
-      "playerNumber": "Player1",
+      "playerNumber": "Player2",
       "kind": "Infantry",
-      "direction": "East"
+      "direction": "West"
     },
     {
       "id": 11,
       "position": {
-        "x": 7,
-        "y": 7
+        "x": 29,
+        "y": 17
       },
-      "playerNumber": "Player1",
-      "kind": "FieldGun",
-      "direction": "East"
+      "playerNumber": "Player2",
+      "kind": "Infantry",
+      "direction": "West"
     },
     {
       "id": 12,
       "position": {
-        "x": 7,
-        "y": 9
-      },
-      "playerNumber": "Player1",
-      "kind": "FieldGun",
-      "direction": "East"
-    },
-    {
-      "id": 13,
-      "position": {
-        "x": 7,
-        "y": 11
-      },
-      "playerNumber": "Player1",
-      "kind": "FieldGun",
-      "direction": "East"
-    },
-    {
-      "id": 14,
-      "position": {
-        "x": 7,
-        "y": 13
-      },
-      "playerNumber": "Player1",
-      "kind": "FieldGun",
-      "direction": "East"
-    },
-    {
-      "id": 15,
-      "position": {
-        "x": 7,
-        "y": 15
-      },
-      "playerNumber": "Player1",
-      "kind": "FieldGun",
-      "direction": "East"
-    },
-    {
-      "id": 16,
-      "position": {
-        "x": 7,
-        "y": 17
-      },
-      "playerNumber": "Player1",
-      "kind": "FieldGun",
-      "direction": "East"
-    },
-    {
-      "id": 17,
-      "position": {
-        "x": 5,
-        "y": 12
-      },
-      "playerNumber": "Player1",
-      "kind": "Truck",
-      "direction": null
-    },
-    {
-      "id": 18,
-      "position": {
-        "x": 5,
-        "y": 14
-      },
-      "playerNumber": "Player1",
-      "kind": "Truck",
-      "direction": null
-    },
-    {
-      "id": 19,
-      "position": {
-        "x": 8,
-        "y": 12
-      },
-      "playerNumber": "Player1",
-      "kind": "Tank",
-      "direction": "East"
-    },
-    {
-      "id": 20,
-      "position": {
-        "x": 23,
-        "y": 7
-      },
-      "playerNumber": "Player2",
-      "kind": "Infantry",
-      "direction": "West"
-    },
-    {
-      "id": 21,
-      "position": {
-        "x": 23,
-        "y": 9
-      },
-      "playerNumber": "Player2",
-      "kind": "Infantry",
-      "direction": "West"
-    },
-    {
-      "id": 22,
-      "position": {
-        "x": 23,
-        "y": 11
-      },
-      "playerNumber": "Player2",
-      "kind": "Infantry",
-      "direction": "West"
-    },
-    {
-      "id": 23,
-      "position": {
-        "x": 23,
-        "y": 13
-      },
-      "playerNumber": "Player2",
-      "kind": "Infantry",
-      "direction": "West"
-    },
-    {
-      "id": 24,
-      "position": {
-        "x": 23,
-        "y": 15
-      },
-      "playerNumber": "Player2",
-      "kind": "Infantry",
-      "direction": "West"
-    },
-    {
-      "id": 25,
-      "position": {
-        "x": 23,
-        "y": 17
-      },
-      "playerNumber": "Player2",
-      "kind": "Infantry",
-      "direction": "West"
-    },
-    {
-      "id": 26,
-      "position": {
-        "x": 22,
-        "y": 10
-      },
-      "playerNumber": "Player2",
-      "kind": "Infantry",
-      "direction": "West"
-    },
-    {
-      "id": 27,
-      "position": {
-        "x": 22,
-        "y": 14
-      },
-      "playerNumber": "Player2",
-      "kind": "Infantry",
-      "direction": "West"
-    },
-    {
-      "id": 28,
-      "position": {
-        "x": 24,
-        "y": 8
-      },
-      "playerNumber": "Player2",
-      "kind": "Infantry",
-      "direction": "West"
-    },
-    {
-      "id": 29,
-      "position": {
-        "x": 24,
+        "x": 33,
         "y": 16
       },
       "playerNumber": "Player2",
@@ -3786,93 +8636,43 @@
       "direction": "West"
     },
     {
-      "id": 30,
+      "id": 13,
       "position": {
-        "x": 25,
-        "y": 7
-      },
-      "playerNumber": "Player2",
-      "kind": "FieldGun",
-      "direction": "West"
-    },
-    {
-      "id": 31,
-      "position": {
-        "x": 25,
-        "y": 9
-      },
-      "playerNumber": "Player2",
-      "kind": "FieldGun",
-      "direction": "West"
-    },
-    {
-      "id": 32,
-      "position": {
-        "x": 25,
-        "y": 11
-      },
-      "playerNumber": "Player2",
-      "kind": "FieldGun",
-      "direction": "West"
-    },
-    {
-      "id": 33,
-      "position": {
-        "x": 25,
-        "y": 13
-      },
-      "playerNumber": "Player2",
-      "kind": "FieldGun",
-      "direction": "West"
-    },
-    {
-      "id": 34,
-      "position": {
-        "x": 25,
-        "y": 15
-      },
-      "playerNumber": "Player2",
-      "kind": "FieldGun",
-      "direction": "West"
-    },
-    {
-      "id": 35,
-      "position": {
-        "x": 25,
-        "y": 17
-      },
-      "playerNumber": "Player2",
-      "kind": "FieldGun",
-      "direction": "West"
-    },
-    {
-      "id": 36,
-      "position": {
-        "x": 27,
-        "y": 12
-      },
-      "playerNumber": "Player2",
-      "kind": "Truck",
-      "direction": null
-    },
-    {
-      "id": 37,
-      "position": {
-        "x": 27,
-        "y": 14
-      },
-      "playerNumber": "Player2",
-      "kind": "Truck",
-      "direction": null
-    },
-    {
-      "id": 38,
-      "position": {
-        "x": 24,
-        "y": 12
+        "x": 32,
+        "y": 19
       },
       "playerNumber": "Player2",
       "kind": "Tank",
+      "direction": "West"
+    },
+    {
+      "id": 14,
+      "position": {
+        "x": 34,
+        "y": 20
+      },
+      "playerNumber": "Player2",
+      "kind": "FieldGun",
+      "direction": "West"
+    },
+    {
+      "id": 15,
+      "position": {
+        "x": 35,
+        "y": 20
+      },
+      "playerNumber": "Player2",
+      "kind": "Truck",
+      "direction": "West"
+    },
+    {
+      "id": 16,
+      "position": {
+        "x": 38,
+        "y": 15
+      },
+      "playerNumber": "Player2",
+      "kind": "Truck",
       "direction": "West"
     }
   ]

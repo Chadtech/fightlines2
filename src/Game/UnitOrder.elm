@@ -96,6 +96,7 @@ available depots unit =
 
             Kind.Tank ->
                 [ Move, AttackMove, Ambush, HoldPosition, StandGround ]
+                    ++ sabotageOrders depots unit
 
             Kind.Truck ->
                 [ Move, HoldPosition ]
@@ -228,15 +229,15 @@ blockedByFuel unit order =
     (order == Move) && (remaining == Just 0)
 
 
-canAffordShot : Unit -> Bool
-canAffordShot unit =
+canAffordShot : Int -> Unit -> Bool
+canAffordShot shotCost unit =
     let
         affordable : UnitResources -> Bool
         affordable resources =
             resources.supplies.current
                 >= (resources.supplies.upkeepPerTurn
                         + unit.combatRules.readinessCost
-                        + unit.combatRules.shotCost
+                        + shotCost
                    )
     in
     Maybe.map affordable unit.resources
@@ -292,7 +293,9 @@ canUse map depots unit order =
                 False
 
     else if order == IndirectFire then
-        (unit.kind == Kind.FieldGun) && Unit.onMap unit && canAffordShot unit
+        (unit.kind == Kind.FieldGun)
+            && Unit.onMap unit
+            && canAffordShot unit.combatRules.indirectShotCost unit
 
     else if (order == Ambush) || (order == StandGround) then
         let
@@ -320,7 +323,7 @@ canUse map depots unit order =
     else if order == AttackMove then
         List.member unit.kind [ Kind.Infantry, Kind.Tank ]
             && Unit.onMap unit
-            && canAffordShot unit
+            && canAffordShot unit.combatRules.shotCost unit
 
     else
         isImplemented order
@@ -337,7 +340,8 @@ sabotageOrders depots unit =
 
                 eligible : Bool
                 eligible =
-                    (unit.kind == Kind.Infantry) && List.any survivingDepot depots
+                    List.member unit.kind [ Kind.Infantry, Kind.Tank ]
+                        && List.any survivingDepot depots
             in
             if eligible then
                 [ Sabotage ]

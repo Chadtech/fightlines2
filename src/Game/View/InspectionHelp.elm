@@ -188,7 +188,7 @@ dialog config help =
                 BuildingHpHelp ->
                     H.p
                         []
-                        [ H.text "each indirect-fire shell removes one hp. occupying infantry can destroy this building in one turn with sabotage. the condition shown in fog was last observed." ]
+                        [ H.text "each indirect-fire shell removes one hp. occupying infantry or tanks can destroy this building in one turn with sabotage. the condition shown in fog was last observed." ]
 
                 DepotStockHelp kind ->
                     H.p
@@ -399,7 +399,7 @@ them from within in a single turn."""
 
         Kind.Tank ->
             """tanks are highly mobile and powerful ground attack units. they pretty much obliterate anything they run into and are the only
-thing effective at destroying entrenched infantry. watch their supply and fuel levels though, as they consume resources quickly."""
+thing effective at destroying entrenched infantry. they can sabotage buildings they occupy. watch their supply and fuel levels though, as they consume resources quickly."""
 
         Kind.Truck ->
             """a fast moving logistics vehicle that can carry cargo but cannot attack. It is highly vulnerable and will suffer devastating losses

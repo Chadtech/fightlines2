@@ -214,8 +214,9 @@ impl Lobby {
         }) {
             return error("another player has joined. the controller cannot be changed.");
         }
-        let opponent = match controller.ai_opponent() {
-            Some(opponent) => {
+        let opponent = match controller {
+            Controller::Human => None,
+            Controller::Ai => {
                 let ai_name = PlayerName::parse("AI player")
                     .ok_or_else(|| FieldError::from("the AI name is invalid."))?;
                 let host = self
@@ -225,11 +226,10 @@ impl Lobby {
                     .ok_or("the lobby has no host.")?;
                 Some(Player {
                     player_number: host.player_number.opponent(),
-                    controller: PlayerController::Ai(opponent),
+                    controller: PlayerController::Ai,
                     name: ai_name,
                 })
             }
-            None => None,
         };
         self.players
             .retain(|player| player.controller.session().is_some());

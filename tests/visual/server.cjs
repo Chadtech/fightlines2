@@ -18,14 +18,16 @@ cpSync(join(__dirname, 'fixtures/map-thumbnails'), join(frontend, 'map-thumbnail
 const maps = join(directory, 'maps');
 cpSync(join(__dirname, 'fixtures/maps'), maps, { recursive: true });
 if (process.argv.includes('--visual-factory')) {
-  cpSync(join(__dirname, 'fixtures/visual-factory.json'), join(maps, 'visual-factory.json'));
+  for (const fixture of ['visual-factory.json', 'factory-discovery.json']) {
+    cpSync(join(__dirname, 'fixtures', fixture), join(maps, fixture));
+  }
 }
 const environment = Object.fromEntries(
   Object.entries(process.env).filter(([key]) => !key.startsWith('FIGHTLINES_')),
 );
 // Starting outside the checkout deliberately avoids the developer's .env.
 // Never write into the real maps, archives, feedback, or diagnostic folders.
-const server = spawn(join(repository, 'target/debug/fightlines-server'), [], {
+const server = spawn(join(repository, 'target/debug/fightlines-server'), ['--playwright-server'], {
   cwd: directory,
   env: {
     ...environment,

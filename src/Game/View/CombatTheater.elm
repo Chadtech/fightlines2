@@ -41,6 +41,8 @@ import Game.TurnPlayback as TurnPlayback
         , ImpactEncounter
         , MapView(..)
         , Panel
+        , SabotageEncounter
+        , Saboteur(..)
         , TargetHit
         )
 import Game.Unit as Unit exposing (Unit)
@@ -179,8 +181,8 @@ readyToAutomaticallyClose panel =
         animationEndsAt : Float
         animationEndsAt =
             case panel.encounter of
-                Sabotage _ ->
-                    sabotageBlastAt + 700
+                Sabotage sabotage ->
+                    sabotageBlastAt panel sabotage + 700
 
                 Exhaustion _ ->
                     CombatFormation.exhaustionEndsAt
@@ -277,8 +279,13 @@ attackTimings panel =
                 (\attacker -> timingFor attacker.unit attacker.health.current)
                 impact.attackers
 
-        Sabotage _ ->
-            []
+        Sabotage sabotage ->
+            case sabotage.saboteur of
+                TankSaboteur tank ->
+                    [ timingFor tank (tankHealth tank).current ]
+
+                _ ->
+                    []
 
         Exhaustion _ ->
             []
@@ -322,8 +329,13 @@ attackFor panel unit =
             in
             findAttack CombatAttack.anticipationMs impact.attackers
 
-        Sabotage _ ->
-            CombatAttack.NotAttacking
+        Sabotage sabotage ->
+            case sabotage.saboteur of
+                TankSaboteur _ ->
+                    CombatAttack.Attacking { startsAt = CombatAttack.anticipationMs }
+
+                _ ->
+                    CombatAttack.NotAttacking
 
         Exhaustion _ ->
             CombatAttack.NotAttacking
@@ -416,8 +428,13 @@ firingTimes kind panel =
                 |> List.concatMap (\attacker -> starts attacker.unit attacker.health.current)
                 |> List.sort
 
-        Sabotage _ ->
-            []
+        Sabotage sabotage ->
+            case sabotage.saboteur of
+                TankSaboteur tank ->
+                    starts tank (tankHealth tank).current
+
+                _ ->
+                    []
 
         Exhaustion _ ->
             []
@@ -548,8 +565,8 @@ ambience map panel =
                         |> List.sortBy Coordinate.key
                         |> List.map Just
 
-                Sabotage building ->
-                    [ Just building.position ]
+                Sabotage sabotage ->
+                    [ Just sabotage.building.position ]
 
                 Exhaustion unit ->
                     [ Unit.mapPosition unit ]
@@ -635,8 +652,8 @@ participantImpactStarts panel =
                 Nothing ->
                     List.map ((+) (CombatAttack.anticipationMs + delay)) [ 0, 130, 260, 390 ]
 
-        Sabotage _ ->
-            [ sabotageBlastAt ]
+        Sabotage sabotage ->
+            [ sabotageBlastAt panel sabotage ]
 
         Exhaustion _ ->
             []
@@ -1100,7 +1117,17 @@ theaterView calibrations options armyStyle players frame map panel =
                     impactPortraits frame.visibleTiles scenery panel impact
 
                 Sabotage sabotage ->
-                    [ sabotageScene scenery panel sabotage ]
+                    case sabotage.saboteur of
+                        TankSaboteur tank ->
+                            [ impactAttacker scenery
+                                panel
+                                { unit = tank, health = tankHealth tank }
+                                SpriteFacing.Right
+                            , sabotageScene scenery panel sabotage
+                            ]
+
+                        _ ->
+                            [ sabotageScene scenery panel sabotage ]
 
                 Exhaustion unit ->
                     [ exhaustionScene scenery panel unit ]
@@ -1222,9 +1249,26 @@ theaterView calibrations options armyStyle players frame map panel =
                     H.text ""
 
                 Sabotage sabotage ->
+                    let
+                        name : String
+                        name =
+                            Building.kindLabel sabotage.building.kind
+
+                        outcome : String
+                        outcome =
+                            case sabotage.saboteur of
+                                TankSaboteur _ ->
+                                    "tanks sabotaged the " ++ name ++ "."
+
+                                InfantrySaboteur ->
+                                    "infantry sabotaged the " ++ name ++ "."
+
+                                UnseenSaboteur ->
+                                    "the " ++ name ++ " was sabotaged."
+                    in
                     H.p
                         []
-                        [ H.text ("infantry sabotaged the " ++ Building.kindLabel sabotage.kind ++ ".") ]
+                        [ H.text outcome ]
 
                 Exhaustion unit ->
                     H.p
@@ -1499,19 +1543,47 @@ seeMapKey message =
         |> Decode.map handled
 
 
-backdropAt : Scenery -> Coordinate -> String
-backdropAt scenery position =
+backdropAt : Scenery -> Panel -> Coordinate -> String
+backdropAt scenery panel position =
     let
+        intactCityHit : BuildingImpact -> Bool
+        intactCityHit damage =
+            (damage.kind == BuildingKind.City) && (damage.before.current > 0)
+
+        showsIntactCity : Bool
+        showsIntactCity =
+            -- The resolved frame can already include the damage this panel is about to show.
+            case panel.encounter of
+                Impact impact ->
+                    (impact.destination == position)
+                        && (Maybe.map intactCityHit impact.building == Just True)
+
+                _ ->
+                    False
+
         atPosition : Building -> Bool
         atPosition building =
             building.position == position
-    in
-    case ListUtil.find atPosition scenery.buildings of
-        Just building ->
-            buildingBackdropPath scenery.map.theme building.kind
 
-        Nothing ->
-            backdropPath scenery.map.theme (Map.terrainAt scenery.map position)
+        isRuinedCity : Building -> Bool
+        isRuinedCity building =
+            (building.kind == BuildingKind.City)
+                && Building.isDestroyed building
+    in
+    if showsIntactCity then
+        buildingBackdropPath scenery.map.theme BuildingKind.City
+
+    else
+        case ListUtil.find atPosition scenery.buildings of
+            Just building ->
+                if isRuinedCity building then
+                    ruinedCityBackdropPath scenery.map.theme
+
+                else
+                    buildingBackdropPath scenery.map.theme building.kind
+
+            Nothing ->
+                backdropPath scenery.map.theme (Map.terrainAt scenery.map position)
 
 
 backdropPath : MapTheme -> Terrain -> String
@@ -1757,7 +1829,7 @@ impactScene visibleTiles scenery panel position =
                 explosions
     in
     scene
-        (Just (backdropAt scenery position))
+        (Just (backdropAt scenery panel position))
         (rumbleTransform panel)
         description
         content
@@ -1841,9 +1913,23 @@ buildingScene scenery panel damage =
         ]
 
 
-sabotageBlastAt : Float
-sabotageBlastAt =
-    2400
+{-| A concealed gauge uses one representative vehicle for animation and audio.
+-}
+tankHealth : Unit -> HitPoints
+tankHealth tank =
+    tank.resources
+        |> Maybe.map .hitPoints
+        |> Maybe.withDefault { current = 1, maximum = 1 }
+
+
+sabotageBlastAt : Panel -> SabotageEncounter -> Float
+sabotageBlastAt panel sabotage =
+    case sabotage.saboteur of
+        TankSaboteur _ ->
+            CombatAttack.anticipationMs + attackDelay panel
+
+        _ ->
+            2400
 
 
 exhaustionHealth : Unit -> CombatHealth
@@ -1880,7 +1966,7 @@ exhaustionScene scenery panel unit =
         path : String
         path =
             Unit.mapPosition unit
-                |> Maybe.map (backdropAt scenery)
+                |> Maybe.map (backdropAt scenery panel)
                 |> Maybe.withDefault (backdropPath scenery.map.theme scenery.map.baseTile)
 
         appearance : Appearance
@@ -1902,12 +1988,16 @@ exhaustionScene scenery panel unit =
         )
 
 
-sabotageScene : Scenery -> Panel -> Building -> Html Msg
-sabotageScene scenery panel building =
+sabotageScene : Scenery -> Panel -> SabotageEncounter -> Html Msg
+sabotageScene scenery panel sabotage =
     let
+        building : Building
+        building =
+            sabotage.building
+
         age : Float
         age =
-            panel.elapsed - sabotageBlastAt
+            panel.elapsed - sabotageBlastAt panel sabotage
 
         shownBuilding : Building
         shownBuilding =
@@ -1919,7 +2009,7 @@ sabotageScene scenery panel building =
 
         charge : List (Svg Msg)
         charge =
-            if (panel.elapsed >= 1350) && (age < 0) then
+            if (sabotage.saboteur == InfantrySaboteur) && (panel.elapsed >= 1350) && (age < 0) then
                 [ Svg.image
                     [ SA.x "35"
                     , SA.y "42"
@@ -1962,7 +2052,7 @@ sabotageScene scenery panel building =
         scenery
         panel
         shownBuilding
-        (Building.kindLabel building.kind ++ "; destroyed by infantry sabotage")
+        (Building.kindLabel building.kind ++ "; destroyed by sabotage")
         artwork
 
 
@@ -2077,6 +2167,19 @@ portrait scenery panel damage unit =
 
         caption : Html Msg
         caption =
+            case panel.encounter of
+                Sabotage _ ->
+                    if unit.resources == Nothing then
+                        H.text ""
+
+                    else
+                        playerCaption
+
+                _ ->
+                    playerCaption
+
+        playerCaption : Html Msg
+        playerCaption =
             case ListUtil.find (\player -> player.playerNumber == unit.playerNumber) scenery.players of
                 Just player ->
                     participantCaption scenery.mobile panel damage.stage unit player
@@ -2423,7 +2526,7 @@ portraitScene scenery panel damage unit =
         path : String
         path =
             Unit.mapPosition unit
-                |> Maybe.map (backdropAt scenery)
+                |> Maybe.map (backdropAt scenery panel)
                 |> Maybe.withDefault (backdropPath scenery.map.theme scenery.map.baseTile)
 
         formationLabel : String
@@ -2573,6 +2676,16 @@ scene path transform description figures =
         ]
 
 
+ruinedCityBackdropPath : MapTheme -> String
+ruinedCityBackdropPath theme =
+    case theme of
+        MapTheme.Snow ->
+            "assets/combat-backdrops-anime-v1/snowy-ruined-city.png"
+
+        _ ->
+            "assets/combat-backdrops-anime-v1/ruined-city.png"
+
+
 buildingBackdropPath : MapTheme -> BuildingKind -> String
 buildingBackdropPath theme kind =
     case ( theme, kind ) of
@@ -2616,4 +2729,5 @@ imagePaths theme =
            , buildingBackdropPath theme BuildingKind.Fortress
            , buildingBackdropPath theme BuildingKind.Refinery
            , buildingBackdropPath theme BuildingKind.City
+           , ruinedCityBackdropPath theme
            ]

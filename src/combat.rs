@@ -34,6 +34,7 @@ pub struct CombatRules {
     pub dig_in_cost: i32,
     pub readiness_cost: i32,
     pub shot_cost: i32,
+    pub indirect_shot_cost: i32,
 }
 
 pub fn rules(kind: UnitKind) -> CombatRules {
@@ -56,6 +57,7 @@ pub fn rules(kind: UnitKind) -> CombatRules {
             UnitKind::Infantry => 4,
             UnitKind::Tank | UnitKind::FieldGun | UnitKind::Truck => 8,
         },
+        indirect_shot_cost: if kind == UnitKind::FieldGun { 96 } else { 0 },
         shot_cost: match kind {
             UnitKind::Infantry => 4,
             UnitKind::FieldGun => 16,
@@ -118,6 +120,14 @@ pub struct CombatState {
     pub weapon: WeaponReadiness,
 }
 
+fn shot_cost(kind: UnitKind, order: UnitOrderKind) -> i32 {
+    if order == UnitOrderKind::IndirectFire {
+        rules(kind).indirect_shot_cost
+    } else {
+        rules(kind).shot_cost
+    }
+}
+
 fn weapon_readiness(unit: &Unit, order: UnitOrderKind, fired: bool) -> WeaponReadiness {
     if !unit.is_alive() {
         WeaponReadiness::Destroyed
@@ -128,7 +138,7 @@ fn weapon_readiness(unit: &Unit, order: UnitOrderKind, fired: bool) -> WeaponRea
     } else if fired && order != UnitOrderKind::AttackMove {
         WeaponReadiness::AlreadyFired
     } else if unit.supplies().current()
-        < unit.supplies().upkeep_per_turn() + rules(unit.kind()).shot_cost
+        < unit.supplies().upkeep_per_turn() + shot_cost(unit.kind(), order)
     {
         WeaponReadiness::InsufficientSupplies
     } else {
@@ -532,6 +542,13 @@ pub struct IndirectFireTarget {
     pub health: CombatHealth,
 }
 
+pub fn can_afford_indirect_fire(unit: &Unit) -> bool {
+    let rule = rules(unit.kind());
+    unit.kind() == UnitKind::FieldGun
+        && unit.supplies().current()
+            >= unit.supplies().upkeep_per_turn() + rule.readiness_cost + rule.indirect_shot_cost
+}
+
 pub fn within_indirect_range(origin: Coordinate, target: Coordinate, range: i32) -> bool {
     let dx = i64::from(target.x() - origin.x());
     let dy = i64::from(target.y() - origin.y());
@@ -698,9 +715,8 @@ impl Combat {
         self.firing_reveals.contains(&id)
     }
 
-    fn state(&self, unit: &Unit) -> CombatState {
-        let id = unit.unit_id();
-        let order = if self.standing_ground.contains(&id) {
+    fn order_kind(&self, id: UnitId) -> UnitOrderKind {
+        if self.standing_ground.contains(&id) {
             UnitOrderKind::StandGround
         } else if self.ambushers.contains(&id) {
             UnitOrderKind::Ambush
@@ -710,8 +726,12 @@ impl Combat {
             UnitOrderKind::IndirectFire
         } else {
             UnitOrderKind::Hold
-        };
-        combat_state(unit, order, self.fired.contains(&id))
+        }
+    }
+
+    fn state(&self, unit: &Unit) -> CombatState {
+        let id = unit.unit_id();
+        combat_state(unit, self.order_kind(id), self.fired.contains(&id))
     }
 
     fn can_fire(&self, unit: &Unit) -> bool {
@@ -1042,7 +1062,7 @@ impl Combat {
             .iter_mut()
             .find(|unit| unit.unit_id() == launch.shooter)
         {
-            unit.spend_supplies(rules(unit.kind()).shot_cost);
+            unit.spend_supplies(shot_cost(unit.kind(), self.order_kind(launch.shooter)));
             if self.has_firing_reveal(launch.shooter) {
                 unit.reveal_position();
             }
@@ -3890,7 +3910,7 @@ mod tests {
             assert!(result.stopped.contains(&target.unit_id()));
             assert_eq!(target.is_alive(), survived);
             assert_eq!(target.hit_points().current(), if survived { 2 } else { 0 });
-            assert_eq!(target.fuel().fixture()?.current, 484);
+            assert_eq!(target.fuel().fixture()?.current, 491);
             assert_eq!(
                 target.supplies().current(),
                 supplies - rules(target.kind()).readiness_cost
@@ -3956,7 +3976,7 @@ mod tests {
         assert!(result.stopped.contains(&mover_id));
         let mover = result.frames.last().fixture()?.units.get(1).fixture()?;
         assert_eq!(mover.supplies().current(), 96);
-        assert_eq!(mover.fuel().fixture()?.current, 484);
+        assert_eq!(mover.fuel().fixture()?.current, 491);
         Ok(())
     }
 
@@ -3993,7 +4013,7 @@ mod tests {
             scenario.units[1].supplies().current()
         );
         assert_eq!(units[1].direction(), Some(Direction::South));
-        assert_eq!(units[1].fuel().fixture()?.current, 484);
+        assert_eq!(units[1].fuel().fixture()?.current, 491);
         assert_eq!(
             result.paths.get(&orders[1].unit_id).fixture()?,
             &vec![Coordinate::new(4, 2), Coordinate::new(4, 3)]
@@ -4437,7 +4457,7 @@ mod tests {
         for (kind, cases) in [
             (UnitKind::Infantry, [(11, 0, 7), (12, 1, 4), (192, 1, 184)]),
             (UnitKind::Tank, [(35, 0, 27), (36, 1, 4), (128, 1, 96)]),
-            (UnitKind::FieldGun, [(27, 0, 19), (28, 1, 4), (196, 1, 172)]),
+            (UnitKind::FieldGun, [(27, 0, 19), (28, 1, 4), (512, 1, 488)]),
         ] {
             for (supplies, expected_shots, remaining) in cases {
                 let (mut scenario, orders) = fixture(kind, UnitKind::Tank, Coordinate::new(4, 3))?;
@@ -4470,7 +4490,11 @@ mod tests {
     fn readiness_and_firing_costs_reserve_upkeep_and_do_not_repeat() -> TestResult<()> {
         let (mut scenario, orders) =
             fixture(UnitKind::FieldGun, UnitKind::Truck, Coordinate::new(4, 3))?;
-        scenario.units[0].spend_supplies(176);
+        scenario
+            .units
+            .first_mut()
+            .fixture()?
+            .set_supplies_for_test(20);
         let result = resolve_completed_movement(&scenario, &orders, 1)?;
         assert!(shots(&result).is_empty());
         assert_eq!(
@@ -4487,7 +4511,7 @@ mod tests {
         combat.finish(&mut scenario, &mut stopped, &mut frames);
         combat.engage(&mut scenario, &mut stopped, &mut frames);
         assert_eq!(frames.iter().flat_map(|frame| &frame.shots).count(), 1);
-        assert_eq!(scenario.units[0].supplies().current(), 172);
+        assert_eq!(scenario.units.first().fixture()?.supplies().current(), 488);
         Ok(())
     }
 

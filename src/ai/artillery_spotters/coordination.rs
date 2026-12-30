@@ -209,10 +209,15 @@ fn approaches(
 mod tests {
     use super::*;
     use crate::{
-        ai::{EnemyMemory, ForecastTurn, artillery_spotters, learned},
+        ai::{
+            self, EnemyMemory, ForecastTurn, artillery_spotters,
+            industry::{Memory, Profile},
+        },
         map_definition::MapDefinition,
         supplies::CargoStock,
         test_support::{FixtureValue, TestResult},
+        turns::Turns,
+        visibility::PlayerObservation,
     };
 
     #[test]
@@ -243,22 +248,18 @@ mod tests {
             number: 1,
             collision_seed: 0,
         };
-        let plan = |board: &Scenario, coordination| {
+        let plan = |board: &Scenario| {
             artillery_spotters::plan_with_forecast_score(
                 board,
                 player,
                 &EnemyMemory::default(),
                 turn.number,
                 turn.collision_seed,
-                coordination,
+                Profile::for_game(player, turn.collision_seed),
                 |_, _, _| 0,
             )
         };
-        let baseline = plan(&board, artillery_spotters::PlanningMode::ArtillerySpotters)?;
-        assert!(baseline.first().fixture()?.crate_unloads.is_none());
-        assert_eq!(baseline.get(1).fixture()?.path.len(), 1);
-
-        let coordinated = plan(&board, artillery_spotters::PlanningMode::Learned)?;
+        let coordinated = plan(&board)?;
         let truck_order = coordinated.first().fixture()?;
         let drop = truck_order
             .crate_unloads
@@ -281,32 +282,33 @@ mod tests {
             infantry.supplies().maximum() - infantry.supplies().upkeep_per_turn()
         );
 
-        let learned_orders = learned::plan(
-            &board,
-            player,
-            &EnemyMemory::default(),
-            turn.number,
-            turn.collision_seed,
-        )?;
-        let resolved = turn.simulate(&board, player, &learned_orders, &enemy_orders)?;
-        let infantry = resolved.units.get(1).fixture()?;
-        assert_eq!(
-            infantry.supplies().current(),
-            infantry.supplies().maximum() - infantry.supplies().upkeep_per_turn()
-        );
-
         let mut hidden_enemy_changed = board.clone();
         let hidden = hidden_enemy_changed.units.last_mut().fixture()?;
         hidden.move_to(Coordinate::new(16, 1));
         hidden.set_supplies_for_test(1);
-        let other_orders = plan(
-            &hidden_enemy_changed,
-            artillery_spotters::PlanningMode::Learned,
-        )?;
+        let other_orders = plan(&hidden_enemy_changed)?;
         assert_eq!(
             serde_json::to_value(&coordinated)?,
             serde_json::to_value(&other_orders)?
         );
+        // The full search may rank another plan above the rendezvous.
+        // Its final orders must also be independent of the unseen enemy.
+        let choose = |scenario: &Scenario| {
+            ai::plan(
+                scenario,
+                player,
+                &EnemyMemory::default(),
+                &Turns::new(turn.number, turn.collision_seed),
+                &PlayerObservation::new(scenario, player),
+                &mut Memory::default(),
+            )
+        };
+        let selected = choose(&board)?;
+        assert_eq!(
+            serde_json::to_value(&selected)?,
+            serde_json::to_value(choose(&hidden_enemy_changed)?)?
+        );
+        turns::AcceptedTurnPlan::validate(&board, player, selected.0, selected.1)?;
         Ok(())
     }
 

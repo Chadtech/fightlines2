@@ -1,6 +1,9 @@
 module Game.View.BattlefieldBadge exposing
     ( Layout(..)
+    , blinkOpacity
     , blinking
+    , clockClass
+    , factoryDiscoveryClass
     , factoryReady
     , square
     , styles
@@ -20,29 +23,54 @@ type Layout
     | BesideRefineryBadge
 
 
+{-| Start one animation on the battlefield so newly rendered badges
+inherit the current phase immediately.
+-}
+clockClass : String
+clockClass =
+    "fightlines-badge-clock"
+
+
+blinkOpacity : String
+blinkOpacity =
+    "var(--fightlines-badge-opacity, 1)"
+
+
+factoryDiscoveryClass : String
+factoryDiscoveryClass =
+    "fightlines-factory-discovery"
+
+
 styles : Html msg
 styles =
     H.node "style"
         []
-        [ H.text """
+        [ H.text
+            ("""
             @keyframes fightlines-badge-blink {
-                0%, 100% { opacity: 1; }
-                50% { opacity: 0; }
+                0%, 100% { --fightlines-badge-opacity: 1; }
+                50% { --fightlines-badge-opacity: 0; }
             }
-        """
+            @keyframes fightlines-factory-discovery {
+                0%, 25%, 100% { opacity: 1; }
+                65%, 75% { opacity: 0; }
+            }
+            @media (prefers-reduced-motion: no-preference) {
+                .""" ++ clockClass ++ """ {
+                    animation: fightlines-badge-blink 2s step-end infinite;
+                }
+                .""" ++ factoryDiscoveryClass ++ """ {
+                    animation: fightlines-factory-discovery 2.4s ease-in-out infinite;
+                }
+            }
+        """)
         ]
 
 
 blinking : List (Svg msg) -> Svg msg
 blinking badges =
     Svg.g
-        [ SA.css
-            [ S.animation "fightlines-badge-blink 2s step-end infinite"
-            , S.reducedMotion
-                [ S.animationNone
-                , S.opaque
-                ]
-            ]
+        [ SA.opacity blinkOpacity
         , SA.pointerEvents "none"
         , Aria.hidden True
         ]

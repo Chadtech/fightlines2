@@ -12,11 +12,13 @@ use crate::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) mod artillery_spotters;
+mod artillery_spotters;
 mod board;
-pub(crate) mod easy;
 pub(crate) mod industry;
-pub(crate) mod learned;
+mod learned;
+mod search;
+mod spatial;
+pub(crate) use search::plan;
 mod logistics;
 mod memory;
 pub(crate) use memory::EnemyMemory;
@@ -140,8 +142,7 @@ fn advancing_orders(
                 >= unit.supplies().upkeep_per_turn() + rules.readiness_cost + rules.shot_cost;
             let resupply = resource_target(&observed, unit, origin);
             if let Some(target) = enemy.filter(|target| {
-                unit.kind() == UnitKind::FieldGun
-                    && ready
+                combat::can_afford_indirect_fire(unit)
                     && combat::within_indirect_range(origin, *target, rules.indirect_range)
             }) {
                 order.indirect_fire = Some(coordinate_input(target));
@@ -178,6 +179,17 @@ fn advancing_orders(
     }
     logistics::support(&observed, player, &mut orders)?;
     Ok(orders)
+}
+
+fn can_sabotage(board: &Scenario, unit: &Unit, origin: Coordinate) -> bool {
+    let stock = unit.supplies();
+    unit.kind().can_sabotage()
+        && stock.current() >= stock.upkeep_per_turn()
+        && board.buildings.iter().any(|b| {
+            b.position == origin
+                && b.owner == Some(unit.player_number().opponent())
+                && !b.is_destroyed()
+        })
 }
 
 fn hold(unit: &Unit, origin: Coordinate) -> UnitOrderInput {
@@ -611,11 +623,45 @@ fn affordable_path(
 mod tests {
     use super::*;
     use crate::{
-        map::Map,
+        factory::FactoryOrdersInput,
+        map::{Map, RoadShape, Terrain},
         map_definition::MapDefinition,
+        map_id,
+        scenario::{Building, BuildingKind},
         test_support::{FixtureValue, TestResult},
-        turns,
+        turns::{self, AcceptedTurnPlan},
+        visibility::PlayerObservation,
     };
+
+    fn opening_plan(
+        scenario: &Scenario,
+        player: PlayerNumber,
+    ) -> TestResult<(Vec<UnitOrderInput>, FactoryOrdersInput)> {
+        plan(
+            scenario,
+            player,
+            &EnemyMemory::default(),
+            &Turns::default(),
+            &PlayerObservation::new(scenario, player),
+            &mut industry::Memory::default(),
+        )
+        .fixture()
+    }
+
+    fn assert_same_plan(
+        original: &Scenario,
+        changed: &Scenario,
+        player: PlayerNumber,
+    ) -> TestResult {
+        let checked = |board: &Scenario| -> TestResult<_> {
+            let (orders, factories) = opening_plan(board, player)?;
+            let visible_plan = serde_json::to_value((&orders, &factories))?;
+            AcceptedTurnPlan::validate(board, player, orders, factories)?;
+            Ok(visible_plan)
+        };
+        assert_eq!(checked(original)?, checked(changed)?);
+        Ok(())
+    }
 
     #[test]
     fn forecast_uses_live_turn_and_collision_seed() -> TestResult {
@@ -731,7 +777,7 @@ mod tests {
                 };
                 unit.move_to(Coordinate::new(x, 0));
             }
-            let inputs = easy::plan(&scenario, PlayerNumber::Player1, 1, 0).fixture()?;
+            let inputs = opening_plan(&scenario, PlayerNumber::Player1)?.0;
             let orders = turns::validate(&scenario, PlayerNumber::Player1, inputs).fixture()?;
             assert!(
                 orders
@@ -756,20 +802,7 @@ mod tests {
         });
         // Initial enemy forces are concealed; removing them must not affect planning.
         assert!(changed.units.len() < scenario.units.len());
-        let original = turns::validate(
-            &scenario,
-            PlayerNumber::Player2,
-            easy::plan(&scenario, PlayerNumber::Player2, 1, 0).fixture()?,
-        )
-        .fixture()?;
-        let other = turns::validate(
-            &changed,
-            PlayerNumber::Player2,
-            easy::plan(&changed, PlayerNumber::Player2, 1, 0).fixture()?,
-        )
-        .fixture()?;
-        assert_eq!(format!("{original:?}"), format!("{other:?}"));
-        Ok(())
+        assert_same_plan(&scenario, &changed, PlayerNumber::Player2)
     }
 
     #[test]
@@ -842,10 +875,208 @@ mod tests {
         let orders = turns::validate(
             &scenario,
             PlayerNumber::Player2,
-            easy::plan(&scenario, PlayerNumber::Player2, 1, 0).fixture()?,
+            opening_plan(&scenario, PlayerNumber::Player2)?.0,
         )
         .fixture()?;
         assert!(orders.iter().all(|order| order.path().len() == 1));
+        Ok(())
+    }
+
+    #[test]
+    fn strategic_costs_pay_for_entered_terrain_and_stop_at_depot_adjacency() -> TestResult {
+        let mut scenario = MapDefinition::parse(r#"{
+            "width": 5, "height": 3, "theme": "GreenForest", "features": [],
+            "depots": [{"position": {"x": 4, "y": 1}, "kind": "Supply"}],
+            "units": [
+                {"id": 1, "position": {"x": 0, "y": 1}, "playerNumber": "Player1", "kind": "Tank", "direction": "East"},
+                {"id": 2, "position": {"x": 0, "y": 0}, "playerNumber": "Player2", "kind": "Infantry", "direction": "West"}
+            ]
+        }"#).fixture()?.scenario().fixture()?;
+        scenario.map = Map::from_ascii("^^^^^\n.#...\n^^^^^").fixture()?;
+        let unit = scenario.units.first_mut().fixture()?;
+        unit.set_supplies_for_test(unit.supplies().maximum() / 2 - 1);
+        let goal =
+            artillery_spotters::strategic_goal(&scenario, scenario.units.first().fixture()?)?;
+        assert_eq!(goal.cost(Coordinate::new(0, 1)).fixture()?, 10);
+        assert_eq!(goal.cost(Coordinate::new(1, 1)).fixture()?, 4);
+        assert_eq!(goal.cost(Coordinate::new(3, 1)).fixture()?, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn resupply_detour_can_start_by_moving_away_from_the_depot() -> TestResult {
+        let mut scenario = Scenario::combined_arms_fixture().fixture()?;
+        scenario.map = Map::from_ascii(".....\n.....\n^^^..\n.....\n.....").fixture()?;
+        let origin = Coordinate::new(2, 3);
+        let depot = Coordinate::new(2, 1);
+        for kind in [UnitKind::Tank, UnitKind::Truck, UnitKind::FieldGun] {
+            let mut unit = scenario
+                .units
+                .iter()
+                .find(|unit| unit.kind() == kind)
+                .fixture()?
+                .clone();
+            unit.move_to(origin);
+            unit.set_supplies_for_test(unit.supplies().maximum() / 2 - 1);
+            let mut board = scenario.clone();
+            board.buildings = vec![Building::new(BuildingKind::Supply, depot, None)];
+            board.units = vec![unit];
+            let unit = board.units.first().fixture()?;
+            let goal = artillery_spotters::strategic_goal(&board, unit)?;
+            assert_eq!(goal.target, depot);
+            let routes = RouteSearch::for_resupply(&board, unit, &BTreeSet::new())?;
+            let path = routes.path_to(goal.target)?;
+            assert_eq!(path.get(1), Some(&Coordinate::new(3, 3)), "{kind:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn private_enemy_resources_do_not_change_plans() -> TestResult {
+        let scenario = MapDefinition::parse(r#"{
+            "width": 8, "height": 4, "theme": "GreenForest",
+            "features": [], "depots": [],
+            "units": [
+                {"id": 1, "position": {"x": 2, "y": 2}, "playerNumber": "Player1", "kind": "FieldGun", "direction": "East"},
+                {"id": 2, "position": {"x": 4, "y": 1}, "playerNumber": "Player1", "kind": "Infantry", "direction": "East"},
+                {"id": 3, "position": {"x": 5, "y": 2}, "playerNumber": "Player2", "kind": "Tank", "direction": "West"}
+            ]
+        }"#).fixture()?.scenario().fixture()?;
+        let player = PlayerNumber::Player1;
+        let mut changed = scenario.clone();
+        let enemy = changed.units.last_mut().fixture()?;
+        assert!(
+            visibility::visible_tiles(&scenario, player)
+                .contains(&enemy.board_position().fixture()?)
+        );
+        enemy.take_damage(12);
+        enemy.set_supplies_for_test(1);
+        enemy.set_fuel_for_test(0);
+        assert_same_plan(&scenario, &changed, player)
+    }
+
+    #[test]
+    fn unknown_depot_stock_does_not_change_plans() -> TestResult {
+        let scenario = Scenario::combined_arms_fixture().fixture()?;
+        let player = PlayerNumber::Player1;
+        let visible = visibility::visible_tiles(&scenario, player);
+        let mut changed = scenario.clone();
+        let mut hidden_count = 0;
+        for depot in &mut changed.buildings {
+            if !visible.contains(&depot.position) {
+                depot.stock.current = 0;
+                hidden_count += 1;
+            }
+        }
+        assert!(hidden_count > 0);
+        assert_same_plan(&scenario, &changed, player)
+    }
+
+    #[test]
+    fn plans_never_dig_on_roads_or_buildings() -> TestResult {
+        let initial = MapDefinition::parse(r#"{
+            "width": 5, "height": 3, "theme": "GreenForest", "features": [], "depots": [],
+            "units": [
+                {"id": 1, "position": {"x": 0, "y": 0}, "playerNumber": "Player1", "kind": "Infantry", "direction": "East"},
+                {"id": 2, "position": {"x": 4, "y": 2}, "playerNumber": "Player2", "kind": "Infantry", "direction": "West"}
+            ]
+        }"#).fixture()?.scenario().fixture()?;
+        let player = PlayerNumber::Player1;
+        let check = |scenario: &Scenario| -> TestResult {
+            let unit = scenario.units.first().fixture()?;
+            let goal = artillery_spotters::strategic_goal(scenario, unit)?;
+            let choices = artillery_spotters::candidates(
+                scenario,
+                unit,
+                &BTreeSet::new(),
+                &goal,
+                None,
+                &BTreeSet::new(),
+            )?;
+            assert!(choices.iter().all(|order| order.dig_in != Some(true)));
+            let (orders, factories) = opening_plan(scenario, player)?;
+            assert!(orders.iter().all(|order| order.dig_in != Some(true)));
+            AcceptedTurnPlan::validate(scenario, player, orders, factories)?;
+            Ok(())
+        };
+        for shape in RoadShape::ALL {
+            let mut scenario = initial.clone();
+            scenario.map = Map::new(5, 3, Terrain::Road(shape), BTreeMap::new()).fixture()?;
+            check(&scenario)?;
+        }
+        for kind in [
+            BuildingKind::Supply,
+            BuildingKind::Fuel,
+            BuildingKind::Fortress,
+        ] {
+            for destroyed in [false, true] {
+                let mut scenario = initial.clone();
+                let mut depot = Building::new(kind, Coordinate::new(0, 0), None);
+                if destroyed {
+                    depot.sabotage();
+                }
+                scenario.buildings.push(depot);
+                check(&scenario)?;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "slow AI simulation; run with make check-all"]
+    fn plays_valid_turns_on_sample_maps_and_both_sides() -> TestResult {
+        let crossroads = include_str!("../tests/fixtures/maps/crossroads.json");
+        let definition = MapDefinition::parse(crossroads).fixture()?;
+        play_valid_turns("crossroads fixture", definition.scenario().fixture()?)?;
+
+        // Keep this bounded AI regression sample independent of catalog growth.
+        let maps = map_id::options().fixture()?;
+        assert!(!maps.is_empty(), "the released map sample is empty");
+        for map in maps.into_iter().take(10) {
+            play_valid_turns(map.as_str(), map.scenario().fixture()?)?;
+        }
+        Ok(())
+    }
+
+    fn play_valid_turns(map_name: &str, mut scenario: Scenario) -> TestResult {
+        let mut turns = Turns::default();
+        let mut observers = PlayerNumber::ALL.map(|player| {
+            (
+                player,
+                PlayerObservation::new(&scenario, player),
+                EnemyMemory::default(),
+                industry::Memory::default(),
+            )
+        });
+        for _ in 0..4 {
+            if turns.outcome.is_some() {
+                break;
+            }
+            let number = turns.number;
+            // Both players plan before either side submits.
+            let mut plans = Vec::new();
+            for (player, observation, memory, industry) in &mut observers {
+                let (orders, factories) =
+                    plan(&scenario, *player, memory, &turns, observation, industry).map_err(
+                        |error| format!("{map_name}, turn {number}, {player:?}: {error}"),
+                    )?;
+                plans.push((*player, orders, factories));
+            }
+            for (player, orders, factories) in plans {
+                turns
+                    .submit_with_factories(&mut scenario, player, number, orders, factories)
+                    .map_err(|error| format!("{map_name}, turn {number}, {player:?}: {error}"))?;
+            }
+            let resolution = turns.last_resolution.as_ref().fixture()?;
+            for (player, observation, memory, _) in &mut observers {
+                observation.resolve(&scenario, *player, resolution);
+                memory.observe_resolved_turn(
+                    *player,
+                    &turns,
+                    observation.last_resolution.as_ref().fixture()?,
+                );
+            }
+        }
         Ok(())
     }
 }

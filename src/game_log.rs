@@ -22,7 +22,7 @@ use std::{
 
 mod legacy;
 
-const FORMAT_VERSION: u32 = 5;
+const FORMAT_VERSION: u32 = 6;
 const MAX_CHAT_STORAGE_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_CHAT_STORAGE_ENTRIES: u64 = 32768;
 
@@ -646,6 +646,11 @@ pub fn replay(directory: &Path) -> io::Result<String> {
     let reports_predate_city_income = started.server_version == "40";
     let mut scenario = started.scenario;
     let mut turns = Turns::new(1, collision_seed);
+    // Only format 5 queued crates for two turns. Earlier recordings
+    // already included unused purchases in stock after resolution.
+    if first.format_version == 5 {
+        turns = turns.with_legacy_crate_production();
+    }
     let mut count = 0;
     for (index, record) in records {
         let path = directory.join(format!("{index:08}.json"));
@@ -669,15 +674,6 @@ pub fn replay(directory: &Path) -> io::Result<String> {
                         .map_err(|error| {
                             io::Error::other(format!("{}: {error}", path.display()))
                         })?;
-                }
-                // Crates in older games were ready as soon as their purchase
-                // turn resolved. Preserve that stock for subsequent pickups.
-                if record.format_version < 5 && submitted.resolution.is_some() {
-                    for stock in &mut scenario.factory_crates {
-                        for _ in stock.turns_left.drain(..) {
-                            stock.count = stock.count.saturating_add(1);
-                        }
-                    }
                 }
                 if let Some(player) = submitted.resigned_player {
                     turns.resign(player);
@@ -852,42 +848,31 @@ mod tests {
 
     #[test]
     fn recorded_players_accept_legacy_opponent_fields_and_write_controller() -> TestResult<()> {
-        for (controller, label) in [
-            (Controller::Human, "Human"),
-            (Controller::Ai, "Ai"),
-            (Controller::ArtillerySpotters, "ArtillerySpotters"),
-            (Controller::Learned, "Learned"),
-            (Controller::Checkpoint05b, "Checkpoint05b"),
+        for (label, controller) in [
+            ("Human", Controller::Human),
+            ("Ai", Controller::Ai),
+            ("ArtillerySpotters", Controller::Ai),
+            ("Learned", Controller::Ai),
+            ("Checkpoint040", Controller::Ai),
+            ("Checkpoint05b", Controller::Ai),
+            ("Checkpoint05h", Controller::Ai),
         ] {
-            let current = json!({
-                "player_number": "Player1",
-                "name": "Recorded player",
-                "controller": label,
-            });
-            let legacy = json!({
-                "player_number": "Player1",
-                "name": "Recorded player",
-                "opponent": label,
-            });
-            for value in [current.clone(), legacy] {
-                let player: RecordedPlayer = serde_json::from_value(value)?;
+            for key in ["controller", "opponent"] {
+                let player: RecordedPlayer = serde_json::from_value(json!({
+                    "player_number": "Player1",
+                    "name": "Recorded player",
+                    (key): label,
+                }))?;
                 assert_eq!(player.controller, controller);
-                assert_eq!(serde_json::to_value(player)?, current);
+                assert_eq!(
+                    serde_json::to_value(player)?,
+                    json!({
+                        "player_number": "Player1",
+                        "name": "Recorded player",
+                        "controller": controller,
+                    })
+                );
             }
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn retired_checkpoints_replay_as_generic_ai() -> TestResult {
-        for label in ["Checkpoint040", "Checkpoint05h"] {
-            let player: RecordedPlayer = serde_json::from_value(json!({
-                "player_number": "Player2",
-                "name": "Recorded player",
-                "controller": label,
-            }))?;
-            assert_eq!(player.controller, Controller::Ai);
-            assert_eq!(serde_json::to_value(player)?["controller"], "Ai");
         }
         Ok(())
     }
@@ -959,7 +944,7 @@ mod tests {
     }
 
     #[test]
-    fn replay_preserves_one_turn_crates_in_older_games() -> TestResult {
+    fn replay_only_delays_crates_in_format_five() -> TestResult {
         let root = std::env::temp_dir().join(format!(
             "fightlines-crate-log-{}-{}",
             std::process::id(),
@@ -996,19 +981,30 @@ mod tests {
         };
         let log = record_turn(&directory, &mut scenario, vec![first, second])?;
         replay(&log.directory)?;
+        let start_path = log.directory.join("00000000.json");
         let path = log.directory.join("00000001.json");
+        let mut start: serde_json::Value = serde_json::from_reader(File::open(&start_path)?)?;
         let mut record: serde_json::Value = serde_json::from_reader(File::open(&path)?)?;
+        start["format_version"] = json!(4);
+        record["format_version"] = json!(4);
+        fs::write(&start_path, serde_json::to_vec(&start)?)?;
+        fs::write(&path, serde_json::to_vec(&record)?)?;
+        replay(&log.directory)?;
+
         let stock = record["event"]["data"]["scenario"]["factory_crates"]
             .as_array_mut()
             .fixture()?
             .first_mut()
             .fixture()?;
-        assert_eq!(stock["turns_left"], json!([1]));
-        stock.as_object_mut().fixture()?.remove("turns_left");
-        stock["count"] = json!(1);
+        assert_eq!(stock["count"], json!(1));
+        assert!(stock.get("turns_left").is_none());
+        stock["count"] = json!(0);
+        stock["turns_left"] = json!([1]);
         fs::write(&path, serde_json::to_vec(&record)?)?;
         assert!(replay(&log.directory).is_err());
-        record["format_version"] = json!(4);
+        start["format_version"] = json!(5);
+        record["format_version"] = json!(5);
+        fs::write(&start_path, serde_json::to_vec(&start)?)?;
         fs::write(&path, serde_json::to_vec(&record)?)?;
         replay(&log.directory)?;
         fs::remove_dir_all(root)?;

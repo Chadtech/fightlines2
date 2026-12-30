@@ -192,6 +192,7 @@ pub(super) fn path_to(
         .into_iter()
         .find(|rule| rule.kind == unit.kind())
         .ok_or("the AI unit has no movement rule.")?;
+    let passengers = scenario.passenger_count(unit.unit_id());
     let mut parents = BTreeMap::from([(origin, origin)]);
     let mut costs = BTreeMap::from([(origin, 0)]);
     let mut sequence = 0;
@@ -231,11 +232,8 @@ pub(super) fn path_to(
                     .any(|entry| entry.terrain == terrain && entry.cost > 0)
             });
             if passable {
-                let fuel_cost = unit.fuel_movement_cost(
-                    &scenario.map,
-                    &[position, next],
-                    scenario.passenger_count(unit.unit_id()),
-                );
+                let fuel_cost =
+                    unit.fuel_movement_cost(&scenario.map, &[position, next], passengers);
                 let next_cost = cost + fuel_cost.max(1);
                 if costs.get(&next).is_none_or(|known| next_cost < *known) {
                     costs.insert(next, next_cost);
@@ -374,7 +372,7 @@ fn freight_plans(
     Ok(plans)
 }
 
-fn freight_plan(
+pub(super) fn freight_plan(
     scenario: &Scenario,
     truck: &Unit,
     orders: &[UnitOrderInput],
@@ -696,7 +694,7 @@ fn protect_reserve(
 mod tests {
     use super::*;
     use crate::{
-        ai::easy,
+        ai::advancing_orders,
         map::{Coordinate, RoadShape, Terrain},
         map_definition::{MapDefinition, TerrainPlacement},
         scenario::Direction,
@@ -778,7 +776,7 @@ mod tests {
         player: PlayerNumber,
     ) -> TestResult {
         let number = turns.number;
-        let orders = easy::plan(scenario, player, number, turns.collision_seed).fixture()?;
+        let orders = advancing_orders(scenario, player).fixture()?;
         let enemy = player.opponent();
         let holds = scenario
             .units
@@ -795,19 +793,20 @@ mod tests {
     fn loads_fuel_and_refuels_a_tank_beyond_its_unassisted_range() -> TestResult {
         for player in [PlayerNumber::Player1, PlayerNumber::Player2] {
             let mut scenario = convoy_fixture(player)?;
+            let tank = scenario
+                .units
+                .iter()
+                .find(|unit| unit.kind() == UnitKind::Tank)
+                .fixture()?;
+            let start = tank.board_position().fixture()?;
+            let fuel = tank.fuel().fixture()?;
+            let unassisted_range = fuel.current / fuel.movement_per_tile;
+            let mut previous_fuel = fuel.current;
             let mut turns = Turns::default();
             let mut loaded = false;
             let mut delivered = false;
             let mut furthest = 0;
             for _ in 0..12 {
-                let before = scenario
-                    .units
-                    .iter()
-                    .find(|unit| unit.kind() == UnitKind::Tank)
-                    .fixture()?
-                    .fuel()
-                    .fixture()?
-                    .current;
                 resolve_turn(&mut scenario, &mut turns, player)?;
                 let tank = scenario
                     .units
@@ -816,11 +815,13 @@ mod tests {
                     .fixture()?;
                 let position = tank.board_position().fixture()?;
                 let progress = match player {
-                    PlayerNumber::Player1 => position.x(),
-                    PlayerNumber::Player2 => 41 - position.x(),
+                    PlayerNumber::Player1 => position.x() - start.x(),
+                    PlayerNumber::Player2 => start.x() - position.x(),
                 };
                 furthest = furthest.max(progress);
-                delivered |= progress > 2 && tank.fuel().fixture()?.current > before;
+                let remaining = tank.fuel().fixture()?.current;
+                delivered |= progress > 0 && remaining > previous_fuel;
+                previous_fuel = remaining;
                 loaded |= scenario.units.iter().any(|unit| {
                     unit.kind() == UnitKind::Truck
                         && unit
@@ -828,14 +829,11 @@ mod tests {
                             .iter()
                             .any(|cargo| cargo.kind == ResourceKind::Fuel)
                 });
-                assert!(
-                    tank.fuel().fixture()?.current > 0,
-                    "stranded its tank at {position:?}"
-                );
+                assert!(remaining > 0, "stranded its tank at {position:?}");
             }
             assert!(loaded, "never loaded fuel");
             assert!(delivered, "never refueled in the field");
-            assert!(furthest > 18, "only reached {furthest}");
+            assert!(furthest > unassisted_range, "only reached {furthest}");
         }
         Ok(())
     }
@@ -920,7 +918,7 @@ mod tests {
                     stock: CargoStock::new(ResourceKind::Fuel, 23),
                 });
             }
-            let orders = easy::plan(&scenario, PlayerNumber::Player1, 1, 0).fixture()?;
+            let orders = advancing_orders(&scenario, PlayerNumber::Player1).fixture()?;
             let truck_order = orders.iter().find(|order| order.unit_id == "2").fixture()?;
             if ground_freight {
                 assert_eq!(truck_order.pickup_ground_freight, Some(ResourceKind::Fuel));
@@ -967,7 +965,8 @@ mod tests {
 
         // Both can just reach the friendly refinery's neighbors. The truck
         // would otherwise spend its last fuel heading for the supply depot.
-        scenario.units.first_mut().fixture()?.set_fuel_for_test(56);
+        let tank = scenario.units.first_mut().fixture()?;
+        tank.set_fuel_for_test(2 * tank.fuel().fixture()?.movement_per_tile);
         let truck = scenario.units.get_mut(1).fixture()?;
         truck.set_fuel_for_test(16);
         truck.set_supplies_for_test(24);
@@ -1034,7 +1033,7 @@ mod tests {
         }"#).fixture()?.scenario().fixture()?;
         let player = PlayerNumber::Player1;
         scenario.buildings.get_mut(1).fixture()?.stock.current = 41;
-        let orders = easy::plan(&scenario, player, 1, 0)?;
+        let orders = advancing_orders(&scenario, player)?;
         let first = orders.iter().find(|order| order.unit_id == "2").fixture()?;
         let second = orders.iter().find(|order| order.unit_id == "4").fixture()?;
         assert_eq!(first.refinery_fuel, Some(256));
@@ -1092,7 +1091,7 @@ mod tests {
             ]
         }"#).fixture()?.scenario().fixture()?;
         scenario.units.first_mut().fixture()?.set_fuel_for_test(128);
-        let orders = easy::plan(&scenario, PlayerNumber::Player1, 1, 0).fixture()?;
+        let orders = advancing_orders(&scenario, PlayerNumber::Player1).fixture()?;
         assert_eq!(orders.first().fixture()?.path.len(), 1);
         Ok(())
     }
@@ -1107,8 +1106,8 @@ mod tests {
             position: hidden,
             stock: CargoStock::new(ResourceKind::Fuel, 1024),
         });
-        let original = easy::plan(&scenario, PlayerNumber::Player1, 1, 0).fixture()?;
-        let other = easy::plan(&changed, PlayerNumber::Player1, 1, 0).fixture()?;
+        let original = advancing_orders(&scenario, PlayerNumber::Player1).fixture()?;
+        let other = advancing_orders(&changed, PlayerNumber::Player1).fixture()?;
         assert_eq!(
             serde_json::to_value(original).fixture()?,
             serde_json::to_value(other).fixture()?
@@ -1171,7 +1170,7 @@ mod tests {
             .find(|unit| unit.id() == "4")
             .fixture()?
             .set_supplies_for_test(28);
-        let orders = easy::plan(&scenario, PlayerNumber::Player1, 1, 0).fixture()?;
+        let orders = advancing_orders(&scenario, PlayerNumber::Player1).fixture()?;
         assert!(
             orders
                 .iter()

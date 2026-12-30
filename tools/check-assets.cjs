@@ -144,7 +144,9 @@ test('every theme catalog names existing runtime assets and excludes other theme
       assert.equal(paths.includes('assets/combat-backdrops-anime-v1/snowy-refinery.png'), snow);
       assert.equal(paths.includes('assets/combat-backdrops-anime-v1/refinery.png'), !snow);
       assert.equal(paths.includes('assets/combat-backdrops-anime-v1/snowy-city.png'), snow);
+      assert.equal(paths.includes('assets/combat-backdrops-anime-v1/snowy-ruined-city.png'), snow);
       assert.equal(paths.includes('assets/combat-backdrops-anime-v1/city.png'), !snow);
+      assert.equal(paths.includes('assets/combat-backdrops-anime-v1/ruined-city.png'), !snow);
       const desert = paths.includes('assets/terrain-desert.svg');
       assert.equal(paths.includes('assets/combat-backdrops-anime-v1/desert-forest.png'), desert);
       assert.equal(paths.includes('assets/combat-backdrops-anime-v1/forest.png'), !snow && !desert);

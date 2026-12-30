@@ -13,6 +13,7 @@
     { "kind": "Refinery", "owner": "Player1", "position": { "x": 1, "y": 3 } },
     { "kind": "Refinery", "owner": "Player1", "position": { "x": 0, "y": 3 } },
     { "kind": "Refinery", "owner": "Player1", "position": { "x": 4, "y": 5 } },
+    { "kind": "Supply", "position": { "x": 5, "y": 3 } },
     { "kind": "Refinery", "owner": "Player2", "position": { "x": 4, "y": 1 } },
     { "kind": "City", "owner": "Player2", "position": { "x": 7, "y": 1 } },
     { "kind": "Factory", "owner": "Player2", "position": { "x": 7, "y": 3 } }

@@ -4,6 +4,7 @@ module View.Dialog exposing
     , article
     , atBottom
     , compactForm
+    , footer
     , form
     , fullscreen
     , htmlId
@@ -130,6 +131,20 @@ openOnChange visibleDialog previous (( page, _ ) as result) =
 
         Nothing ->
             result
+
+
+footer : List (Html msg) -> Html msg
+footer actions =
+    H.div
+        [ A.css
+            [ S.row
+            , S.justifyStart
+            , S.flexWrap
+            , S.g2
+            , S.shrink0
+            ]
+        ]
+        actions
 
 
 make : String -> String -> msg -> List (Html msg) -> Dialog msg
@@ -449,6 +464,19 @@ toHtml operatingSystem (Dialog model) =
         bodySpacing : List Css.Style
         bodySpacing =
             case model.placement of
+                WideWorkspace ->
+                    [ S.g3
+                    , S.p3
+                    , S.belowWidth 767
+                        [ S.g2
+                        , S.p2
+                        , S.belowHeight 359
+                            [ S.g1
+                            , S.py1
+                            ]
+                        ]
+                    ]
+
                 Form Compact ->
                     [ S.g2
                     , S.px3

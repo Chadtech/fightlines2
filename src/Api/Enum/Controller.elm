@@ -12,14 +12,11 @@ import Json.Decode as Decode exposing (Decoder)
 type Controller
     = Human
     | Ai
-    | AiMedium
-    | AiHard
-    | AiCheckpoint05b
 
 
 list : List Controller
 list =
-    [ Human, Ai, AiMedium, AiHard, AiCheckpoint05b ]
+    [ Human, Ai ]
 
 
 decoder : Decoder Controller
@@ -33,15 +30,6 @@ decoder =
 
                     "AI" ->
                         Decode.succeed Ai
-
-                    "AI_MEDIUM" ->
-                        Decode.succeed AiMedium
-
-                    "AI_HARD" ->
-                        Decode.succeed AiHard
-
-                    "AI_CHECKPOINT_05B" ->
-                        Decode.succeed AiCheckpoint05b
 
                     _ ->
                         Decode.fail ("Invalid Controller type, " ++ string ++ " try re-running the @dillonkearns/elm-graphql CLI ")
@@ -58,15 +46,6 @@ toString enum____ =
 
         Ai ->
             "AI"
-
-        AiMedium ->
-            "AI_MEDIUM"
-
-        AiHard ->
-            "AI_HARD"
-
-        AiCheckpoint05b ->
-            "AI_CHECKPOINT_05B"
 
 
 {-| Convert from a String representation to an elm representation enum.
@@ -88,15 +67,6 @@ fromString enumString____ =
 
         "AI" ->
             Just Ai
-
-        "AI_MEDIUM" ->
-            Just AiMedium
-
-        "AI_HARD" ->
-            Just AiHard
-
-        "AI_CHECKPOINT_05B" ->
-            Just AiCheckpoint05b
 
         _ ->
             Nothing

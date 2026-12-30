@@ -1,7 +1,7 @@
 {
   "description": "eight cities line each bank of the river. shell the northern bridge town from the start, or cross one of two causeways to raid the inland factory and four refineries.",
-  "releaseStatus": "Draft",
-  "matchMaking": false,
+  "releaseStatus": "Released",
+  "matchMaking": true,
   "width": 21,
   "height": 15,
   "theme": "GreenForest",

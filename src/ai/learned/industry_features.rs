@@ -1,4 +1,4 @@
-//! Economic inputs appended to Hard's tactical features by the industry networks.
+//! Economic features appended to the tactical inputs of the 05d network.
 use super::features;
 use crate::{
     ai::{distance, industry, logistics},

@@ -738,6 +738,58 @@ catalog =
             , secondTrenchSize = 35
             }
       }
+    , { backdrop = "assets/combat-backdrops-anime-v1/ruined-city.png"
+      , unitKind = UnitKind.Infantry
+      , calibration =
+            { frontFooting = 91
+            , rowSpacing = 8
+            , unitSize = 16
+            , rearScale = 65
+            , trenchFooting = 89
+            , trenchSize = 27
+            , secondTrenchFooting = 96
+            , secondTrenchSize = 33
+            }
+      }
+    , { backdrop = "assets/combat-backdrops-anime-v1/ruined-city.png"
+      , unitKind = UnitKind.Tank
+      , calibration =
+            { frontFooting = 95
+            , rowSpacing = 17
+            , unitSize = 25
+            , rearScale = 65
+            , trenchFooting = 86
+            , trenchSize = 35
+            , secondTrenchFooting = 86
+            , secondTrenchSize = 35
+            }
+      }
+    , { backdrop = "assets/combat-backdrops-anime-v1/ruined-city.png"
+      , unitKind = UnitKind.FieldGun
+      , calibration =
+            { frontFooting = 96
+            , rowSpacing = 20
+            , unitSize = 18
+            , rearScale = 95
+            , trenchFooting = 86
+            , trenchSize = 35
+            , secondTrenchFooting = 86
+            , secondTrenchSize = 35
+            }
+      }
+    , { backdrop = "assets/combat-backdrops-anime-v1/ruined-city.png"
+      , unitKind = UnitKind.Truck
+      , calibration =
+            { frontFooting = 95
+            , rowSpacing = 17
+            , unitSize = 25
+            , rearScale = 67
+            , trenchFooting = 86
+            , trenchSize = 35
+            , secondTrenchFooting = 86
+            , secondTrenchSize = 35
+            }
+      }
     , { backdrop = "assets/combat-backdrops-anime-v1/snowy-city.png"
       , unitKind = UnitKind.Infantry
       , calibration =
@@ -1148,6 +1200,58 @@ catalog =
             , rowSpacing = 22
             , unitSize = 38
             , rearScale = 74
+            , trenchFooting = 86
+            , trenchSize = 35
+            , secondTrenchFooting = 86
+            , secondTrenchSize = 35
+            }
+      }
+    , { backdrop = "assets/combat-backdrops-anime-v1/snowy-ruined-city.png"
+      , unitKind = UnitKind.Infantry
+      , calibration =
+            { frontFooting = 91
+            , rowSpacing = 8
+            , unitSize = 16
+            , rearScale = 65
+            , trenchFooting = 89
+            , trenchSize = 27
+            , secondTrenchFooting = 96
+            , secondTrenchSize = 33
+            }
+      }
+    , { backdrop = "assets/combat-backdrops-anime-v1/snowy-ruined-city.png"
+      , unitKind = UnitKind.Tank
+      , calibration =
+            { frontFooting = 95
+            , rowSpacing = 17
+            , unitSize = 25
+            , rearScale = 65
+            , trenchFooting = 86
+            , trenchSize = 35
+            , secondTrenchFooting = 86
+            , secondTrenchSize = 35
+            }
+      }
+    , { backdrop = "assets/combat-backdrops-anime-v1/snowy-ruined-city.png"
+      , unitKind = UnitKind.FieldGun
+      , calibration =
+            { frontFooting = 96
+            , rowSpacing = 20
+            , unitSize = 18
+            , rearScale = 95
+            , trenchFooting = 86
+            , trenchSize = 35
+            , secondTrenchFooting = 86
+            , secondTrenchSize = 35
+            }
+      }
+    , { backdrop = "assets/combat-backdrops-anime-v1/snowy-ruined-city.png"
+      , unitKind = UnitKind.Truck
+      , calibration =
+            { frontFooting = 95
+            , rowSpacing = 17
+            , unitSize = 25
+            , rearScale = 67
             , trenchFooting = 86
             , trenchSize = 35
             , secondTrenchFooting = 86

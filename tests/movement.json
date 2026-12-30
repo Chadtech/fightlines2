@@ -149,7 +149,7 @@
           "cost": 2
         }
       ],
-      "roadFuelPerTile": 20,
+      "roadFuelPerTile": 15,
       "roadFuelPerCargoSlot": 0
     },
     {

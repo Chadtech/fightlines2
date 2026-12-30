@@ -41,7 +41,7 @@ import Util.List as ListUtil
 
 {-| Destination occupancy for one unit after accounting for saved orders.
 Moving units meet compatible boarding partners at their arrival squares.
-Departing units free their origins; saved destinations and passenger exits remain reserved.
+Departures free their origins. Passenger exits stay reserved until follow-up movement.
 -}
 type alias Occupancy =
     { reserved : List Coordinate
@@ -82,8 +82,8 @@ occupancy units unit drafts =
     }
 
 
-{-| Attack moves never board. Other allied destinations and passenger
-exits block a stop regardless of truck capacity or pickup eligibility.
+{-| Attack moves never board. Other allied destinations block a
+stop regardless of truck capacity or pickup eligibility.
 -}
 attackReservations : List Unit -> Unit -> List PlannedOrder -> List Coordinate
 attackReservations units unit drafts =
@@ -754,13 +754,30 @@ reservedDestinations units unit drafts =
     destinations ++ passengerExits unit drafts ++ unavailableReceivers
 
 
+{-| Only dismounting infantry move after the unloads. Their
+saved destinations already reserve where they finish.
+-}
 passengerExits : Unit -> List PlannedOrder -> List Coordinate
 passengerExits unit drafts =
     let
-        otherPassengerExits : PlannedOrder -> List Coordinate
-        otherPassengerExits order =
-            PlannedOrder.unloads order
-                |> List.filter (\exit -> exit.unitId /= unit.id)
-                |> List.map .destination
+        reserved : PlannedOrder.UnloadOrder -> Bool
+        reserved exit =
+            let
+                leavesExit : PlannedOrder -> Bool
+                leavesExit order =
+                    (order.unitId == exit.unitId)
+                        && (List.head (PlannedOrder.path order) == Just exit.destination)
+                        && (PlannedOrder.destination order /= exit.destination)
+            in
+            case unit.location of
+                Location.Dismounting _ ->
+                    (exit.unitId /= unit.id)
+                        && not (List.any leavesExit drafts)
+
+                _ ->
+                    exit.unitId /= unit.id
     in
-    List.concatMap otherPassengerExits drafts
+    drafts
+        |> List.concatMap PlannedOrder.unloads
+        |> List.filter reserved
+        |> List.map .destination

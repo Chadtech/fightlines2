@@ -1074,7 +1074,7 @@ mod tests {
             .fixture()?;
         assert_eq!(truck.board_position(), Some(Coordinate::new(2, 0)));
         // Two occupied berths cost 6 fuel on the road and 12 on plain terrain.
-        assert_eq!(truck.fuel().fixture()?.current, 494);
+        assert_eq!(truck.fuel().fixture()?.current, 238);
         assert_eq!(truck.supplies().current(), 96);
         assert_eq!(
             truck.supply_cargo,
@@ -1087,7 +1087,7 @@ mod tests {
             .find(|unit| unit.id() == "2")
             .fixture()?;
         assert_eq!(passenger.carrier_id(), Some(truck_id));
-        assert_eq!(passenger.supplies().current(), 196);
+        assert_eq!(passenger.supplies().current(), 512);
         assert_eq!(result.board.units, result.frames.last().fixture()?.units);
         Ok(())
     }
@@ -1120,7 +1120,7 @@ mod tests {
             .find(|unit| unit.id() == "1")
             .fixture()?;
         assert_eq!(gun.direction(), Some(Direction::West));
-        assert_eq!(gun.supplies().current(), 188);
+        assert_eq!(gun.supplies().current(), 504);
         let digger = result
             .board
             .units
@@ -1451,7 +1451,7 @@ mod tests {
             .iter()
             .find(|unit| unit.id() == "14")
             .fixture()?;
-        assert_eq!(tank.fuel().fixture()?.current, 456);
+        assert_eq!(tank.fuel().fixture()?.current, 470);
         let occupied: BTreeSet<_> = final_units
             .iter()
             .filter_map(|unit| unit.board_position())
@@ -1599,7 +1599,7 @@ mod tests {
                         .iter()
                         .find(|unit| unit.id() == "1")
                         .fixture()?;
-                    assert_eq!(tank.fuel().fixture()?.current, 484);
+                    assert_eq!(tank.fuel().fixture()?.current, 491);
                 }
                 let final_units: Vec<_> = result
                     .frames

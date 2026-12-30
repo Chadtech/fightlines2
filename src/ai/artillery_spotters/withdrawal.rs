@@ -15,7 +15,7 @@ const MAX_WITHDRAWALS: usize = 2;
 
 /// Start from the planner's observation, then consider only threats visible
 /// to the simulated opponent. Leave other units on their defensive orders.
-pub(super) fn reply(
+pub(in crate::ai) fn reply(
     observed: &Scenario,
     player: PlayerNumber,
     defense: &[UnitOrderInput],
@@ -107,8 +107,9 @@ pub(super) fn reply(
 mod tests {
     use super::*;
     use crate::{
-        ai::artillery_spotters::{
-            EnemyMemory, PlanningMode, defensive_orders, plan_with_forecast_score,
+        ai::{
+            EnemyMemory, artillery_spotters::plan_with_forecast_score, defensive_orders,
+            industry::Profile,
         },
         map_definition::MapDefinition,
         test_support::{FixtureValue, TestResult},
@@ -153,34 +154,32 @@ mod tests {
     }
 
     #[test]
-    fn learned_planning_scores_withdrawal_and_artillery_spotters_does_not() -> TestResult {
+    fn planning_scores_an_opponent_withdrawing_to_cover() -> TestResult {
         let mut board = battlefield()?;
         board.units.first_mut().fixture()?.reveal_position();
         let defender = board.units.last().fixture()?.unit_id();
         let cover = Coordinate::new(3, 3);
         let player = PlayerNumber::Player1;
-        let saw_withdrawal = |mode| -> TestResult<bool> {
-            let saw_cover = Cell::new(false);
-            plan_with_forecast_score(
-                &board,
-                player,
-                &EnemyMemory::default(),
-                1,
-                0,
-                mode,
-                |forecast, _, _| {
-                    if forecast.units.iter().any(|unit| {
-                        unit.unit_id() == defender && unit.board_position() == Some(cover)
-                    }) {
-                        saw_cover.set(true);
-                    }
-                    0
-                },
-            )?;
-            Ok(saw_cover.get())
-        };
-        assert!(!saw_withdrawal(PlanningMode::ArtillerySpotters)?);
-        assert!(saw_withdrawal(PlanningMode::Learned)?);
+        let saw_cover = Cell::new(false);
+        plan_with_forecast_score(
+            &board,
+            player,
+            &EnemyMemory::default(),
+            1,
+            0,
+            Profile::for_game(player, 0),
+            |forecast, _, _| {
+                if forecast
+                    .units
+                    .iter()
+                    .any(|unit| unit.unit_id() == defender && unit.board_position() == Some(cover))
+                {
+                    saw_cover.set(true);
+                }
+                0
+            },
+        )?;
+        assert!(saw_cover.get());
         Ok(())
     }
 }

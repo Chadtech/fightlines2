@@ -32,6 +32,13 @@ pub enum UnitKind {
 }
 
 impl UnitKind {
+    pub(crate) fn can_sabotage(self) -> bool {
+        match self {
+            Self::Infantry | Self::Tank => true,
+            Self::FieldGun | Self::Truck => false,
+        }
+    }
+
     pub(crate) fn is_combat(self) -> bool {
         match self {
             Self::Infantry | Self::Tank | Self::FieldGun => true,
@@ -180,15 +187,17 @@ pub struct Fuel {
 impl Fuel {
     pub(crate) fn for_kind(kind: UnitKind) -> Option<Self> {
         match kind {
-            UnitKind::Tank | UnitKind::Truck => Some(Self {
+            UnitKind::Tank => Some(Self {
                 current: 512,
                 maximum: 512,
-                movement_per_tile: match kind {
-                    UnitKind::Tank => 28,
-                    UnitKind::Truck => 8,
-                    UnitKind::Infantry | UnitKind::FieldGun => 0,
-                },
-                movement_per_cargo_slot: if kind == UnitKind::Truck { 2 } else { 0 },
+                movement_per_tile: 21,
+                movement_per_cargo_slot: 0,
+            }),
+            UnitKind::Truck => Some(Self {
+                current: 256,
+                maximum: 256,
+                movement_per_tile: 8,
+                movement_per_cargo_slot: 2,
             }),
             UnitKind::Infantry | UnitKind::FieldGun => None,
         }
@@ -236,7 +245,7 @@ impl Supplies {
             UnitKind::Tank => 128,
             UnitKind::Truck => 96,
             UnitKind::Infantry => 192,
-            UnitKind::FieldGun => 196,
+            UnitKind::FieldGun => 512,
         };
         Self {
             current: maximum,
@@ -1015,6 +1024,21 @@ impl Scenario {
         )
     }
 
+    // Only on a private planning copy. Do not project the opponent's cursor.
+    pub(crate) fn restore_own_issuance(&mut self, original: &Self, player: PlayerNumber) {
+        let seat = factory::factory_id_seat(player);
+        self.last_factory_unit_ids = vec![None; seat.count];
+        if let Some(cursor) = self.last_factory_unit_ids.get_mut(seat.index) {
+            *cursor = original
+                .last_factory_unit_ids
+                .get(seat.index)
+                .copied()
+                .flatten();
+        }
+        self.starting_unit_ids
+            .extend(self.units.iter().map(Unit::unit_id));
+    }
+
     pub(crate) fn conceal_opponent_purse(&mut self, player: PlayerNumber) {
         self.purses[player.opponent().index()] = Purse::default();
     }
@@ -1321,21 +1345,22 @@ mod tests {
                             vec![CargoStock::new(ResourceKind::Supply, 256); freight];
                         let slots = (passengers + freight) as i32;
                         let (ordinary, road_cost) = match kind {
-                            UnitKind::Tank => (28, 20),
+                            UnitKind::Tank => (21, 15),
                             UnitKind::Truck => (8 + 2 * slots, 4 + slots),
                             _ => return Err("invalid road fixture kind".into()),
                         };
                         let initial = unit.clone();
+                        let fuel = initial.fuel().fixture()?.current;
                         assert_eq!(unit.fuel_movement_cost(&map, &path[..1], passengers), 0);
                         assert_eq!(
                             unit.fuel_movement_cost(&map, &path, passengers),
                             ordinary + road_cost
                         );
                         unit.follow_terrain_path(&map, &path, passengers);
-                        assert_eq!(unit.fuel().fixture()?.current, 512 - ordinary - road_cost);
+                        assert_eq!(unit.fuel().fixture()?.current, fuel - ordinary - road_cost);
                         unit.take_damage(3);
                         unit.retract_movement(&path[..2], &map, &path[1..], &initial, passengers);
-                        assert_eq!(unit.fuel().fixture()?.current, 512 - road_cost);
+                        assert_eq!(unit.fuel().fixture()?.current, fuel - road_cost);
                         assert_eq!(unit.hit_points().current(), 13);
                     }
                 }
@@ -1782,7 +1807,7 @@ mod tests {
             juniper::EmptySubscription::<()>::new(),
         );
         let (value, errors) = juniper::execute_sync(
-            "{ unitStats { movement { kind budget } supplies { maximum current upkeepPerTurn movementPerTile roughTerrainSurcharge } fuel { maximum current movementPerTile movementPerCargoSlot } combat { range shotCost readinessCost indirectRange } maximumHitPoints cargoCapacity } units { resources { supplies { current } } } }",
+            "{ unitStats { movement { kind budget } supplies { maximum current upkeepPerTurn movementPerTile roughTerrainSurcharge } fuel { maximum current movementPerTile movementPerCargoSlot } combat { range shotCost indirectShotCost readinessCost indirectRange } maximumHitPoints cargoCapacity } units { resources { supplies { current } } } }",
             None,
             &schema,
             &juniper::Variables::new(),
@@ -1811,6 +1836,10 @@ mod tests {
                 supplies.movement_per_tile()
             );
             assert_eq!(entry["combat"]["shotCost"], combat::rules(kind).shot_cost);
+            assert_eq!(
+                entry["combat"]["indirectShotCost"],
+                combat::rules(kind).indirect_shot_cost
+            );
             assert_eq!(entry["maximumHitPoints"], HitPoints::full().maximum());
             assert_eq!(entry["cargoCapacity"], kind.cargo_capacity());
             match Fuel::for_kind(kind) {
@@ -1837,7 +1866,7 @@ mod tests {
             );
             let (maximum, movement_per_tile) = match unit.kind {
                 UnitKind::Infantry => (192, 13),
-                UnitKind::FieldGun => (196, 24),
+                UnitKind::FieldGun => (512, 24),
                 UnitKind::Tank => (128, 0),
                 UnitKind::Truck => (96, 0),
             };
@@ -1847,12 +1876,17 @@ mod tests {
             assert_eq!(unit.supplies.upkeep_per_turn, 4);
             match unit.kind {
                 UnitKind::Tank | UnitKind::Truck => {
+                    let capacity = if unit.kind == UnitKind::Tank {
+                        512
+                    } else {
+                        256
+                    };
                     assert_eq!(
                         unit.fuel(),
                         Some(Fuel {
-                            current: 512,
-                            maximum: 512,
-                            movement_per_tile: if unit.kind == UnitKind::Tank { 28 } else { 8 },
+                            current: capacity,
+                            maximum: capacity,
+                            movement_per_tile: if unit.kind == UnitKind::Tank { 21 } else { 8 },
                             movement_per_cargo_slot: if unit.kind == UnitKind::Truck {
                                 2
                             } else {

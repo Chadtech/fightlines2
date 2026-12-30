@@ -46,7 +46,6 @@ import Effect as E
         ( Eff
         )
 import Error exposing (Error(..))
-import Features
 import Fightlines.GameOrigin as GameOrigin
 import Fightlines.Route as Route
 import Fightlines.View.MapChoice as MapChoice
@@ -2272,16 +2271,7 @@ controllerLabel controller =
             "human"
 
         Ai ->
-            "ai easy"
-
-        AiMedium ->
-            "ai medium"
-
-        AiHard ->
-            "ai hard"
-
-        AiCheckpoint05b ->
-            "ai 05b"
+            "ai"
 
 
 startControlsView : Model -> Html Msg
@@ -2521,25 +2511,6 @@ playerSlotView model playerNumber =
                 Nothing ->
                     "waiting for player"
 
-        showChoice : Controller -> Bool
-        showChoice choice =
-            if choice == controller then
-                True
-
-            else
-                case choice of
-                    AiCheckpoint05b ->
-                        Features.enabled
-                            Features.AiCheckpoint05b
-                            model.shared.features
-
-                    _ ->
-                        True
-
-        choices : List Controller
-        choices =
-            List.filter showChoice Api.Enum.Controller.list
-
         option : Controller -> { value : Controller, label : String }
         option choice =
             { value = choice
@@ -2551,7 +2522,8 @@ playerSlotView model playerNumber =
             if canConfigure then
                 Select.new
                     { selected = controller
-                    , options = List.map option choices
+                    , options =
+                        List.map option Api.Enum.Controller.list
                     , onChange = ControllerInputChanged
                     }
                     |> Select.withHtmlId controllerHtmlId

@@ -213,7 +213,7 @@ checks lobbyId friendlyId enemyId shared =
 
         initial : GamePage.Model
         initial =
-            GamePage.init shared GameOrigin.DirectEntry flags
+            GamePage.init lobbyId shared GameOrigin.DirectEntry flags
                 |> Tuple.first
                 |> (\model ->
                         { model
@@ -913,6 +913,7 @@ checks lobbyId friendlyId enemyId shared =
                 refreshed : GamePage.Model
                 refreshed =
                     GamePage.init
+                        lobbyId
                         shared
                         GameOrigin.DirectEntry
                         resourceFlags
@@ -2040,10 +2041,10 @@ unit id playerNumber x =
         { range = 1
         , indirectRange = 0
         , shape = AmbushShape.Line
-        , damage = 4
         , readinessCost = 2
         , digInCost = 16
         , shotCost = 2
+        , indirectShotCost = 0
         }
     , resources =
         Just

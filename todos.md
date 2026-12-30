@@ -3,17 +3,20 @@
 ## doing now
 
 ## Bugs
-
+- When sabotaging a building, it appeared to be in ruins before the sabotage completed
 
 ## Immediately
-
+- Factory indicator when units are in production
+- Recallibrate units on backdrops
+- (i) icon for factory dialog
+- General usability and info for new factory and refinery features. I haven't really focused on how understandable the UI is for new people.
 
 ## Soon
 - Frontend AI engine
 - Tutorial missions
 - Key commands section in settings
 - Style cities and city backdrops by army style
-- (i) icon for factory dialog
+
 - Highlighting factories to indicate they should be interacted with
 - Building animations? Building outlines to make them "pop"?
 - Randomized maps

@@ -244,10 +244,10 @@ description building =
             "a neutral defensive position for either player. units occupying its square take 75% less damage from direct and indirect fire."
 
         BuildingKind.City ->
-            "while this city stands, its owner's units on this square take 25% less damage from direct and indirect fire before the damage cap. each turn it pays its owner $512 and gives each friendly unit here 1 supply before upkeep. resting here costs 3 supplies per turn. indirect fire and infantry sabotage can destroy it. infantry who sabotage the city refill their supplies before upkeep."
+            "while this city stands, its owner's units on this square take 25% less damage from direct and indirect fire before the damage cap. each turn it pays its owner $512 and gives each friendly unit here 1 supply before upkeep. resting here costs 3 supplies per turn. indirect fire and sabotage by infantry or tanks can destroy it. units that sabotage the city refill their supplies before upkeep."
 
         BuildingKind.Factory ->
-            "a factory keeps its starting owner and builds units and supply crates. friendly refineries one square from the factory, even diagonally, fuel new vehicles as they deploy. vehicles can move right away from any exit if they have enough fuel. indirect fire and infantry sabotage can destroy the factory."
+            "a factory keeps its starting owner. it can build four units at once. each takes two turns, then stays in storage until you deploy it. supply crates go straight into storage. friendly refineries one square from the factory, even diagonally, fuel new vehicles as they deploy. vehicles can move right away from any exit if they have enough fuel. indirect fire and sabotage by infantry or tanks can destroy the factory."
 
         BuildingKind.Refinery ->
             "friendly trucks can load drums here. at turn end, this refinery produces 64 fuel and refuels friendly vehicles here or one square north, south, east or west. if a friendly factory is one square away, even diagonally, its vehicles draw stored fuel here as they deploy from any exit. destroying the refinery destroys its stored fuel."

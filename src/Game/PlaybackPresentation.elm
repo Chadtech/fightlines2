@@ -16,6 +16,7 @@ module Game.PlaybackPresentation exposing
     , lossError
     , movingUnits
     , ownerName
+    , passengerAudioDuringTick
     , readyToAutomaticallyClose
     , subscriptions
     )
@@ -117,7 +118,7 @@ cameraPanDurationMs =
     1200
 
 
-{-| Play once at a collision hold, a combat spotlight, or a theater cue.
+{-| Play once at a collision hold, spotlight, or theater cue.
 An unchanged clock during a pause cannot replay a cue. A new encounter
 or rewind starts a fresh interval instead of catching up old shots.
 -}
@@ -145,6 +146,48 @@ audioBetween transition =
 
     else
         combatAudioBetween transition
+
+
+{-| A delayed tick can cross several projected frames. Compare each adjacent
+pair so an interruption in sight never implies a transfer.
+-}
+passengerAudioDuringTick :
+    { before : TurnPlayback.Playback
+    , after : Maybe TurnPlayback.Playback
+    }
+    -> List Audio.Event
+passengerAudioDuringTick transition =
+    TurnPlayback.frameTransitionsDuringTick transition
+        |> List.concatMap (\frames -> passengerCues frames.current.units frames.next.units)
+
+
+passengerCues : List Unit -> List Unit -> List Audio.Event
+passengerCues before after =
+    let
+        alsoOnFoot : List Unit -> Unit -> Bool
+        alsoOnFoot onFoot rider =
+            (Unit.carrierId rider /= Nothing)
+                && List.any
+                    (\unit -> (unit.id == rider.id) && Unit.onMap unit)
+                    onFoot
+
+        boarding : List Audio.Event
+        boarding =
+            if List.any (alsoOnFoot before) after then
+                [ Audio.truckLoad ]
+
+            else
+                []
+
+        dismounting : List Audio.Event
+        dismounting =
+            if List.any (alsoOnFoot after) before then
+                [ Audio.truckUnload ]
+
+            else
+                []
+    in
+    boarding ++ dismounting
 
 
 combatAudioBetween :

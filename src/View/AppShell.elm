@@ -8,7 +8,6 @@ import Game.View.CombatTheater as CombatTheater
 import Game.View.DepotStock as DepotStock
 import Game.View.TargetSight as TargetSight
 import Game.View.TerrainTile as TerrainTile
-import Game.View.UnitCargo as UnitCargo
 import Game.View.UnitDeath as UnitDeath
 import Game.View.UnitFacing as UnitFacing
 import Html.Styled as H exposing (Html)
@@ -33,7 +32,6 @@ toHtml content =
             , TerrainTile.styles
             , TerrainTile.definitions
             , UnitFacing.styles
-            , UnitCargo.styles
             , BattlefieldBadge.styles
             , CombatExplosion.styles
             , UnitDeath.styles

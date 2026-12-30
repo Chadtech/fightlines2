@@ -2,6 +2,7 @@ module Game.TurnPlayback exposing
     ( CombatExchange
     , Encounter(..)
     , Frame
+    , FrameTransition
     , ImpactEncounter
     , InvariantViolation(..)
     , Loss
@@ -12,6 +13,8 @@ module Game.TurnPlayback exposing
     , Panel
     , Playback
     , Presentation(..)
+    , SabotageEncounter
+    , Saboteur(..)
     , TargetHit
     , acknowledgeLoss
     , activeEncounter
@@ -21,6 +24,7 @@ module Game.TurnPlayback exposing
     , combatFacing
     , continueCombat
     , focusPositions
+    , frameTransitionsDuringTick
     , hasCombatSpotlightCue
     , init
     , initial
@@ -121,8 +125,20 @@ type alias CollisionPositions =
 type Encounter
     = Exchange CombatExchange
     | Impact ImpactEncounter
-    | Sabotage Building
+    | Sabotage SabotageEncounter
     | Exhaustion Unit
+
+
+type alias SabotageEncounter =
+    { building : Building
+    , saboteur : Saboteur
+    }
+
+
+type Saboteur
+    = TankSaboteur Unit
+    | InfantrySaboteur
+    | UnseenSaboteur
 
 
 {-| One landing scene combines target and building damage while retaining every
@@ -824,13 +840,39 @@ mergeLanding impact landings =
                ]
 
 
+saboteur : Frame -> Coordinate -> Maybe Unit
+saboteur frame position =
+    let
+        sabotaging : Unit -> Bool
+        sabotaging unit =
+            List.member unit.kind [ UnitKind.Infantry, UnitKind.Tank ]
+                && (Unit.mapPosition unit == Just position)
+                && not (Unit.isDying unit)
+    in
+    ListUtil.find sabotaging frame.units
+
+
 sabotageEncounters : FrameTransition -> List Encounter
 sabotageEncounters frames =
     let
         encounter : Coordinate -> Maybe Encounter
         encounter position =
+            let
+                attacker : Saboteur
+                attacker =
+                    case saboteur frames.next position of
+                        Just unit ->
+                            if unit.kind == UnitKind.Tank then
+                                TankSaboteur unit
+
+                            else
+                                InfantrySaboteur
+
+                        Nothing ->
+                            UnseenSaboteur
+            in
             ListUtil.find (\depot -> depot.position == position) frames.current.depots
-                |> Maybe.map Sabotage
+                |> Maybe.map (\building -> Sabotage { building = building, saboteur = attacker })
     in
     List.filterMap encounter frames.next.sabotages
 
@@ -1017,7 +1059,7 @@ beginFrame before prepared =
 
 {-| Open the spotlight with attackers present on the projected battlefield.
 Use their pre-hit portraits so simultaneous losses stay hidden until impact.
-Sabotage is recorded after combat, with its surviving infantry on the building.
+Sabotage is recorded after combat, with its surviving unit on the building.
 -}
 revealAttackers : Frame -> Frame -> Frame
 revealAttackers before volley =
@@ -1050,22 +1092,11 @@ revealAttackers before volley =
                 Nothing ->
                     Nothing
 
-        saboteur : Coordinate -> Maybe Unit
-        saboteur position =
-            let
-                sabotaging : Unit -> Bool
-                sabotaging unit =
-                    (unit.kind == UnitKind.Infantry)
-                        && (Unit.mapPosition unit == Just position)
-                        && not (Unit.isDying unit)
-            in
-            ListUtil.find sabotaging volley.units
-
         attackers : List Unit
         attackers =
             List.filterMap shotAttacker volley.shots
                 ++ List.filterMap buildingAttacker volley.indirectImpacts
-                ++ List.filterMap saboteur volley.sabotages
+                ++ List.filterMap (saboteur volley) volley.sabotages
 
         reveal : Unit -> Frame -> Frame
         reveal attacker frame =
@@ -1515,6 +1546,38 @@ so a delayed animation tick cannot skip its presentation.
 tick : Float -> Playback -> ( Maybe Playback, Frame )
 tick =
     tickWithLossPause ContinueAutomatically
+
+
+{-| A tick consumes a prefix of the pending frames. Use each boundary in that
+prefix, including when the tick finishes playback and leaves no pending frames.
+-}
+frameTransitionsDuringTick :
+    { before : Playback, after : Maybe Playback }
+    -> List FrameTransition
+frameTransitionsDuringTick { before, after } =
+    let
+        pending : List PreparedFrame
+        pending =
+            after |> Maybe.map .remaining |> Maybe.withDefault []
+    in
+    if pending == before.remaining then
+        []
+
+    else
+        let
+            crossedCount : Int
+            crossedCount =
+                List.length before.remaining - List.length pending
+
+            entered : List Frame
+            entered =
+                List.take crossedCount before.remaining |> List.map .frame
+
+            boundary : Frame -> Frame -> FrameTransition
+            boundary current next =
+                { current = current, next = next }
+        in
+        List.map2 boundary (before.current :: entered) entered
 
 
 hasPendingLoss : LossPolicy -> Playback -> Bool
@@ -2295,7 +2358,7 @@ encounterPositions frame encounter =
             attackerPositions ++ [ impact.destination ]
 
         Sabotage sabotage ->
-            [ sabotage.position ]
+            [ sabotage.building.position ]
 
         Exhaustion exhausted ->
             frame.units

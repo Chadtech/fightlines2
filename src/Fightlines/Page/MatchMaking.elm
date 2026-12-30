@@ -1265,7 +1265,7 @@ waitOptions elapsed activity room =
                 ]
                 [ ActionRow.toHtml
                     { label = aiLabel
-                    , description = "start a match against a medium ai opponent."
+                    , description = "start a match against an ai opponent."
                     , descriptionHtmlId = "matchmaking-ai-description"
                     , htmlId = Nothing
                     , action = aiAction

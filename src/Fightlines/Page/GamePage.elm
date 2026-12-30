@@ -117,6 +117,7 @@ import Game.PlannedTransport as PlannedTransport exposing (DismountedInfantry)
 import Game.PlaybackAudio as PlaybackAudio
 import Game.PlaybackPresentation as PlaybackPresentation
 import Game.PlayerNumber as PlayerNumber
+import Game.Purse as Purse
 import Game.Selection
     exposing
         ( Selection(..)
@@ -215,6 +216,7 @@ type alias Model =
     , matchup : Matchup
     , finances : Finances
     , factory : Factory.Snapshot
+    , factoryDiscoveryDismissed : Bool
     , map : Map
     , units : List Unit
     , buildings : List Building
@@ -224,6 +226,7 @@ type alias Model =
     , movementRules : List Movement.Rule
     , navigation : BattlefieldNavigation.Model
     , battlefieldViewport : Maybe BattlefieldViewport
+    , pendingUnitPan : Maybe UnitId
     , frame : AnimationFrame.Frame
     , menu : Menu
     , inspectionHelp : Maybe InspectionHelp.Help
@@ -297,6 +300,7 @@ type Msg
     | CombatEnterPressed
     | InspectorSizeReceived { battlefield : Browser.Dom.Element, mobile : Bool } (Result Browser.Dom.Error Browser.Dom.Element)
     | ControlsSizeReceived { battlefield : Browser.Dom.Element, inspector : Browser.Dom.Element } (Result Browser.Dom.Error Browser.Dom.Element)
+    | UnorderedUnitHeaderSizeReceived UnitId (Result Browser.Dom.Error Browser.Dom.Element)
     | CameraReturnFinished
     | BattlefieldMsg Battlefield.Msg
     | BattlefieldNavigationMsg BattlefieldNavigation.Msg
@@ -375,8 +379,13 @@ type alias Flags =
 ----------------------------------------------------------------
 
 
-init : Shared.Model -> GameOrigin -> Flags -> ( Model, Eff Msg )
-init shared origin flags =
+init :
+    LobbyId
+    -> Shared.Model
+    -> GameOrigin
+    -> Flags
+    -> ( Model, Eff Msg )
+init lobbyId shared origin flags =
     let
         ( automaticallyCloseCombatTheater, maybeError ) =
             PlaybackPresentation.loadPreference
@@ -412,6 +421,14 @@ init shared origin flags =
                 PlaybackPresentation.SkipLossDialogs
                 shared.localStorage
 
+        ( factoryDiscoveryDismissed, factoryDiscoveryError ) =
+            Preference.load
+                { key = factoryDiscoveryKey lobbyId
+                , decoder = Decode.bool
+                , defaultValue = False
+                }
+                shared.localStorage
+
         model : Model
         model =
             { session =
@@ -429,6 +446,7 @@ init shared origin flags =
                     |> Shared.maybeAddError welcomePreferenceError
                     |> Shared.maybeAddError introductionPreferenceError
                     |> Shared.maybeAddError submissionPreferenceError
+                    |> Shared.maybeAddError factoryDiscoveryError
             , origin = origin
             , welcomeBriefingPending = not welcomeBriefingDismissed && (flags.snapshot.turn.outcome == Nothing)
             , skipTurnIntroduction = skipTurnIntroduction
@@ -440,6 +458,7 @@ init shared origin flags =
             , matchup = flags.matchup
             , finances = flags.snapshot.finances
             , factory = flags.snapshot.factory.stock
+            , factoryDiscoveryDismissed = factoryDiscoveryDismissed
             , map = flags.snapshot.battlefield.map
             , units = flags.snapshot.battlefield.units
             , buildings = flags.snapshot.battlefield.depots
@@ -456,6 +475,7 @@ init shared origin flags =
                             flags.snapshot.battlefield.map
                         )
             , battlefieldViewport = Nothing
+            , pendingUnitPan = Nothing
             , frame = AnimationFrame.first
             , feedback = Feedback.init
             , menu = MenuClosed
@@ -711,6 +731,11 @@ unplannedUnitsWarningPreferenceKey =
     "skipUnplannedUnitsWarning"
 
 
+factoryDiscoveryKey : LobbyId -> String
+factoryDiscoveryKey lobbyId =
+    "factoryDiscoveryDismissed:" ++ LobbyId.toString lobbyId
+
+
 rememberPlaybackPreference : PlaybackPresentation.Preference -> Bool -> Eff msg
 rememberPlaybackPreference preference enabled =
     PlaybackPresentation.encodePreference preference enabled
@@ -917,7 +942,7 @@ skipEmptyPickup model planning =
                     model.map
                     (planningUnits model)
                     (visibleSupplyCrates model.visibleTiles model.supplyCrates)
-                    (loadingBuildings model)
+                    (buildingsWithAvailableFuel model)
                     planning
                     |> IC.andThen (skipEmptyPickup model)
 
@@ -1575,7 +1600,7 @@ applyOrder order model =
                 (ownPlayerNumber model)
                 model.movementRules
                 (visibleSupplyCrates model.visibleTiles model.supplyCrates)
-                (loadingBuildings model)
+                (buildingsWithAvailableFuel model)
                 order
             )
         |> resetMobileTab (selectedUnitId model)
@@ -1804,6 +1829,130 @@ dismountOrderProgress : Model -> Maybe OrderPlanning.DismountOrderProgress
 dismountOrderProgress model =
     TurnLifecycle.planning model.currentTurn.phase
         |> Maybe.andThen (OrderPlanning.dismountOrderProgress (planningUnits model))
+
+
+{-| Opening the inspector changes the usable area. Wait for the
+new measurement before deciding whether the selected tile fits.
+-}
+requestUnorderedUnitPan : Model -> Model -> ( Model, Eff Msg )
+requestUnorderedUnitPan previous model =
+    let
+        pending : Model
+        pending =
+            { model | pendingUnitPan = selectedUnitId model }
+    in
+    case currentSelection previous of
+        Just _ ->
+            resolveUnitPan pending
+
+        Nothing ->
+            E.withOut pending
+
+
+resolveUnitPan : Model -> ( Model, Eff Msg )
+resolveUnitPan model =
+    case ( model.pendingUnitPan, model.battlefieldViewport ) of
+        ( Just id, Just measured ) ->
+            if isMobileView model then
+                model
+                    |> finishUnitPan id measured Nothing
+                    |> E.withOut
+
+            else
+                ( model
+                , E.measure GameMenu.headerHtmlId
+                    (UnorderedUnitHeaderSizeReceived id)
+                )
+
+        _ ->
+            E.withOut model
+
+
+finishUnitPan : UnitId -> BattlefieldViewport -> Maybe Camera.Bounds -> Model -> Model
+finishUnitPan id measured header model =
+    let
+        cleared : Model
+        cleared =
+            { model | pendingUnitPan = Nothing }
+    in
+    case inspectionPosition model of
+        Just position ->
+            if canPickOrder id model then
+                panTileIntoView measured header position cleared
+
+            else
+                cleared
+
+        Nothing ->
+            cleared
+
+
+panTileIntoView :
+    BattlefieldViewport
+    -> Maybe Camera.Bounds
+    -> Coordinate
+    -> Model
+    -> Model
+panTileIntoView measured header position model =
+    let
+        surface : Camera.Viewport
+        surface =
+            measured.camera
+
+        viewport : Camera.Viewport
+        viewport =
+            { surface | rightInset = max surface.rightInset measured.mobileRailInset }
+
+        camera : Camera.Camera
+        camera =
+            BattlefieldNavigation.camera model.navigation
+
+        tile : Point
+        tile =
+            { x = toFloat position.x, y = toFloat position.y }
+
+        headerOverlapsTile : Bool
+        headerOverlapsTile =
+            case header of
+                Just bounds ->
+                    Camera.tileOverlaps
+                        Battlefield.projection
+                        viewport.size
+                        model.map
+                        camera
+                        tile
+                        bounds
+
+                Nothing ->
+                    False
+
+        visible : Bool
+        visible =
+            Camera.keepVisible
+                Battlefield.projection
+                viewport
+                model.map
+                [ tile ]
+                camera
+                == camera
+    in
+    if visible && not headerOverlapsTile then
+        model
+
+    else
+        let
+            centered : Camera.Camera
+            centered =
+                Camera.centerOn
+                    Battlefield.projection
+                    viewport
+                    model.map
+                    position
+                    camera
+        in
+        navigateBattlefield
+            (BattlefieldNavigation.setOffset centered.offset)
+            model
 
 
 centerDismountOrder : Maybe UnitId -> Model -> Model
@@ -2371,7 +2520,7 @@ selectBattlefieldUnit id model =
                     (ownPlayerNumber model)
                     model.movementRules
                     (visibleSupplyCrates model.visibleTiles model.supplyCrates)
-                    (loadingBuildings model)
+                    (buildingsWithAvailableFuel model)
                     id
                 )
             |> resetMobileTab (selectedUnitId model)
@@ -2425,7 +2574,7 @@ selectBattlefieldTile position model =
                     (ownPlayerNumber model)
                     model.movementRules
                     freight
-                    (loadingBuildings model)
+                    (buildingsWithAvailableFuel model)
                     position
                 )
             |> resetMobileTab (selectedUnitId model)
@@ -2451,6 +2600,12 @@ selectDepotStock position model =
 
 canOpenFactory : Coordinate -> Model -> Bool
 canOpenFactory position model =
+    canBrowseFactories model
+        && Factory.owns (ownPlayerNumber model) model.buildings position
+
+
+canBrowseFactories : Model -> Bool
+canBrowseFactories model =
     let
         canChangeSelection : Bool
         canChangeSelection =
@@ -2472,7 +2627,6 @@ canOpenFactory position model =
         && canChangeSelection
         && not (isChoosingUnload model)
         && (dismountOrderProgress model == Nothing)
-        && Factory.owns (ownPlayerNumber model) model.buildings position
 
 
 openFactory :
@@ -2483,7 +2637,7 @@ openFactory :
 openFactory position focusDeployButton model =
     model
         |> clearSelection
-        |> setMenu (FactoryOpen position focusDeployButton)
+        |> setMenu (FactoryOpen position (FactoryDialog.Opening focusDeployButton))
 
 
 activeDeployment : Model -> Maybe OrderPlanning.ActiveDeployment
@@ -2694,11 +2848,11 @@ deploymentFuel model =
         }
 
 
-{-| Cargo orders can only draw from the remaining fuel. Leave
-the authoritative stock visible on the board and in inspection.
+{-| Show the same unreserved refinery fuel on the board, in
+inspection, and when loading cargo. Playback has no reservations.
 -}
-loadingBuildings : Model -> List Building
-loadingBuildings model =
+buildingsWithAvailableFuel : Model -> List Building
+buildingsWithAvailableFuel model =
     DeploymentFuel.forLoading (deploymentFuel model) model.buildings
 
 
@@ -2793,7 +2947,7 @@ confirmPath model =
                 (ownPlayerNumber model)
                 model.movementRules
                 (visibleSupplyCrates model.visibleTiles model.supplyCrates)
-                (loadingBuildings model)
+                (buildingsWithAvailableFuel model)
             )
         |> resetMobileTab (selectedUnitId model)
         |> centerDismountOrder (selectedUnitId model)
@@ -3100,11 +3254,12 @@ remeasureWorkspace model =
     )
 
 
-setMeasuredBattlefield : BattlefieldViewport -> Model -> Model
+setMeasuredBattlefield : BattlefieldViewport -> Model -> ( Model, Eff Msg )
 setMeasuredBattlefield measured model =
     model
         |> setBattlefieldViewport (Just measured)
         |> updatePlaybackCamera 0
+        |> resolveUnitPan
 
 
 resetMobileTab : Maybe UnitId -> Model -> Model
@@ -3229,14 +3384,24 @@ advancePlayback delta model =
             else
                 TurnLifecycle.tickUntilLoss
     in
-    case advance delta model.currentTurn.phase of
-        Just next ->
+    case ( playback model, advance delta model.currentTurn.phase ) of
+        ( Just before, Just next ) ->
             let
+                passengerCues : Eff Msg
+                passengerCues =
+                    PlaybackPresentation.passengerAudioDuringTick
+                        { before = before
+                        , after = TurnLifecycle.playback next.phase
+                        }
+                        |> List.map E.audio
+                        |> E.batch
+
                 result : ( Model, Eff Msg )
                 result =
                     applyPlaybackFrame next model
                         |> automaticallyContinueCombat
                         |> presentPlaybackTransition delta model.currentTurn.phase
+                        |> E.and passengerCues
 
                 inputs : PlaybackAudio.Inputs
                 inputs =
@@ -3249,7 +3414,7 @@ advancePlayback delta model =
             else
                 result
 
-        Nothing ->
+        _ ->
             model
                 |> E.withOut
 
@@ -4043,31 +4208,64 @@ beginDeployment preload position item model =
 
 
 handleFactoryDialogMsg :
-    Coordinate
-    -> Maybe Factory.Deployable
+    LobbyId
+    -> Coordinate
+    -> FactoryDialog.Selection
     -> FactoryDialog.Msg
     -> Model
     -> ( Model, Eff Msg )
-handleFactoryDialogMsg position focusDeployButton msg model =
+handleFactoryDialogMsg lobbyId position selection msg model =
+    let
+        selectTab : FactoryDialog.Tab -> Model
+        selectTab tab =
+            setMenu (FactoryOpen position (FactoryDialog.Viewing tab)) model
+
+        factoryOpened : FactoryDialog.Tab -> ( Model, Eff Msg )
+        factoryOpened tab =
+            let
+                selected : Model
+                selected =
+                    selectTab tab
+            in
+            if (model.currentTurn.number == 1) && not model.factoryDiscoveryDismissed then
+                ( { selected | factoryDiscoveryDismissed = True }
+                , E.setLocalStorage
+                    { key = factoryDiscoveryKey lobbyId
+                    , value = Encode.bool True
+                    }
+                )
+
+            else
+                E.withOut selected
+    in
     case msg of
         FactoryDialog.Closed ->
             closeFactoryDialog position model
 
-        FactoryDialog.Opened ->
-            let
-                effect : Eff Msg
-                effect =
-                    case focusDeployButton of
-                        Just item ->
-                            E.focus
+        FactoryDialog.Opened tab ->
+            case selection of
+                FactoryDialog.Opening (Just item) ->
+                    factoryOpened tab
+                        |> E.and
+                            (E.focus
                                 { htmlId = FactoryDialog.deployButtonHtmlId item }
                                 FocusCompleted
+                            )
 
-                        Nothing ->
-                            E.none
-            in
-            ( setMenu (FactoryOpen position Nothing) model
-            , effect
+                FactoryDialog.Opening Nothing ->
+                    factoryOpened tab
+
+                FactoryDialog.Viewing _ ->
+                    E.withOut model
+
+        FactoryDialog.TabClicked tab ->
+            E.withOut (selectTab tab)
+
+        FactoryDialog.TabNavigationPressed tab ->
+            ( selectTab tab
+            , E.focus
+                { htmlId = FactoryDialog.tabHtmlId tab }
+                FocusCompleted
             )
 
         FactoryDialog.BuyClicked product ->
@@ -4133,7 +4331,12 @@ handleFactoryDialogMsg position focusDeployButton msg model =
         FactoryDialog.RevokePurchaseClicked index ->
             editFactoryPlan
                 position
-                (Plan.revokePurchase position index)
+                (Plan.revokePurchase
+                    { factory = position
+                    , index = index
+                    , refundableCrates = (factoryCrates position model).refundable
+                    }
+                )
                 focusFactoryDialogBalance
                 model
 
@@ -4147,7 +4350,7 @@ handleFactoryDialogMsg position focusDeployButton msg model =
                         ready : Bool
                         ready =
                             deploymentStatus model (deploymentFuel model) queued
-                                == FactoryDialog.Ready
+                                |> FactoryDialog.isReady
                     in
                     if
                         (queued.kind == UnitKind.Truck)
@@ -4203,8 +4406,8 @@ update lobbyId msg model =
 
         FactoryMsg factoryMsg ->
             case model.menu of
-                FactoryOpen position focus ->
-                    handleFactoryDialogMsg position focus factoryMsg model
+                FactoryOpen position selection ->
+                    handleFactoryDialogMsg lobbyId position selection factoryMsg model
 
                 _ ->
                     E.withOut model
@@ -4355,7 +4558,6 @@ update lobbyId msg model =
                         model
                             |> setMeasuredBattlefield
                                 (BattlefieldWorkspace.mobileViewport battlefield Nothing)
-                            |> E.withOut
 
                     else
                         ( model
@@ -4380,7 +4582,6 @@ update lobbyId msg model =
                 model
                     |> setMeasuredBattlefield
                         (BattlefieldWorkspace.mobileViewport battlefield Nothing)
-                    |> E.withOut
 
             else
                 case result of
@@ -4393,7 +4594,6 @@ update lobbyId msg model =
                                             battlefield
                                             (Just inspector)
                                         )
-                                    |> E.withOut
 
                             else
                                 E.withOut model
@@ -4427,7 +4627,6 @@ update lobbyId msg model =
                                     , controls = measuredControls
                                     }
                                 )
-                            |> E.withOut
 
                     Err error ->
                         model
@@ -4436,6 +4635,31 @@ update lobbyId msg model =
                                     (Error.BattlefieldMeasurementFailed error)
                                 )
                             |> E.withOut
+
+        UnorderedUnitHeaderSizeReceived id result ->
+            case model.battlefieldViewport of
+                Just measured ->
+                    if isMobileView model || (model.pendingUnitPan /= Just id) then
+                        E.withOut model
+
+                    else
+                        case result of
+                            Ok header ->
+                                model
+                                    |> finishUnitPan id
+                                        measured
+                                        (Just (BattlefieldWorkspace.overlayBounds measured header))
+                                    |> E.withOut
+
+                            Err error ->
+                                model
+                                    |> mapShared
+                                        (Shared.addError (Error.BattlefieldMeasurementFailed error))
+                                    |> finishUnitPan id measured Nothing
+                                    |> E.withOut
+
+                Nothing ->
+                    E.withOut model
 
         PanLeftKeyPressed ->
             model
@@ -4535,7 +4759,7 @@ update lobbyId msg model =
                         (ownPlayerNumber model)
                         model.movementRules
                         (visibleSupplyCrates model.visibleTiles model.supplyCrates)
-                        (loadingBuildings model)
+                        (buildingsWithAvailableFuel model)
                     )
                 |> resetMobileTab (selectedUnitId model)
                 |> E.withOut
@@ -4547,7 +4771,7 @@ update lobbyId msg model =
                         model.map
                         (planningUnits model)
                         (visibleSupplyCrates model.visibleTiles model.supplyCrates)
-                        (loadingBuildings model)
+                        (buildingsWithAvailableFuel model)
                     )
                 |> resetMobileTab (selectedUnitId model)
                 |> E.withOut
@@ -4657,7 +4881,7 @@ update lobbyId msg model =
                     )
                 |> resetMobileTab (selectedUnitId model)
                 |> centerDismountOrder (selectedUnitId model)
-                |> E.withOut
+                |> requestUnorderedUnitPan model
 
         OrderMenuMsg orderMsg ->
             model
@@ -5234,25 +5458,24 @@ handleScreenSize screenSize model =
                 maxZoom =
                     maxBattlefieldZoom mobile model.map
             in
-            ( model
+            model
                 |> mapCurrentTurn
                     (CurrentTurn.mapPhase (limitPlaybackZoom maxZoom))
                 |> mapNavigation (BattlefieldNavigation.setMaxZoom maxZoom)
                 |> mapShared (Shared.setScreenSize screenSize)
-            , E.batch
-                [ measureWorkspace
-                , scrollChatHistory
-                    { fullHistory = mobile || not (sessionIsAvailable model)
-                    , devPanelOpen = model.shared.devPanelOpen
-                    }
-                    model.chat
-                ]
-            )
+                |> remeasureWorkspace
+                |> E.and
+                    (scrollChatHistory
+                        { fullHistory = mobile || not (sessionIsAvailable model)
+                        , devPanelOpen = model.shared.devPanelOpen
+                        }
+                        model.chat
+                    )
 
         else
-            ( mapShared (Shared.setScreenSize screenSize) model
-            , measureWorkspace
-            )
+            model
+                |> mapShared (Shared.setScreenSize screenSize)
+                |> remeasureWorkspace
 
 
 handleTurnIntroductionMsg : TurnIntroduction.Msg -> Model -> ( Model, Eff Msg )
@@ -5891,7 +6114,7 @@ isUserInteraction msg =
         InspectedFactoryClicked _ ->
             True
 
-        FactoryMsg FactoryDialog.Opened ->
+        FactoryMsg (FactoryDialog.Opened _) ->
             False
 
         FactoryMsg _ ->
@@ -6224,7 +6447,7 @@ playAudio msg ({ before, after } as transition) =
 
         FactoryMsg factoryMsg ->
             case factoryMsg of
-                FactoryDialog.Opened ->
+                FactoryDialog.Opened _ ->
                     Audio.none
 
                 FactoryDialog.Closed ->
@@ -6273,6 +6496,9 @@ playAudio msg ({ before, after } as transition) =
             Audio.none
 
         ControlsSizeReceived _ _ ->
+            Audio.none
+
+        UnorderedUnitHeaderSizeReceived _ _ ->
             Audio.none
 
         InspectorSizeReceived _ _ ->
@@ -6918,6 +7144,9 @@ track msg =
         ControlsSizeReceived _ _ ->
             Analytics.none
 
+        UnorderedUnitHeaderSizeReceived _ _ ->
+            Analytics.none
+
         CameraReturnFinished ->
             Analytics.none
 
@@ -7180,7 +7409,7 @@ battlefieldView model =
         args =
             { map = model.map
             , units = units
-            , buildings = model.buildings
+            , buildings = buildingsWithAvailableFuel model
             , supplyCrates = shownGroundFreight model
             , visibleTiles = model.visibleTiles
             , frame = model.frame
@@ -7246,6 +7475,7 @@ battlefieldPresentation model =
                     , factoryDeployments = plannedFactoryDeployments model
                     }
                 , readyFactories = readyFactories model
+                , discoveryFactories = discoveryFactories model
                 , interaction = unitBattlefieldInteraction model
                 }
 
@@ -7453,9 +7683,15 @@ viewControls zoom =
 
 visibleFinances : Model -> Maybe Finances.Status
 visibleFinances model =
-    CurrentTurn.playbackFinances model.currentTurn
-        |> Maybe.withDefault model.finances
-        |> Finances.status
+    case CurrentTurn.playbackFinances model.currentTurn of
+        Just opening ->
+            Finances.status opening
+
+        Nothing ->
+            Finances.status
+                { balance = Purse.fromDollars (factoryAvailableCash model)
+                , estimatedIncome = model.finances.estimatedIncome
+                }
 
 
 desktopView : Model -> List (Html Msg)
@@ -8059,7 +8295,6 @@ battlefieldSelectionView layout model =
                         portraitAction
                     , BattlefieldInspection.cargo
                         { units = cargoUnits
-                        , ownPlayer = ownPlayerNumber model
                         , onSelectPassenger = inspectPassenger
                         , onHelp = InspectionHelpClicked
                         }
@@ -8083,7 +8318,7 @@ battlefieldSelectionView layout model =
         layout
         { onHelp = InspectionHelpClicked
         , map = model.map
-        , buildings = model.buildings
+        , buildings = buildingsWithAvailableFuel model
         , supplyCrates = shownGroundFreight model
         , visibleTiles = model.visibleTiles
         , position = position
@@ -8282,6 +8517,9 @@ savedOrderLabel model unit =
 
             else
                 case ( deployment.order, partner ) of
+                    ( Plan.LoadDepot _ _ _, _ ) ->
+                        Just "deploy and load cargo"
+
                     ( Plan.LoadDrums _ _ Nothing, Nothing ) ->
                         Just "deploy and load fuel drums"
 
@@ -8423,7 +8661,7 @@ indirectFireDetails unit =
                 ++ " tiles · supplies: upkeep + "
                 ++ String.fromInt unit.combatRules.readinessCost
                 ++ " readiness + "
-                ++ String.fromInt unit.combatRules.shotCost
+                ++ String.fromInt unit.combatRules.indirectShotCost
                 ++ " per shot"
     in
     [ H.p
@@ -8577,13 +8815,7 @@ dismountedInfantryDialog passengers =
                 ]
             ]
             (List.indexedMap infantryButton passengers)
-        , H.div
-            [ A.css
-                [ S.row
-                , S.flexWrap
-                , S.g2
-                ]
-            ]
+        , Dialog.footer
             [ Button.secondary "hold remaining infantry" HoldRemainingInfantryClicked
                 |> Button.toHtml
             , Button.secondary "cancel truck order" CancelTruckOrderClicked
@@ -8935,9 +9167,12 @@ gameMenuDialog model _ =
             battlefieldUnit id model
                 |> Maybe.andThen (factoryTargetDialog model)
 
-        FactoryOpen position _ ->
+        FactoryOpen position selection ->
             if gameInProgress model && Factory.owns (ownPlayerNumber model) model.buildings position then
-                FactoryDialog.dialog (factoryDetails position model)
+                FactoryDialog.dialog
+                    model.shared.screenSize
+                    selection
+                    (factoryDetails position model)
                     |> Dialog.map FactoryMsg
                     |> Just
 
@@ -9142,8 +9377,29 @@ planningDialog model _ =
             Nothing
 
 
-{-| Only the player's surviving factories contribute stock to the snapshot.
-Stop checking a factory once one of its deploy buttons is available.
+ownedFactoryPositions : Model -> List Coordinate
+ownedFactoryPositions model =
+    model.buildings
+        |> List.filter (Factory.isOwnedBy (ownPlayerNumber model))
+        |> List.map .position
+
+
+discoveryFactories : Model -> List Coordinate
+discoveryFactories model =
+    if
+        (model.currentTurn.number == 1)
+            && not model.factoryDiscoveryDismissed
+            && not (planningLocked model)
+            && canBrowseFactories model
+    then
+        ownedFactoryPositions model
+
+    else
+        []
+
+
+{-| A first purchase can make crates available at a factory with no
+opening stock. Check owned factories, including those absent from crateStock.
 -}
 readyFactories : Model -> List Coordinate
 readyFactories model =
@@ -9159,14 +9415,11 @@ readyFactories model =
                     crates =
                         factoryCrates position model
                 in
-                crateDeploymentStatus position crates model
-                    == FactoryDialog.CrateReady
+                not (List.isEmpty (crateDeploymentSquares position crates model))
 
             factoriesWithCrates : List Coordinate
             factoriesWithCrates =
-                model.factory.crateStock
-                    |> List.map .factory
-                    |> List.filter canDeployCrate
+                List.filter canDeployCrate (ownedFactoryPositions model)
         in
         case List.filter QueuedUnit.isReady model.factory.units of
             [] ->
@@ -9183,26 +9436,13 @@ readyFactories model =
                         if List.member unit.factory positions then
                             positions
 
-                        else if status unit == FactoryDialog.Ready then
+                        else if FactoryDialog.isReady (status unit) then
                             unit.factory :: positions
 
                         else
                             positions
                 in
                 List.foldl include factoriesWithCrates ready
-
-
-crateDeploymentStatus :
-    Coordinate
-    -> Factory.Crates
-    -> Model
-    -> FactoryDialog.CrateStatus
-crateDeploymentStatus position crates model =
-    if List.isEmpty (crateDeploymentSquares position crates model) then
-        FactoryDialog.CrateSquaresBlocked
-
-    else
-        FactoryDialog.CrateReady
 
 
 {-| Build reservations before returning the per-unit function so
@@ -9264,24 +9504,27 @@ deploymentStatus model fuel =
                         FactoryDialog.LoadingOntoTruck
 
                     else
-                        let
-                            targets : List Factory.DeploymentTarget
-                            targets =
-                                preview unit
-                                    |> Maybe.map
-                                        (Factory.deploymentTargets
+                        case preview unit of
+                            Nothing ->
+                                FactoryDialog.SquaresBlocked
+
+                            Just previewedUnit ->
+                                let
+                                    targets : List Factory.DeploymentTarget
+                                    targets =
+                                        Factory.deploymentTargets
                                             model.map
                                             model.movementRules
                                             exits
                                             unit
-                                        )
-                                    |> Maybe.withDefault []
-                        in
-                        if List.isEmpty targets then
-                            FactoryDialog.SquaresBlocked
+                                            previewedUnit
+                                in
+                                if List.isEmpty targets then
+                                    FactoryDialog.SquaresBlocked
 
-                        else
-                            FactoryDialog.Ready
+                                else
+                                    FactoryDialog.Ready
+                                        (Maybe.andThen .fuel previewedUnit.resources)
     in
     status
 
@@ -9301,9 +9544,13 @@ factoryDetails position model =
         crates =
             factoryCrates position model
 
-        crateStatus : FactoryDialog.CrateStatus
+        crateStatus : Maybe Int -> FactoryDialog.CrateStatus
         crateStatus =
-            crateDeploymentStatus position crates model
+            if List.isEmpty (crateDeploymentSquares position crates model) then
+                FactoryDialog.CrateSquaresBlocked
+
+            else
+                FactoryDialog.CrateReady
 
         placementStatus : Plan.CrateDeployment -> FactoryDialog.CrateStatus
         placementStatus crate =
@@ -9313,11 +9560,16 @@ factoryDetails position model =
             else
                 FactoryDialog.CratePlanned crate
 
+        stored : Int
+        stored =
+            crates.available - List.length crates.refundable
+
         crateRows : List FactoryDialog.CrateStatus
         crateRows =
             List.map placementStatus crates.deployments
                 ++ List.repeat crates.loading FactoryDialog.CrateLoadingOntoTruck
-                ++ List.repeat crates.available crateStatus
+                ++ List.map (Just >> crateStatus) crates.refundable
+                ++ List.repeat stored (crateStatus Nothing)
 
         readyRows : List FactoryDialog.DeploymentRow
         readyRows =
@@ -9341,13 +9593,13 @@ factoryDetails position model =
     in
     { player = ownPlayerNumber model
     , cash = factoryAvailableCash model
+    , estimatedIncome = model.finances.estimatedIncome
     , fuel = DeploymentFuel.available position fuel
     , buildTurns = model.factory.buildTurns
     , catalog = model.factory.catalog
     , cratePrice = model.factory.cratePrice
     , slots = production.slots
     , building = production.building
-    , buildingCrates = crates.building
     , purchases = production.purchases
     , ready = readyRows
     , readyCrates = crateRows

@@ -1,6 +1,6 @@
-use super::{EnemyMemory, PlanningMode, plan_with_forecast_score};
+use super::{EnemyMemory, plan_with_forecast_score};
 use crate::{
-    ai::{ForecastTurn, artillery_spotters, coordinate_input, easy, hold, learned},
+    ai::{ForecastTurn, coordinate_input, hold, industry::Profile, learned},
     map::{Coordinate, Map},
     map_definition::MapDefinition,
     player_number::PlayerNumber,
@@ -202,16 +202,11 @@ fn a_hidden_nonlethal_hit_and_a_miss_produce_the_same_orders() -> TestResult {
         serde_json::to_value(&hit.observation.last_resolution)?
     );
 
-    let orders = |result: &GunTurn| -> TestResult<_> {
-        let board = &result.board;
-        let memory = &result.memory;
-        Ok(serde_json::to_value([
-            learned::plan(board, player, memory, 2, 0)?,
-            artillery_spotters::plan(board, player, memory, 2, 0)?,
-            easy::plan_with_observation(board, player, 2, 0, &result.observation)?,
-        ])?)
-    };
-    assert_eq!(orders(&miss)?, orders(&hit)?);
+    let orders = |result: &GunTurn| learned::plan(&result.board, player, &result.memory, 2, 0);
+    assert_eq!(
+        serde_json::to_value(orders(&miss)?)?,
+        serde_json::to_value(orders(&hit)?)?
+    );
     Ok(())
 }
 
@@ -281,14 +276,15 @@ fn encircled_hill(target_kind: UnitKind) -> TestResult<Scenario> {
     Ok(scenario)
 }
 
-fn plan(scenario: &Scenario, mode: PlanningMode) -> TestResult<Vec<UnitOrderInput>> {
+fn plan(scenario: &Scenario) -> TestResult<Vec<UnitOrderInput>> {
+    let player = PlayerNumber::Player1;
     plan_with_forecast_score(
         scenario,
-        PlayerNumber::Player1,
+        player,
         &EnemyMemory::default(),
         1,
         0,
-        mode,
+        Profile::for_game(player, 0),
         |_, _, _| 0,
     )
     .fixture()
@@ -305,7 +301,7 @@ fn shell_count(orders: &[UnitOrderInput], target: Coordinate) -> usize {
 #[test]
 fn a_second_gun_saves_its_shell_when_one_can_kill() -> TestResult {
     let scenario = encircled_hill(UnitKind::FieldGun)?;
-    let orders = plan(&scenario, PlanningMode::ArtillerySpotters)?;
+    let orders = plan(&scenario)?;
     assert_eq!(shell_count(&orders, TARGET), 1);
     Ok(())
 }
@@ -314,7 +310,7 @@ fn a_second_gun_saves_its_shell_when_one_can_kill() -> TestResult {
 fn the_battery_concentrates_fire_when_one_shell_leaves_the_target_alive() -> TestResult {
     // Ambush protects the tank on this hill enough to survive either gun alone.
     let scenario = encircled_hill(UnitKind::Tank)?;
-    let orders = plan(&scenario, PlanningMode::ArtillerySpotters)?;
+    let orders = plan(&scenario)?;
     assert_eq!(shell_count(&orders, TARGET), 2);
     Ok(())
 }
@@ -339,13 +335,13 @@ fn a_gun_can_aim_where_a_tank_is_expected_to_leave_cover() -> TestResult {
     .fixture()?;
     // The hill gives sight of the fortress. The tank advances out of cover
     // toward the center without crossing an ambush line from the gun.
-    let orders = plan(&scenario, PlanningMode::ArtillerySpotters)?;
+    let orders = plan(&scenario)?;
     assert_eq!(shell_count(&orders, Coordinate::new(4, 2)), 1);
     Ok(())
 }
 
 #[test]
-fn learned_artillery_can_aim_at_a_withdrawal_destination() -> TestResult {
+fn a_gun_can_aim_at_a_withdrawal_destination() -> TestResult {
     let scenario = MapDefinition::parse(
         r#"{
             "width": 5, "height": 4, "theme": "GreenForest",
@@ -370,9 +366,6 @@ fn learned_artillery_can_aim_at_a_withdrawal_destination() -> TestResult {
     // Water cuts off the advance toward the gun, leaving a forest withdrawal
     // as the only way for the infantry to leave the fortress.
     let withdrawal = Coordinate::new(4, 3);
-    let medium = plan(&scenario, PlanningMode::ArtillerySpotters)?;
-    let hard = plan(&scenario, PlanningMode::Learned)?;
-    assert_eq!(shell_count(&medium, withdrawal), 0);
-    assert_eq!(shell_count(&hard, withdrawal), 1);
+    assert_eq!(shell_count(&plan(&scenario)?, withdrawal), 1);
     Ok(())
 }

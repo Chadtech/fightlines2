@@ -76,7 +76,7 @@ struct Budget {
 }
 
 impl RateKey {
-    fn budget(&self) -> Budget {
+    fn budget(&self, playwright: bool) -> Budget {
         match (&self.client, self.operation) {
             (_, Operation::RecordAnalytics) => Budget {
                 burst: 60,
@@ -89,6 +89,10 @@ impl RateKey {
             (Client::Session(_), Operation::CreateLobby | Operation::JoinMatchMaking) => Budget {
                 burst: 3,
                 refill_every: Duration::from_secs(60),
+            },
+            (Client::Address(_), Operation::CreateLobby) if playwright => Budget {
+                burst: 64,
+                refill_every: Duration::from_secs(15),
             },
             (Client::Address(_), Operation::CreateLobby | Operation::JoinMatchMaking) => Budget {
                 burst: 10,
@@ -165,6 +169,7 @@ impl Default for Rates {
 pub struct Limits {
     ai_active: AtomicBool,
     rates: Mutex<Rates>,
+    playwright: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -234,6 +239,13 @@ impl Drop for AiPermit<'_> {
 }
 
 impl Limits {
+    pub fn for_playwright() -> Self {
+        Self {
+            playwright: true,
+            ..Self::default()
+        }
+    }
+
     pub fn acquire_ai(&self) -> Result<AiPermit<'_>, Rejection> {
         self.ai_active
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
@@ -278,7 +290,7 @@ impl Limits {
         let mut missing = 0;
         for key in &keys {
             if let Some(refilled_at) = rates.refilled_at.get(key) {
-                let budget = key.budget();
+                let budget = key.budget(self.playwright);
                 let debt = refilled_at.saturating_duration_since(now);
                 retry_after =
                     retry_after.max(debt.saturating_sub(budget.refill_every * (budget.burst - 1)));
@@ -296,7 +308,7 @@ impl Limits {
         // Check both budgets before consuming either. Rejected calls do not
         // delay refill; each resolver invocation (including aliases) is counted.
         for key in keys {
-            let refill_every = key.budget().refill_every;
+            let refill_every = key.budget(self.playwright).refill_every;
             let refilled_at = rates.refilled_at.entry(key).or_insert(now);
             *refilled_at = (*refilled_at).max(now) + refill_every;
         }
@@ -378,6 +390,38 @@ mod tests {
             Some(session),
             now + Duration::from_secs(60),
         )?;
+        Ok(())
+    }
+
+    #[test]
+    fn playwright_raises_only_the_address_budget_for_creating_lobbies() -> TestResult<()> {
+        let now = Instant::now();
+        let address = ClientAddress::Ip("127.0.0.1".parse()?);
+        let session = SessionToken::from_token("host".into());
+        for (operation, session, burst, retry_after) in [
+            (Operation::CreateLobby, None, 64, Duration::from_secs(15)),
+            (
+                Operation::CreateLobby,
+                Some(session),
+                3,
+                Duration::from_secs(60),
+            ),
+            (
+                Operation::JoinMatchMaking,
+                None,
+                10,
+                Duration::from_secs(15),
+            ),
+        ] {
+            let limits = Limits::for_playwright();
+            for _ in 0..burst {
+                limits.admit_at(operation, address, session.clone(), now)?;
+            }
+            assert_eq!(
+                limits.admit_at(operation, address, session, now),
+                Err(Rejection::RateLimited { retry_after })
+            );
+        }
         Ok(())
     }
 
