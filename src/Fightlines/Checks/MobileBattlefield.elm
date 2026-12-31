@@ -25,6 +25,7 @@ import Fightlines.View.GameMenu as GameMenu
 import Fightlines.View.MobileBattlefield as MobileBattlefield
 import Fightlines.View.OrderMenu as OrderMenu
 import Fightlines.View.TurnIntroduction as TurnIntroduction
+import Fightlines.View.WelcomeBriefing as WelcomeBriefing
 import Game.BattlefieldNavigation as BattlefieldNavigation
 import Game.BattlefieldSnapshot
     exposing
@@ -211,6 +212,13 @@ checks lobbyId friendlyId enemyId shared =
                 }
             }
 
+        dismissBriefing : GamePage.Model -> GamePage.Model
+        dismissBriefing =
+            step
+                (GamePage.WelcomeBriefingMsg
+                    WelcomeBriefing.Dismissed
+                )
+
         initial : GamePage.Model
         initial =
             GamePage.init lobbyId shared GameOrigin.DirectEntry flags
@@ -227,7 +235,7 @@ checks lobbyId friendlyId enemyId shared =
                                 ]
                         }
                    )
-                |> step GamePage.WelcomeBriefingDismissed
+                |> dismissBriefing
 
         step : GamePage.Msg -> GamePage.Model -> GamePage.Model
         step msg model =
@@ -918,7 +926,7 @@ checks lobbyId friendlyId enemyId shared =
                         GameOrigin.DirectEntry
                         resourceFlags
                         |> Tuple.first
-                        |> step GamePage.WelcomeBriefingDismissed
+                        |> dismissBriefing
 
                 replaying : GamePage.Model
                 replaying =

@@ -99,6 +99,7 @@ import Game.Inactivity as Inactivity
 import Game.IndirectFirePlanning as IndirectFirePlanning
 import Game.Inspection as Inspection exposing (Inspection(..))
 import Game.Map as Map exposing (Map)
+import Game.MapId as MapId
 import Game.Matchup as Matchup
     exposing
         ( Matchup
@@ -206,7 +207,7 @@ type alias Model =
     , chat : Chat.Model
     , shared : Shared.Model
     , origin : GameOrigin
-    , welcomeBriefingPending : Bool
+    , welcomeBriefing : Briefing
     , skipTurnIntroduction : Bool
     , skipUnplannedUnitsWarning : Bool
     , skipUnitLossDialogs : Bool
@@ -234,6 +235,11 @@ type alias Model =
     , mobileTab : MobileBattlefield.Tab
     , planningReports : PlanningReports
     }
+
+
+type Briefing
+    = BriefingClosed
+    | BriefingOpen (Maybe WelcomeBriefing.Topic)
 
 
 type alias WorkspaceLayout =
@@ -350,7 +356,7 @@ type Msg
     | FactoryTargetClicked UnitId FactoryTarget
     | FactoryMsg FactoryDialog.Msg
     | EscapePressed
-    | WelcomeBriefingDismissed
+    | WelcomeBriefingMsg WelcomeBriefing.Msg
     | DialogDismissed
     | SubmissionCancelled
     | SubmissionConfirmed
@@ -400,6 +406,14 @@ init lobbyId shared origin flags =
                 }
                 shared.localStorage
 
+        briefing : Briefing
+        briefing =
+            if welcomeBriefingDismissed || (flags.snapshot.turn.outcome /= Nothing) then
+                BriefingClosed
+
+            else
+                BriefingOpen Nothing
+
         ( skipTurnIntroduction, introductionPreferenceError ) =
             Preference.load
                 { key = turnIntroductionPreferenceKey
@@ -448,7 +462,7 @@ init lobbyId shared origin flags =
                     |> Shared.maybeAddError submissionPreferenceError
                     |> Shared.maybeAddError factoryDiscoveryError
             , origin = origin
-            , welcomeBriefingPending = not welcomeBriefingDismissed && (flags.snapshot.turn.outcome == Nothing)
+            , welcomeBriefing = briefing
             , skipTurnIntroduction = skipTurnIntroduction
             , skipUnplannedUnitsWarning = skipUnplannedUnitsWarning
             , skipUnitLossDialogs = skipLossDialogs
@@ -2156,7 +2170,7 @@ reconcileTurnSnapshot snapshot previousTurn model =
 
     else if GameOutcome.interruptsPlayback model.currentTurn.outcome then
         { model
-            | welcomeBriefingPending = False
+            | welcomeBriefing = BriefingClosed
             , inspectionHelp = Nothing
         }
             |> mapChat Chat.close
@@ -3573,7 +3587,7 @@ chatExpiration model =
 
 chatOverlayPaused : Model -> Bool
 chatOverlayPaused model =
-    model.welcomeBriefingPending || showTurnIntroduction model
+    (model.welcomeBriefing /= BriefingClosed) || showTurnIntroduction model
 
 
 resumeChatOverlay : Bool -> Model -> ( Model, Eff Msg )
@@ -3673,7 +3687,7 @@ inactivityPresentation model =
     if playback model /= Nothing then
         Just RenewalReason.PlaybackAllowance
 
-    else if model.welcomeBriefingPending && (model.currentTurn.number == 1) then
+    else if (model.welcomeBriefing /= BriefingClosed) && (model.currentTurn.number == 1) then
         Just RenewalReason.BriefingAllowance
 
     else
@@ -3815,7 +3829,7 @@ keepBattlefield session model =
             { model
                 | session = SessionUnavailable
                 , menu = Menu.closeForSessionLoss model.menu
-                , welcomeBriefingPending = False
+                , welcomeBriefing = BriefingClosed
             }
                 |> mapCurrentTurn
                     (CurrentTurn.setRefreshing False
@@ -4997,15 +5011,8 @@ update lobbyId msg model =
         TurnControlsMsg turnControlsMsg ->
             handleTurnControlsMsg lobbyId turnControlsMsg model
 
-        WelcomeBriefingDismissed ->
-            { model | welcomeBriefingPending = False }
-                |> resumeChatOverlay model.welcomeBriefingPending
-                |> E.and
-                    (E.setLocalStorage
-                        { key = welcomeBriefingPreferenceKey
-                        , value = Encode.bool True
-                        }
-                    )
+        WelcomeBriefingMsg briefingMsg ->
+            handleWelcomeBriefingMsg briefingMsg model
 
         DialogDismissed ->
             if model.inspectionHelp /= Nothing then
@@ -5476,6 +5483,45 @@ handleScreenSize screenSize model =
             model
                 |> mapShared (Shared.setScreenSize screenSize)
                 |> remeasureWorkspace
+
+
+handleWelcomeBriefingMsg :
+    WelcomeBriefing.Msg
+    -> Model
+    -> ( Model, Eff Msg )
+handleWelcomeBriefingMsg briefingMsg model =
+    case model.welcomeBriefing of
+        BriefingClosed ->
+            E.withOut model
+
+        BriefingOpen current ->
+            case briefingMsg of
+                WelcomeBriefing.HelpToggled topic ->
+                    let
+                        ( next, focusHtmlId ) =
+                            if current == Just topic then
+                                ( Nothing
+                                , WelcomeBriefing.buttonHtmlId topic
+                                )
+
+                            else
+                                ( Just topic
+                                , WelcomeBriefing.helpHtmlId topic
+                                )
+                    in
+                    ( { model | welcomeBriefing = BriefingOpen next }
+                    , E.focus { htmlId = focusHtmlId } FocusCompleted
+                    )
+
+                WelcomeBriefing.Dismissed ->
+                    { model | welcomeBriefing = BriefingClosed }
+                        |> resumeChatOverlay True
+                        |> E.and
+                            (E.setLocalStorage
+                                { key = welcomeBriefingPreferenceKey
+                                , value = Encode.bool True
+                                }
+                            )
 
 
 handleTurnIntroductionMsg : TurnIntroduction.Msg -> Model -> ( Model, Eff Msg )
@@ -6285,7 +6331,7 @@ isUserInteraction msg =
         EscapePressed ->
             True
 
-        WelcomeBriefingDismissed ->
+        WelcomeBriefingMsg _ ->
             True
 
         DialogDismissed ->
@@ -6783,8 +6829,13 @@ playAudio msg ({ before, after } as transition) =
         EscapePressed ->
             Audio.cancel
 
-        WelcomeBriefingDismissed ->
-            Audio.confirm
+        WelcomeBriefingMsg briefingMsg ->
+            case briefingMsg of
+                WelcomeBriefing.HelpToggled _ ->
+                    Audio.affirm
+
+                WelcomeBriefing.Dismissed ->
+                    Audio.confirm
 
         DialogDismissed ->
             Audio.cancel
@@ -7305,7 +7356,7 @@ track msg =
         EscapePressed ->
             Analytics.none
 
-        WelcomeBriefingDismissed ->
+        WelcomeBriefingMsg _ ->
             Analytics.none
 
         DialogDismissed ->
@@ -9083,11 +9134,24 @@ inactivityDialog model _ =
 
 welcomeBriefingDialog : Model -> () -> Maybe (Dialog Msg)
 welcomeBriefingDialog model _ =
-    if model.welcomeBriefingPending then
-        Just (WelcomeBriefing.dialog { onClose = WelcomeBriefingDismissed })
+    case model.welcomeBriefing of
+        BriefingClosed ->
+            Nothing
 
-    else
-        Nothing
+        BriefingOpen help ->
+            WelcomeBriefing.dialog
+                { mapName = MapId.label model.mapType
+                , map = model.map
+                , player = ownPlayerNumber model
+                , buildings = model.buildings
+                , units = model.units
+                , factory = model.factory
+                , cash = factoryAvailableCash model
+                , turn = model.currentTurn.number
+                , help = help
+                }
+                |> Dialog.map WelcomeBriefingMsg
+                |> Just
 
 
 inspectionHelpDialog : Model -> () -> Maybe (Dialog Msg)

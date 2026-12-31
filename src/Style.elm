@@ -145,6 +145,7 @@ module Style exposing
     , h16px
     , h1px
     , h2
+    , h20
     , h24
     , h2p5
     , h2px
@@ -206,6 +207,7 @@ module Style exposing
     , letterSpacingEm
     , lg
     , lineHeight1
+    , lineHeight1p25
     , link
     , listNone
     , listStyleNone
@@ -425,6 +427,7 @@ module Style exposing
     , tabularNums
     , textAlignCenter
     , textAlignRight
+    , textBalance
     , textBlue0
     , textBlue0Light
     , textBlue1
@@ -436,6 +439,7 @@ module Style exposing
     , textGray4
     , textGray5
     , textGreen1
+    , textInherit
     , textLeft
     , textNightwood1
     , textPrimary
@@ -1621,6 +1625,11 @@ h16 =
     Css.height s16
 
 
+h20 : Css.Style
+h20 =
+    Css.height s20
+
+
 h24 : Css.Style
 h24 =
     Css.height s24
@@ -2329,6 +2338,11 @@ bgGray4 =
     Css.property "background" gray4Str
 
 
+textInherit : Css.Style
+textInherit =
+    Css.property "color" "inherit"
+
+
 textGray0 : Css.Style
 textGray0 =
     Css.property "color" gray0Str
@@ -2442,6 +2456,11 @@ textAlignCenter =
 textAlignRight : Css.Style
 textAlignRight =
     Css.textAlign Css.right_
+
+
+textBalance : Css.Style
+textBalance =
+    Css.property "text-wrap" "balance"
 
 
 textEllipsis : Css.Style
@@ -3329,6 +3348,11 @@ imageMask source =
 lineHeight1 : Css.Style
 lineHeight1 =
     Css.lineHeight (Css.num 1)
+
+
+lineHeight1p25 : Css.Style
+lineHeight1p25 =
+    Css.lineHeight (Css.num 1.25)
 
 
 gridCols2 : Css.Style

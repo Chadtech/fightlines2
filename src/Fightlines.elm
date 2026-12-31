@@ -34,7 +34,6 @@ import Fightlines.Route as Route
         )
 import Fightlines.View.MobileBattlefield as MobileBattlefield
 import Fightlines.View.TurnIntroduction as TurnIntroduction
-import Fightlines.View.WelcomeBriefing as WelcomeBriefing
 import Fightlines.VisitId as VisitId exposing (VisitId)
 import Html.Styled as H
     exposing
@@ -1091,7 +1090,6 @@ shell page =
         (Home.styles
             :: MobileBattlefield.rotationStyles
             :: TurnIntroduction.styles
-            :: WelcomeBriefing.styles
             :: content
         )
 

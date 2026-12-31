@@ -101,22 +101,31 @@ dialog events =
         "about fightlines"
         events.onClose
         [ H.div
-            [ Aria.label "about fightlines text"
-            , A.tabindex 0
-            , A.css
-                [ S.block
-                , S.p3
-                , S.bgNightwood3
-                , S.indentStrong
+            [ A.css
+                [ S.col
                 , S.minH0
-                , S.overflowAuto
+                , S.g3
+                , S.p3
                 ]
             ]
-            (List.map sectionView all)
-        , Button.secondary "close" events.onClose
-            |> Button.toHtml
+            [ H.div
+                [ Aria.label "about fightlines text"
+                , A.tabindex 0
+                , A.css
+                    [ S.block
+                    , S.p3
+                    , S.bgNightwood3
+                    , S.indentStrong
+                    , S.minH0
+                    , S.overflowAuto
+                    ]
+                ]
+                (List.map sectionView all)
+            , Button.secondary "close" events.onClose
+                |> Button.toHtml
+            ]
         ]
-        |> Dialog.article
+        |> Dialog.article { widthRem = 64 }
 
 
 creatorPhoto : Html msg

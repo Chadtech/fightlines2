@@ -1,5 +1,5 @@
 const { setTimeout: delay } = require('node:timers/promises');
-const { test, expect, openGame, createGame, graphql, snapshot } = require('./helpers.cjs');
+const { test, expect, openGame, openBriefing, createGame, graphql, snapshot } = require('./helpers.cjs');
 const { checkUnloadedInfantry } = require('./unloaded-infantry.cjs');
 
 const interaction = { tag: '@mobile-interaction' };
@@ -720,6 +720,58 @@ async function startFactoryGame(page, request, mapType = 'visual-factory') {
   };
   return { id, peerSubmit, prepare, url: `/game/${createLobby.id}` };
 }
+
+test('first-game briefing shows the available supply routes and one tip at a time', factorySession, async ({ page, request }) => {
+  const { url } = await startFactoryGame(page, request);
+  await page.setViewportSize({ width: 667, height: 320 });
+  const briefing = await openBriefing(page, url);
+  const factory = briefing.getByRole('button', { name: /use your factory/ });
+  const refinery = briefing.getByRole('button', { name: /refineries make fuel/ });
+  const exhaustion = briefing.getByRole('button', { name: /exhausted unit/i });
+  const dismiss = briefing.getByRole('button', { name: /got it/ });
+  await expect(briefing).toContainText('buy a truck');
+  await expect(briefing).toContainText('either team can use supply depots');
+  await expect(briefing).not.toContainText('fuel depot');
+  await expect(factory).toBeInViewport({ ratio: 1 });
+  await expect(briefing.getByRole('button', { name: 'unload cargo' })).toBeInViewport({ ratio: 1 });
+  await expect(dismiss).toBeInViewport({ ratio: 1 });
+
+  await factory.tap();
+  await expect(factory).toHaveAttribute('aria-expanded', 'true');
+  await expect(briefing.getByText(/each city earns \$512 per turn/)).toBeVisible();
+  await refinery.tap();
+  await expect(factory).toHaveAttribute('aria-expanded', 'false');
+  await expect(briefing.getByText(/each city earns/)).toBeHidden();
+  await expect(briefing.getByText(/your 3 refineries/)).toBeVisible();
+  await refinery.tap();
+  await expect(refinery).toHaveAttribute('aria-expanded', 'false');
+
+  const depots = briefing.getByRole('button', { name: 'shared depots' });
+  await depots.tap();
+  await expect(depots).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Escape');
+  await expect(depots).toBeFocused();
+  await expect(depots).toHaveAttribute('aria-expanded', 'false');
+
+  await exhaustion.tap();
+  await expect(briefing.getByText(/two full turns/)).toBeInViewport({ ratio: 1 });
+  await expect(dismiss).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('Escape');
+  await expect(exhaustion).toHaveAttribute('aria-expanded', 'false');
+  await expect(exhaustion).toBeFocused();
+  await expect(briefing).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#turn-introduction')).toBeVisible();
+  await page.reload();
+  await expect(page.locator('#turn-introduction')).toBeVisible();
+  await expect(briefing).toHaveCount(0);
+});
+
+test('first-game briefing omits unavailable depots and refineries', factorySession, async ({ page, request }) => {
+  const { url } = await startFactoryGame(page, request, 'factory-discovery');
+  const briefing = await openBriefing(page, url);
+  await expect(briefing).not.toContainText(/depot|refiner|buy a truck/);
+});
 
 test('turn-one factory outlines pause for orders and clear when any factory opens', factorySession, async ({ page, request }) => {
   const { url } = await startFactoryGame(page, request, 'factory-discovery');

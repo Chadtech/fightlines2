@@ -565,10 +565,13 @@ enemy truck cargo stays concealed. Supplies do not restore hit points.
 
 ## Orders and turn submission
 
-Your first active game opens a short illustrated welcome briefing about
-logistics and resupply before the turn introduction. Close it with
-**got it — let's play** or Escape. This browser remembers your choice across
-games and reloads, independently of the turn-introduction preference.
+Your first active game opens an illustrated briefing before the turn
+introduction. It shows how to get supplies on your map, including where to
+load a truck and how far a crate reaches. Select a heading marked **ⓘ** for
+details, or the **ⓘ** beside the skull to check the resupply deadline.
+Escape closes an open tip first. Close the briefing with **got it — let's
+play** or Escape. This browser remembers your choice across games and
+reloads, independently of the turn-introduction preference.
 
 The right panel opens when a unit, depot, or tile is selected and closes when
 selection clears. Selected units show their name and player, inset portrait,

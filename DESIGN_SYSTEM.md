@@ -259,9 +259,12 @@ placements, and cues.
   deployments separately. Open on **storage** when something is ready and
   **purchase** otherwise. Keep the balances, tabs, and **done** visible
   while the selected list scrolls. Use three columns at wider sizes.
-- The **before your first turn** briefing explains the depot → truck → front-line
-  loop with the existing artwork, a short example of resupply reach, and the
-  distinction between supplies and fuel. Remember acknowledgment independently
+- The **before your first turn** briefing names the map and illustrates the
+  supply route with its terrain and the player's team colors. Show the
+  available source, truck, and five-square resupply reach together. Tailor
+  factory, refinery, and depot guidance to the player's battlefield. Open one
+  inline tip at a time and keep the acknowledgment button visible. Escape
+  closes the tip before the briefing. Remember acknowledgment independently
   of the turn-introduction preference.
 - Use a gold turn numeral and a restrained shine inside a plain green inset
   for turn introductions. The previous-turn report shows viewer-specific

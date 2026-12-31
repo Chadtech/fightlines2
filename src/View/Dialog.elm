@@ -17,6 +17,7 @@ module View.Dialog exposing
     , reference
     , toHtml
     , wideWorkspace
+    , withCaption
     , withCloseButton
     , withOverlay
     , workspace
@@ -33,6 +34,7 @@ import OperatingSystem exposing (OperatingSystem)
 import Ports.Js.To as ToJs
 import ScreenSize
 import Style as S
+import Util.Html.Event as HtmlEvent
 import View.Aria as Aria
 import View.Button as Button
 import View.CardHeader as CardHeader exposing (CardHeader)
@@ -48,7 +50,9 @@ type Dialog msg
     = Dialog
         { htmlId : String
         , title : String
-        , onCancel : msg
+        , caption : Maybe String
+        , onClose : msg
+        , onCancel : Maybe msg
         , onOpened : Maybe msg
         , body : List (Html msg)
         , placement : Placement
@@ -64,7 +68,7 @@ type Placement
     | Bottom
     | Announcement
     | Reference
-    | Article
+    | Article { widthRem : Float }
     | Workspace
     | WideWorkspace
     | Form FormDensity
@@ -148,11 +152,13 @@ footer actions =
 
 
 make : String -> String -> msg -> List (Html msg) -> Dialog msg
-make dialogHtmlId title canceled body =
+make dialogHtmlId title closed body =
     Dialog
         { htmlId = dialogHtmlId
         , title = title
-        , onCancel = canceled
+        , caption = Nothing
+        , onClose = closed
+        , onCancel = Nothing
         , onOpened = Nothing
         , body = body
         , placement = Centered
@@ -178,14 +184,22 @@ priorityOverlay (Dialog model) =
     Dialog { model | priorityOverlay = True }
 
 
+withCaption : String -> Dialog msg -> Dialog msg
+withCaption caption (Dialog model) =
+    Dialog { model | caption = Just caption }
+
+
 withCloseButton : Dialog msg -> Dialog msg
 withCloseButton (Dialog model) =
     Dialog { model | showCloseButton = True }
 
 
+{-| Override the close action when Escape or a native cancel should
+back out of an interaction within the dialog.
+-}
 onCancel : msg -> Dialog msg -> Dialog msg
 onCancel canceled (Dialog model) =
-    Dialog { model | onCancel = canceled }
+    Dialog { model | onCancel = Just canceled }
 
 
 {-| Notify the page after the native dialog becomes visible.
@@ -205,11 +219,12 @@ reference =
     setPlacement Reference
 
 
-{-| A wide reading surface bounded below its title. Content owns its scrolling areas.
+{-| A reading surface bounded below its title. The caller sets the
+desktop width and lays out the scrolling pane and fixed actions.
 -}
-article : Dialog msg -> Dialog msg
-article =
-    setPlacement Article
+article : { widthRem : Float } -> Dialog msg -> Dialog msg
+article layout =
+    setPlacement (Article layout)
 
 
 {-| A dialog with room for navigation beside a working pane.
@@ -254,7 +269,9 @@ map toMsg (Dialog model) =
     Dialog
         { htmlId = model.htmlId
         , title = model.title
-        , onCancel = toMsg model.onCancel
+        , caption = model.caption
+        , onClose = toMsg model.onClose
+        , onCancel = Maybe.map toMsg model.onCancel
         , onOpened = Maybe.map toMsg model.onOpened
         , body = List.map (H.map toMsg) model.body
         , placement = model.placement
@@ -309,8 +326,8 @@ toHtml operatingSystem (Dialog model) =
                     , S.overflowAuto
                     ]
 
-                Article ->
-                    [ S.w256
+                Article layout ->
+                    [ Css.width (Css.rem layout.widthRem)
                     , S.maxHViewportInset8
                     , Css.property "max-height" "calc(100dvh - 2rem)"
                     , S.overflowHidden
@@ -373,8 +390,18 @@ toHtml operatingSystem (Dialog model) =
 
         header : CardHeader msg
         header =
-            CardHeader.simple model.title
-                |> CardHeader.withHtmlId (model.htmlId ++ "-title")
+            let
+                title : CardHeader msg
+                title =
+                    CardHeader.simple model.title
+                        |> CardHeader.withHtmlId (model.htmlId ++ "-title")
+            in
+            case model.caption of
+                Just caption ->
+                    title |> CardHeader.withCaption caption
+
+                Nothing ->
+                    title
 
         focusedHeader : CardHeader msg
         focusedHeader =
@@ -383,7 +410,7 @@ toHtml operatingSystem (Dialog model) =
                     header
                         |> CardHeader.focusOnOpen
 
-                Article ->
+                Article _ ->
                     header
                         |> CardHeader.focusOnOpen
 
@@ -403,7 +430,7 @@ toHtml operatingSystem (Dialog model) =
             if model.showCloseButton then
                 focusedHeader
                     |> CardHeader.withActions
-                        [ Button.secondary "×" model.onCancel
+                        [ Button.secondary "×" model.onClose
                             |> Button.iconOnly ("close " ++ model.title)
                             |> Button.toHtml
                         ]
@@ -448,7 +475,7 @@ toHtml operatingSystem (Dialog model) =
         placementBodyStyles : List Css.Style
         placementBodyStyles =
             case model.placement of
-                Article ->
+                Article _ ->
                     [ S.minH0
                     , S.overflowHidden
                     ]
@@ -464,6 +491,9 @@ toHtml operatingSystem (Dialog model) =
         bodySpacing : List Css.Style
         bodySpacing =
             case model.placement of
+                Article _ ->
+                    []
+
                 WideWorkspace ->
                     [ S.g3
                     , S.p3
@@ -523,14 +553,39 @@ toHtml operatingSystem (Dialog model) =
             ]
                 ++ model.overlay
 
+        -- Repeated native cancel events can be non-cancelable.
+        -- Consume Escape here so the underlying page cannot act on it too.
+        cancelAttributes : List (H.Attribute msg)
+        cancelAttributes =
+            let
+                nativeCancel : msg -> H.Attribute msg
+                nativeCancel msg =
+                    Ev.preventDefaultOn "cancel"
+                        (Decode.succeed ( msg, True ))
+            in
+            case model.onCancel of
+                Just canceled ->
+                    [ nativeCancel canceled
+                    , Ev.custom "keydown"
+                        (HtmlEvent.key "Escape"
+                            { message = canceled
+                            , stopPropagation = True
+                            , preventDefault = True
+                            }
+                        )
+                    ]
+
+                Nothing ->
+                    [ nativeCancel model.onClose ]
+
         attributes : List (H.Attribute msg)
         attributes =
             [ A.id model.htmlId
             , Aria.labelledBy (model.htmlId ++ "-title")
-            , Ev.preventDefaultOn "cancel" (Decode.succeed ( model.onCancel, True ))
             , A.css dialogStyles
             ]
                 ++ openedAttributes
+                ++ cancelAttributes
 
         nativeDialog : Html msg
         nativeDialog =

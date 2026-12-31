@@ -1,4 +1,4 @@
-const { test, expect, openGame, createGame, graphql, snapshot } = require('./helpers.cjs');
+const { test, expect, openGame, openBriefing, createGame, graphql, snapshot } = require('./helpers.cjs');
 const { checkUnloadedInfantry, startWithLoadedTruck } = require('./unloaded-infantry.cjs');
 
 test('surrender reveals enemy truck passengers for inspection', async ({ page, browser, baseURL }) => {
@@ -196,6 +196,18 @@ test('dev panel keeps its size when switching tabs', async ({ page }) => {
   expect(await devPanel.boundingBox()).toEqual(bounds);
 });
 
+test('Escape closes the order guide and keeps the order menu open', async ({ page }) => {
+  await openGame(page);
+  await page.getByRole('button', { name: /tank 11$/ }).press('Enter');
+  const orders = page.getByRole('region', { name: 'unit orders', exact: true });
+  await orders.getByRole('button', { name: 'about orders' }).click();
+  const guide = page.getByRole('dialog', { name: 'orders', exact: true });
+  await expect(guide).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(guide).toBeHidden();
+  await expect(orders).toBeVisible();
+});
+
 test('closing the order menu keeps the selected unit in the inspector', async ({ page }) => {
   await openGame(page);
   const tank = page.getByRole('button', { name: /tank 11$/ });
@@ -344,13 +356,21 @@ test('depot selection, cargo checkbox names, and saved order labels', async ({ p
 
 test('first-game briefing and turn introduction', async ({ page }) => {
   const url = await createGame(page);
-  await page.addInitScript(() => localStorage.setItem('fightlines.localStorage', JSON.stringify({
-    audioMuted: true,
-  })));
-  await page.goto(url);
-  await expect(page.locator('#welcome-briefing')).toBeVisible();
+  const briefing = await openBriefing(page, url);
+  const depot = briefing.getByRole('button', { name: /use a supply depot/ });
+  const dismiss = briefing.getByRole('button', { name: /got it/ });
+  await expect(briefing.getByRole('heading', { level: 1 })).toBeFocused();
+  await expect(depot).toBeVisible();
+  await expect(briefing).not.toContainText(/factory|refiner|fuel depot/);
   await snapshot(page, 'welcome-briefing');
-  await page.getByRole('button', { name: /got it/ }).click();
+  await depot.press('Enter');
+  await expect(depot).toHaveAttribute('aria-expanded', 'true');
+  await dismiss.press('Escape');
+  await expect(depot).toBeFocused();
+  await expect(depot).toHaveAttribute('aria-expanded', 'false');
+  await depot.click();
+  await expect(depot).toHaveAttribute('aria-expanded', 'true');
+  await dismiss.click();
   await expect(page.locator('#turn-introduction')).toBeVisible();
   await snapshot(page, 'turn-introduction');
   await page.getByRole('button', { name: 'begin turn', exact: true }).click();

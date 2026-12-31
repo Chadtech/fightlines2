@@ -59,6 +59,18 @@ async function openGame(page) {
   await expect(page.getByRole('group', { name: 'battlefield', exact: true })).toBeVisible();
 }
 
+async function openBriefing(page, url) {
+  const firstVisit = await page.addInitScript(() => localStorage.setItem('fightlines.localStorage', JSON.stringify({
+    audioMuted: true,
+  })));
+  await page.goto(url);
+  // Let subsequent reloads use the acknowledgment saved by the game.
+  await firstVisit.dispose();
+  const briefing = page.locator('#welcome-briefing');
+  await expect(briefing).toBeVisible();
+  return briefing;
+}
+
 async function snapshot(page, name) {
   await page.mouse.move(0, 0);
   await page.evaluate(async () => {
@@ -85,4 +97,4 @@ async function snapshot(page, name) {
   });
 }
 
-module.exports = { test, expect, graphql, createGame, openGame, snapshot };
+module.exports = { test, expect, graphql, createGame, openGame, openBriefing, snapshot };

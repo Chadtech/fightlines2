@@ -43,19 +43,19 @@
   },
   "assets/combat-backdrops-anime-v1/city.png": {
     "Infantry": {
-      "frontFooting": 91.0,
-      "rowSpacing": 8.0,
-      "unitSize": 16.0,
+      "frontFooting": 92.0,
+      "rowSpacing": 6.0,
+      "unitSize": 20.0,
       "rearScale": 65.0,
-      "trenchFooting": 89.0,
-      "trenchSize": 27.0,
-      "secondTrenchFooting": 96.0,
-      "secondTrenchSize": 33.0
+      "trenchFooting": 94.0,
+      "trenchSize": 37.0,
+      "secondTrenchFooting": 98.0,
+      "secondTrenchSize": 40.0
     },
     "Tank": {
       "frontFooting": 95.0,
       "rowSpacing": 17.0,
-      "unitSize": 25.0,
+      "unitSize": 39.0,
       "rearScale": 65.0,
       "trenchFooting": 86.0,
       "trenchSize": 35.0,
@@ -63,10 +63,10 @@
       "secondTrenchSize": 35.0
     },
     "FieldGun": {
-      "frontFooting": 96.0,
-      "rowSpacing": 20.0,
-      "unitSize": 18.0,
-      "rearScale": 95.0,
+      "frontFooting": 93.0,
+      "rowSpacing": 12.0,
+      "unitSize": 35.0,
+      "rearScale": 100.0,
       "trenchFooting": 86.0,
       "trenchSize": 35.0,
       "secondTrenchFooting": 86.0,
@@ -75,7 +75,7 @@
     "Truck": {
       "frontFooting": 95.0,
       "rowSpacing": 17.0,
-      "unitSize": 25.0,
+      "unitSize": 38.0,
       "rearScale": 67.0,
       "trenchFooting": 86.0,
       "trenchSize": 35.0,
@@ -589,19 +589,19 @@
   },
   "assets/combat-backdrops-anime-v1/ruined-city.png": {
     "Infantry": {
-      "frontFooting": 91.0,
-      "rowSpacing": 8.0,
-      "unitSize": 16.0,
+      "frontFooting": 92.0,
+      "rowSpacing": 6.0,
+      "unitSize": 20.0,
       "rearScale": 65.0,
-      "trenchFooting": 89.0,
-      "trenchSize": 27.0,
-      "secondTrenchFooting": 96.0,
-      "secondTrenchSize": 33.0
+      "trenchFooting": 94.0,
+      "trenchSize": 37.0,
+      "secondTrenchFooting": 98.0,
+      "secondTrenchSize": 40.0
     },
     "Tank": {
       "frontFooting": 95.0,
       "rowSpacing": 17.0,
-      "unitSize": 25.0,
+      "unitSize": 39.0,
       "rearScale": 65.0,
       "trenchFooting": 86.0,
       "trenchSize": 35.0,
@@ -609,10 +609,10 @@
       "secondTrenchSize": 35.0
     },
     "FieldGun": {
-      "frontFooting": 96.0,
-      "rowSpacing": 20.0,
-      "unitSize": 18.0,
-      "rearScale": 95.0,
+      "frontFooting": 93.0,
+      "rowSpacing": 12.0,
+      "unitSize": 35.0,
+      "rearScale": 100.0,
       "trenchFooting": 86.0,
       "trenchSize": 35.0,
       "secondTrenchFooting": 86.0,
@@ -621,7 +621,7 @@
     "Truck": {
       "frontFooting": 95.0,
       "rowSpacing": 17.0,
-      "unitSize": 25.0,
+      "unitSize": 38.0,
       "rearScale": 67.0,
       "trenchFooting": 86.0,
       "trenchSize": 35.0,
@@ -631,19 +631,19 @@
   },
   "assets/combat-backdrops-anime-v1/snowy-city.png": {
     "Infantry": {
-      "frontFooting": 91.0,
-      "rowSpacing": 8.0,
-      "unitSize": 16.0,
+      "frontFooting": 92.0,
+      "rowSpacing": 6.0,
+      "unitSize": 20.0,
       "rearScale": 65.0,
-      "trenchFooting": 89.0,
-      "trenchSize": 27.0,
-      "secondTrenchFooting": 96.0,
-      "secondTrenchSize": 33.0
+      "trenchFooting": 94.0,
+      "trenchSize": 37.0,
+      "secondTrenchFooting": 98.0,
+      "secondTrenchSize": 40.0
     },
     "Tank": {
       "frontFooting": 95.0,
       "rowSpacing": 17.0,
-      "unitSize": 25.0,
+      "unitSize": 39.0,
       "rearScale": 65.0,
       "trenchFooting": 86.0,
       "trenchSize": 35.0,
@@ -651,10 +651,10 @@
       "secondTrenchSize": 35.0
     },
     "FieldGun": {
-      "frontFooting": 96.0,
-      "rowSpacing": 20.0,
-      "unitSize": 18.0,
-      "rearScale": 95.0,
+      "frontFooting": 93.0,
+      "rowSpacing": 12.0,
+      "unitSize": 35.0,
+      "rearScale": 100.0,
       "trenchFooting": 86.0,
       "trenchSize": 35.0,
       "secondTrenchFooting": 86.0,
@@ -663,7 +663,7 @@
     "Truck": {
       "frontFooting": 95.0,
       "rowSpacing": 17.0,
-      "unitSize": 25.0,
+      "unitSize": 38.0,
       "rearScale": 67.0,
       "trenchFooting": 86.0,
       "trenchSize": 35.0,
@@ -967,19 +967,19 @@
   },
   "assets/combat-backdrops-anime-v1/snowy-ruined-city.png": {
     "Infantry": {
-      "frontFooting": 91.0,
-      "rowSpacing": 8.0,
-      "unitSize": 16.0,
+      "frontFooting": 92.0,
+      "rowSpacing": 6.0,
+      "unitSize": 20.0,
       "rearScale": 65.0,
-      "trenchFooting": 89.0,
-      "trenchSize": 27.0,
-      "secondTrenchFooting": 96.0,
-      "secondTrenchSize": 33.0
+      "trenchFooting": 94.0,
+      "trenchSize": 37.0,
+      "secondTrenchFooting": 98.0,
+      "secondTrenchSize": 40.0
     },
     "Tank": {
       "frontFooting": 95.0,
       "rowSpacing": 17.0,
-      "unitSize": 25.0,
+      "unitSize": 39.0,
       "rearScale": 65.0,
       "trenchFooting": 86.0,
       "trenchSize": 35.0,
@@ -987,10 +987,10 @@
       "secondTrenchSize": 35.0
     },
     "FieldGun": {
-      "frontFooting": 96.0,
-      "rowSpacing": 20.0,
-      "unitSize": 18.0,
-      "rearScale": 95.0,
+      "frontFooting": 93.0,
+      "rowSpacing": 12.0,
+      "unitSize": 35.0,
+      "rearScale": 100.0,
       "trenchFooting": 86.0,
       "trenchSize": 35.0,
       "secondTrenchFooting": 86.0,
@@ -999,7 +999,7 @@
     "Truck": {
       "frontFooting": 95.0,
       "rowSpacing": 17.0,
-      "unitSize": 25.0,
+      "unitSize": 38.0,
       "rearScale": 67.0,
       "trenchFooting": 86.0,
       "trenchSize": 35.0,

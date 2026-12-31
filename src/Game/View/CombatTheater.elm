@@ -1552,11 +1552,16 @@ backdropAt scenery panel position =
 
         showsIntactCity : Bool
         showsIntactCity =
-            -- The resolved frame can already include the damage this panel is about to show.
+            -- Keep the pre-hit backdrop while the building sprite shows the destruction.
             case panel.encounter of
                 Impact impact ->
                     (impact.destination == position)
                         && (Maybe.map intactCityHit impact.building == Just True)
+
+                Sabotage { building } ->
+                    atPosition building
+                        && (building.kind == BuildingKind.City)
+                        && not (Building.isDestroyed building)
 
                 _ ->
                     False
